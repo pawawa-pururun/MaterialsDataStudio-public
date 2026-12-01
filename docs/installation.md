@@ -30,8 +30,9 @@ build list `MaterialsDataStudio-v<version>-macos-arm64.dmg`.
 2. Open the DMG and copy **Materials Data Studio.app** to **Applications**.
 3. Try opening the copied app. The Mac build has no Developer ID signature or Apple notarization. If macOS blocks it because it cannot verify the developer, follow Apple's per-app **System Settings → Privacy & Security → Open Anyway** instructions after confirming the source and checksum. Managed Macs may restrict this option. [Apple Support](https://support.apple.com/en-us/102445)
 
-To update, save your work, quit MDS, and replace the app in **Applications** with
-the copy from the new DMG. This is a manual update.
+For v0.17.4 or earlier, make the first upgrade by replacing the app in
+**Applications** with the copy from a newer DMG. Use a writable folder such as
+**Applications** or **~/Applications** for in-app updates.
 
 ## Starting MDS
 
@@ -74,6 +75,14 @@ For example, `Get-FileHash -Algorithm SHA256 .\MaterialsDataStudio-v0.16.1-Setup
 Compare the result with the matching line in `SHA256SUMS`.
 
 ## In-app updates
+
+On macOS, open **Help → Check for updates…** and choose any available Apple
+Silicon version, including development builds and earlier versions. The latest
+stable version is selected by default. Startup checks offer only the latest
+stable version. If you want to remain on a development build, you can turn off
+startup checks. Choose **Download update** and then **Restart and update** to
+install it. For an older version, use **Download older version** and
+**Restart and downgrade**. MDS checks for unsaved work before restarting.
 
 On installed Windows copies, MDS checks for updates at startup and shows release notes when a newer version is available. Choose **Download update**, then **Restart and update**; unsaved sessions and graphs are confirmed before applying. **Later** leaves the current version running. Disable automatic checks using **Do not check for updates at startup**, and restore them through **Help → Check for updates at startup**. **Help → Check for updates…** always remains available in both the main window and Graph Editor. Downloads and installation require confirmation; startup never silently applies a downloaded package.
 

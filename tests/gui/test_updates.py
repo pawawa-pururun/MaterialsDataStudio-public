@@ -14,8 +14,9 @@ from materials_data_studio.ui import updates
 from materials_data_studio.ui.localization import set_language
 
 
-def make_controller(qapp, qtbot):
+def make_controller(qapp, qtbot, *, macos=False):
     result = updates.UpdateController(qapp)
+    result.macos = macos
     dialog = result.show()
     qtbot.addWidget(dialog)
     return result
@@ -237,4 +238,63 @@ def test_synchronous_windows_start_failure_restores_retry_controls(qapp, qtbot, 
     c.check()
     assert c.process is None and c.dialog.action.isEnabled()
     assert c.dialog.progress.isHidden()
+    c.deleteLater()
+
+
+def mac_plans():
+    versions = ["0.21.1-dev.2", "0.21.0", "0.20.0", "0.19.0-dev.1"]
+    return [{
+        "version": v, "release_tag": "v" + v, "filename": f"MaterialsDataStudio-v{v}-macos-arm64.dmg",
+        "size": 100, "sha256": "a" * 64, "notes": f"Notes for {v}",
+    } for v in versions]
+
+
+def test_macos_stable_install_can_choose_dev_or_downgrade(qapp, qtbot, monkeypatch):
+    monkeypatch.setattr(updates.updates, "__version__", "0.20.0")
+    c = make_controller(qapp, qtbot, macos=True)
+    c.offer_macos({"supported": True, "plans": mac_plans()})
+    versions = c.dialog.versions
+    assert versions is not None
+    assert versions.currentText() == "0.21.0"
+    versions.setCurrentIndex(0)
+    assert c.plan is not None and c.plan["version"] == "0.21.1-dev.2"
+    assert "Notes for 0.21.1-dev.2" in c.dialog.notes.toPlainText()
+    assert c.release_url().endswith("/releases/tag/v0.21.1-dev.2")
+    versions.setCurrentIndex(2)
+    assert not c.dialog.action.isEnabled()
+    versions.setCurrentIndex(3)
+    assert c.dialog.action.isEnabled()
+    assert c.dialog.action.text() == "Download older version"
+    c.deleteLater()
+
+
+def test_macos_startup_only_offers_stable_and_requires_consent(qapp, qtbot, monkeypatch, tmp_path):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(updates.updates, "__version__", "0.21.1-dev.2")
+    c = make_controller(qapp, qtbot, macos=True)
+    operations = []
+    monkeypatch.setattr(c, "start", operations.append)
+    c.automatic = True
+    c.offer_macos({"supported": True, "plans": mac_plans()})
+    assert c.plan is not None and c.plan["version"] == "0.21.0"
+    assert c.dialog.versions.isHidden()
+    assert c.dialog.recheck.text() == "Choose version…"
+    assert operations == []
+    c.dialog.action.click()
+    assert operations == ["download"]
+    c.cancel()
+    c.dialog.recheck.click()
+    assert c.dialog.versions.currentText() == "0.21.0"
+    c.dialog.versions.setCurrentIndex(0)
+    assert c.plan is not None and c.plan["version"] == "0.21.1-dev.2"
+    assert operations == ["download"]
+    c.deleteLater()
+
+
+def test_macos_startup_offer_ignores_dev_builds_when_latest_stable_is_installed(qapp, qtbot, monkeypatch):
+    monkeypatch.setattr(updates.updates, "__version__", "0.21.0")
+    c = updates.UpdateController(qapp)
+    c.macos = c.automatic = True
+    c.offer_macos({"supported": True, "plans": mac_plans()})
+    assert c.dialog is None
     c.deleteLater()

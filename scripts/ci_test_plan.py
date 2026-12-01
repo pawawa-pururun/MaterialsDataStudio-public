@@ -13,7 +13,7 @@ from pathlib import Path
 SAFETY = (
     "tests/test_publication_safety.py", "tests/test_installer_bootstrap.py",
     "tests/integrations/test_updates.py", "tests/integrations/test_update_native.py",
-    "tests/gui/test_updates.py", "tests/tools/test_sandbox_paths.py",
+    "tests/integrations/test_macos_updates.py", "tests/gui/test_updates.py", "tests/tools/test_sandbox_paths.py",
     "tests/tools/test_procedure_interaction.py", "tests/tools/test_igor_realistic_profile.py",
     "tests/core/test_session.py", "tests/core/test_recovery.py",
     "tests/xrd/test_reference_search.py", "tests/graph_mcp",

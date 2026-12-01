@@ -152,3 +152,55 @@ verification** が動きます。Linux x86_64アーカイブとApple Silicon用m
 DMGを、チェックサム付きのActions成果物として確認できます。WindowsではSetupを
 ビルドし、同梱ファイルを検証します。PRと正式配布用ビルドの両方で最終DMGをApple Silicon上で検証し、
 Release説明には検証済みの配布物へのリンクを日英で掲載します。
+
+## macOS development builds and prereleases / macOS開発版のビルドと配布
+
+### English
+
+Run **Actions → macOS development build** on the branch to build and enter a
+version such as `0.17.5-dev.1`. The workflow builds and tests an Apple Silicon
+DMG and uploads the DMG and SHA-256 file. For a release, enable
+`release_candidate` in an approved private build repository and collect all
+three artifacts in one directory. This includes the mounted-image audit,
+corresponding sources, and build record. A clean checkout on Apple Silicon
+can produce the same release inputs locally after the focused checks pass.
+
+    uv sync --frozen --extra dev
+    QT_QPA_PLATFORM=offscreen uv run pytest -q tests/integrations/test_macos_updates.py tests/gui/test_updates.py
+    uv run python scripts/build_desktop.py --macos-dev-version 0.17.5-dev.1 --macos-audit --output release_assets
+
+After the source and native checks pass, create the immutable tag
+`v0.17.5-dev.1` on the exact built commit in the approved publication repository.
+Use the audited artifacts and bilingual notes to prepare a draft. Promotion
+requires explicit distribution authorization and the SHA256SUMS digest printed
+by the draft command.
+
+    uv run python -m scripts.publish_macos_development draft 0.17.5-dev.1 --notes /path/to/bilingual-notes.md
+    uv run python -m scripts.publish_macos_development promote 0.17.5-dev.1 --sha256sums-digest APPROVED_DIGEST
+
+The prerelease provides the Apple Silicon DMG, checksums, and corresponding and
+application sources. macOS clients list published development prereleases for
+manual selection. Stable publication carries older Mac DMGs and their checksums
+forward along with corresponding sources before cleaning up older stable
+Release entries, so they remain selectable. Preserve development prereleases
+and their assets while offering those versions.
+
+### 日本語
+
+**Actions → macOS development build** で対象ブランチと
+`0.17.5-dev.1` のようなバージョンを指定します。Apple Silicon向けDMGをビルド・検証し、
+DMGとSHA-256を成果物に収録します。配布用は承認済みの非公開ビルド用リポジトリで
+`release_candidate` を有効にし、3つの成果物を同じフォルダへ展開します。
+マウント済みDMGの監査アーカイブ、対応ソース、ビルド記録を同梱します。Apple
+Silicon Macのクリーンな作業ツリーでも、上記の検査とコマンドで配布用成果物を作れます。
+
+ソースとmacOS実機の検査に合格したコミットに、配布先で
+`v0.17.5-dev.1` のような版付きタグを作ります。監査済みの配布物と日英リリースノートを
+使い、上記の `draft` コマンドでドラフトを準備します。配布の明示承認後に、
+ドラフト作成時に表示されたSHA256SUMSのハッシュを指定して `promote` を実行します。
+
+開発版はApple Silicon用DMG、チェックサム、対応ソース、アプリソースを含む
+プレリリースとして公開され、macOSの手動更新で選べます。stableの正式配布では
+旧版のmacOS用DMGとチェックサムを対応ソースとともに最新Releaseへ移してから、
+旧stableのReleaseを整理します。開発版を選択可能にしておく間は、対応する
+プレリリースと配布物を保持します。
