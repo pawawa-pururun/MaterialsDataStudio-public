@@ -1,10 +1,12 @@
 """Restore only checksum-pinned reference release assets from this repository."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import subprocess
 from pathlib import Path
+from shutil import copyfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -17,6 +19,9 @@ def matches(path: Path, item: dict) -> bool:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed-directory", type=Path, help="Explicit input directory for the first draft")
+    seed = parser.parse_args().seed_directory
     repository = json.loads((ROOT / "packaging/publication.json").read_text(encoding="utf-8"))["repository"]
     items = json.loads((ROOT / "packaging/reference_assets.json").read_text(encoding="utf-8"))
     folder = ROOT / "release_assets"
@@ -26,6 +31,14 @@ def main() -> None:
             raise ValueError("Unsafe reference asset name")
         path = folder / item["name"]
         if matches(path, item):
+            continue
+        if seed is not None:
+            source = seed / item["name"]
+            if not matches(source, item) or path.exists():
+                raise ValueError("Reference seed is missing, mismatched or would overwrite a file: " + item["name"])
+            copyfile(source, path)
+            if not matches(path, item):
+                raise ValueError("Copied reference seed differs from the reviewed hash")
             continue
         metadata = json.loads(subprocess.check_output(["gh", "api", f"repos/{repository}/releases/latest"], text=True))
         found = next((a for a in metadata["assets"] if all(a.get(k) == item[k] for k in ("name", "size", "digest"))), None)

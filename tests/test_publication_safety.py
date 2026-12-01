@@ -1,7 +1,9 @@
 """Publication boundaries must fail before remote mutation or unsafe extraction."""
 from __future__ import annotations
 
+import io
 import json
+import subprocess
 import zipfile
 from unittest.mock import MagicMock
 
@@ -10,7 +12,9 @@ from scripts import prepare_reference_notices as notices
 from scripts import publication_check as guard
 from scripts import publish_release as releases
 from scripts import validate_publication as validation
+from scripts.ci_package_targets import package_targets
 from scripts.collect_licenses import legal_name
+from scripts.publication_privacy import PrivacyAudit, git_scan
 from scripts.verify_local_package import verify_frozen_application
 
 
@@ -73,10 +77,11 @@ def test_unsigned_installer_needs_explicit_policy():
 def test_public_mp_distribution_requires_completed_contact(monkeypatch):
     monkeypatch.setattr(releases, "policy", lambda: {
         "repository": "owner/approved", "allow_public_repository": True,
+        "repository_id": 1,
         "public_readiness": {"terms_reviewed": True}, "distribute_materials_project": True,
         "deferred_items": {"materials_project_redistribution_contact_completed": False},
     })
-    monkeypatch.setattr(releases, "api", lambda *_a: {"full_name": "owner/approved", "private": False})
+    monkeypatch.setattr(releases, "api", lambda *_a: {"full_name": "owner/approved", "id": 1, "private": False})
     with pytest.raises(ValueError, match="contact"):
         releases.target_repository()
 
@@ -192,8 +197,8 @@ def test_release_verifies_selected_native_package_and_checksum(tmp_path, monkeyp
 
 
 def test_private_history_root_is_rejected(monkeypatch):
-    monkeypatch.setattr(guard, "config", lambda: {"baseline_id": "reviewed"})
-    monkeypatch.setattr(guard, "git", lambda *args: "old-root" if args[0] == "rev-list" else "different-root")
+    monkeypatch.setattr(guard, "config", lambda: {"baseline_id": "reviewed", "baseline_commit": "clean-root"})
+    monkeypatch.setattr(guard, "git", lambda *args: "old-root" if args[0] == "rev-list" else "reviewed")
     with pytest.raises(ValueError, match="Private development history"):
         guard.history_checks()
 
@@ -241,7 +246,53 @@ def test_published_release_is_never_replaced(monkeypatch):
     monkeypatch.setattr(releases, "api", lambda endpoint, **_kw: {"sha": "same-commit"} if endpoint.endswith("/commits/v0.14.7") else pytest.fail("No mutation allowed"))
     monkeypatch.setattr(releases, "all_releases", lambda _repo: [{"tag_name": "v0.14.7", "draft": False}])
     with pytest.raises(ValueError, match="immutable"):
-        releases.publish()
+        releases.draft()
+
+
+def test_reused_repository_name_does_not_bypass_identity_check(monkeypatch):
+    monkeypatch.setattr(releases, "policy", lambda: {"repository": "owner/approved", "repository_id": 2})
+    monkeypatch.setattr(releases, "api", lambda *_a: {"full_name": "owner/approved", "id": 1, "private": True})
+    with pytest.raises(ValueError, match="Wrong publication repository"):
+        releases.target_repository()
+
+
+def test_privacy_audit_checks_removed_content_in_an_intermediate_commit(tmp_path):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-b", "main")
+    git("config", "user.name", "Publication Test")
+    git("config", "user.email", "publication@example.invalid")
+    tracked = tmp_path / "fixture.txt"
+    tracked.write_text("test sample only", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "Audited baseline")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    tracked.write_text("synthetic-research-id-519", encoding="utf-8")
+    git("commit", "-am", "Intermediate fixture")
+    tracked.write_text("test sample only", encoding="utf-8")
+    git("commit", "-am", "Clean current fixture")
+    with pytest.raises(ValueError, match=r"matched text in fixture\.txt"):
+        git_scan(tmp_path, git("rev-parse", "HEAD"), PrivacyAudit({"literals": ["synthetic-research-id-519"]}))
+
+
+def test_privacy_audit_opens_nested_package_members():
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as inner:
+        inner.writestr("metadata.txt", "Ｓｙｎｔｈｅｔｉｃ－ｉｄ－７２０")
+    outer = io.BytesIO()
+    with zipfile.ZipFile(outer, "w") as archive:
+        archive.writestr("nested.zip", payload.getvalue())
+    outer.seek(0)
+    with pytest.raises(ValueError, match=r"matched text in package\.zip/nested\.zip/metadata\.txt"):
+        PrivacyAudit({"literals": ["synthetic-id-720"]}).scan("package.zip", outer)
+
+
+def test_package_selection_keeps_windows_only_changes_separate():
+    assert package_targets(["README.md", "packaging/build_installer.ps1"]) == {"windows"}
+    assert package_targets(["docs/user_manual.md"]) == set()
+    assert package_targets(["packaging/macos_entitlements.plist", "src/materials_data_studio/integrations/linux_files.py"]) == {"linux", "macos"}
+    assert package_targets(["src/materials_data_studio/modules/xrd/native_xrd.rs"]) == {"linux", "macos", "windows"}
 
 
 @pytest.mark.parametrize("desktop", [(), ("linux",), ("macos",), ("linux", "macos")])

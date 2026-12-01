@@ -47,7 +47,7 @@ def api(endpoint: str, *, method: str = "GET", payload: dict | None = None):
 def target_repository() -> dict:
     config = policy()
     repo = api("repos/" + config["repository"])
-    if repo["full_name"] != config["repository"]:
+    if repo["full_name"] != config["repository"] or repo["id"] != config["repository_id"]:
         raise ValueError("Wrong publication repository")
     if not repo["private"] and (not config["allow_public_repository"] or not all(config["public_readiness"].values())):
         raise ValueError("Public distribution readiness is not approved")
@@ -74,6 +74,9 @@ def identity() -> tuple[str, str]:
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Invalid release version")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    roots = subprocess.check_output(["git", "rev-list", "--max-parents=0", commit], cwd=ROOT, text=True).splitlines()
+    if roots != [policy()["baseline_commit"]]:
+        raise ValueError("Release history does not start at the audited root")
     tagged = subprocess.check_output(["git", "rev-parse", "v" + version + "^{}"], cwd=ROOT, text=True).strip()
     if commit != tagged or subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
         raise ValueError("Release must use the clean exact version-tag checkout")
@@ -88,7 +91,8 @@ def validate_feed(folder: Path, version: str) -> None:
     item = assets[0]
     if version != "0.14.7" and version != "0.14.8":
         notes = item.get("NotesMarkdown", "")
-        if "## English" not in notes or "## 日本語" not in notes or "v" + version not in notes:
+        if ("## English" not in notes or "## 日本語" not in notes or "v" + version not in notes
+                or "{{DESKTOP_" in notes):
             raise ValueError("Update feed must include bilingual release notes")
     expected = f"MaterialsDataStudio-{version}-full.nupkg"
     if (item["PackageId"] != "MaterialsDataStudio" or item["Version"] != version or item["Type"] != "Full" or item["FileName"] != expected):
@@ -107,7 +111,7 @@ def desktop_package_names(version: str) -> dict[str, str]:
             for target in targets}
 
 
-def assemble(*, desktop: tuple[str, ...] = ()) -> Path:
+def assemble(*, desktop: tuple[str, ...] = (), retained: tuple[str, ...] = ()) -> Path:
     version, commit = identity()
     folder = ROOT / "release_assets"
     folder.mkdir(exist_ok=True)
@@ -140,7 +144,7 @@ def assemble(*, desktop: tuple[str, ...] = ()) -> Path:
             title = source.read_text(encoding="utf-8").splitlines()[0].lstrip("# ")
             page = re.sub(r"<title>.*?</title>", lambda _m, title=title: "<title>" + html.escape(title) + "</title>", page)
             name = output_names.get(source.resolve(), source.relative_to(ROOT / "docs").with_suffix(".html").as_posix())
-            archive.writestr(name, page)
+            archive.writestr(zipfile.ZipInfo(name), page, compress_type=zipfile.ZIP_DEFLATED)
     names = [f"MaterialsDataStudio-v{version}-Setup.exe", f"MaterialsDataStudio-v{version}-Setup.exe.sha256",
              f"MaterialsDataStudio-{version}-full.nupkg", "releases.win.json", app_source.name, manual_archive.name,
              f"MaterialsDataStudio-v{version}-CorrespondingSources.zip", "COD-Inorganic-2026-07.zip", "COD-Inorganic-2026-07.zip.sha256",
@@ -149,7 +153,7 @@ def assemble(*, desktop: tuple[str, ...] = ()) -> Path:
              "REFERENCE_DATABASE_NOTICES.txt", "REFERENCE_DATABASE_NOTICES_ja.txt", "reference-payload-verification.json"]
     # Retain versioned corresponding/application source previously offered with
     # binaries when using a latest-only release listing.
-    names += [p.name for p in folder.glob("MaterialsDataStudio-v*-*Source*.zip") if p.name not in names]
+    names.extend(retained)
     names = [name for name in names if not name.startswith("MaterialsProject-") or policy().get("distribute_materials_project", False)]
     if desktop:
         packages = desktop_package_names(version)
@@ -224,9 +228,10 @@ def all_releases(repository: str) -> list[dict]:
         page += 1
 
 
-def retain_sources(repository: str, releases: list[dict]) -> None:
+def retain_sources(repository: str, releases: list[dict]) -> tuple[str, ...]:
     folder = ROOT / "release_assets"
     folder.mkdir(exist_ok=True)
+    retained: set[str] = set()
     for release in releases:
         if release["draft"]:
             continue
@@ -238,6 +243,8 @@ def retain_sources(repository: str, releases: list[dict]) -> None:
                 gh("release", "download", release["tag_name"], "--repo", repository, "--pattern", asset["name"], "--dir", str(folder))
             if "sha256:" + digest(path) != asset["digest"]:
                 raise ValueError("Historical corresponding-source checksum mismatch")
+            retained.add(asset["name"])
+    return tuple(sorted(retained))
 
 
 def render_release_notes(template: str, version: str, repository: str, desktop: tuple[str, ...]) -> str:
@@ -262,7 +269,7 @@ def render_release_notes(template: str, version: str, repository: str, desktop: 
     return template.replace("{{VERSION}}", version).replace("{{REPOSITORY}}", repository).replace("{{CHECKSUMS}}", "SHA256SUMS")
 
 
-def publish(*, keep_previous: bool = False, desktop: tuple[str, ...] = ()) -> None:
+def release_context() -> tuple[dict, str, str, list[dict], dict | None]:
     repository_info = target_repository()
     repository = repository_info["full_name"]
     version, commit = identity()
@@ -276,24 +283,79 @@ def publish(*, keep_previous: bool = False, desktop: tuple[str, ...] = ()) -> No
     prior = [r for r in releases if not r["draft"]]
     if any(tuple(map(int, r["tag_name"].removeprefix("v").split("."))) >= tuple(map(int, version.split("."))) for r in prior if re.fullmatch(r"v\d+\.\d+\.\d+", r["tag_name"])):
         raise ValueError("Release versions must increase")
-    retain_sources(repository, prior)
-    build_python = ROOT / ".build-envs" / ("v" + version.replace(".", "")) / "Scripts/python.exe"
-    subprocess.run([str(build_python), str(ROOT / "scripts/verify_installer.py")], cwd=ROOT, check=True)
-    assemble(desktop=desktop)
+    return repository_info, version, commit, prior, current
+
+
+def verify_build_record(repository: str, commit: str, version: str, desktop: tuple[str, ...]) -> None:
+    folder = ROOT / "release_assets"
+    record = json.loads((folder / "build-record.json").read_text(encoding="utf-8-sig"))
+    if (record["repository_id"] != policy()["repository_id"] or record["source_commit"] != commit
+            or type(record["run_id"]) is not int or record["run_id"] <= 0):
+        raise ValueError("Build record does not match the audited release source")
+    run = api(f"repos/{repository}/actions/runs/{record['run_id']}")
+    if (run["conclusion"] != "success" or run["event"] != "workflow_dispatch"
+            or run["path"].split("@")[0] != ".github/workflows/release.yml"
+            or run["head_sha"] != commit):
+        raise ValueError("The release build did not pass on the exact main commit")
+    required = {"signature.json", "releases.win.json", f"MaterialsDataStudio-v{version}-Setup.exe",
+                f"MaterialsDataStudio-v{version}-Setup.exe.sha256", f"MaterialsDataStudio-{version}-full.nupkg",
+                f"MaterialsDataStudio-v{version}-CorrespondingSources.zip"}
+    packages = desktop_package_names(version)
+    for platform in desktop:
+        required.update((packages[platform], packages[platform] + ".sha256"))
+    if not required <= record["files"].keys():
+        raise ValueError("The official build record is missing a required package")
+    for name, sha in record["files"].items():
+        if Path(name).name != name or digest(folder / name) != sha:
+            raise ValueError("Release inputs differ from the official build record")
+
+
+def checked_assets(desktop: tuple[str, ...]) -> dict:
+    from scripts.publication_privacy import PrivacyAudit
+
+    folder = ROOT / "release_assets"
     manifest = verify_local(desktop=desktop)
     validate_signature(manifest["signature"], policy())
+    expected = {i["name"]: {"size": i["bytes"], "digest": "sha256:" + i["sha256"]} for i in manifest["assets"]}
+    for name in ("release-manifest.json", "SHA256SUMS"):
+        path = folder / name
+        expected[name] = {"size": path.stat().st_size, "digest": "sha256:" + digest(path)}
+    audit = PrivacyAudit.local(ROOT)
+    for name in expected:
+        with (folder / name).open("rb") as asset:
+            audit.scan(name, asset)
+        if "sha256:" + digest(folder / name) != expected[name]["digest"]:
+            raise ValueError("File changed while the publication audit was running")
+    print(f"Local privacy and checksum verification passed on {len(expected)} release files.", flush=True)
+    return expected
+
+
+def draft(*, desktop: tuple[str, ...] = ()) -> None:
+    repository_info, version, commit, prior, current = release_context()
+    if not repository_info["private"]:
+        raise ValueError("This draft procedure requires private visibility before upload")
+    repository = repository_info["full_name"]
+    tag = "v" + version
+    verify_build_record(repository, commit, version, desktop)
+    retained = retain_sources(repository, prior)
+    folder = ROOT / "release_assets"
+    if not current or not (folder / "release-manifest.json").is_file():
+        sys.path.insert(0, str(ROOT))
+        from scripts import build_manual
+
+        build_manual.main()
+        assemble(desktop=desktop, retained=retained)
+    expected = checked_assets(desktop)
     notes = render_release_notes(
         (ROOT / "packaging/release_notes.md").read_text(encoding="utf-8"), version, repository, desktop,
     )
     if "## English" not in notes or "## 日本語" not in notes:
         raise ValueError("Both release-note languages are required")
+    if not target_repository()["private"]:
+        raise ValueError("The repository must remain private for draft upload")
     if current is None:
         current = api(f"repos/{repository}/releases", method="POST", payload={"tag_name": tag, "target_commitish": commit,
                        "name": "Materials Data Studio " + tag, "body": notes, "draft": True, "prerelease": False})
-    expected = {i["name"]: {"size": i["bytes"], "digest": "sha256:" + i["sha256"]} for i in manifest["assets"]}
-    for name in ("release-manifest.json", "SHA256SUMS"):
-        path = ROOT / "release_assets" / name
-        expected[name] = {"size": path.stat().st_size, "digest": "sha256:" + digest(path)}
     for name, identity_data in expected.items():
         current = api(f"repos/{repository}/releases/{current['id']}")
         found = next((a for a in current["assets"] if a["name"] == name), None)
@@ -304,7 +366,20 @@ def publish(*, keep_previous: bool = False, desktop: tuple[str, ...] = ()) -> No
         print(f"Uploading {name} ({identity_data['size']:,} bytes)", flush=True)
         gh("release", "upload", tag, str(ROOT / "release_assets" / name), "--repo", repository)
     verify_remote(repository, current["id"], expected)
-    api(f"repos/{repository}/releases/{current['id']}", method="PATCH", payload={"draft": False, "make_latest": "true", "body": notes})
+    print("Verified private draft: " + current["html_url"], flush=True)
+    print("Manifest SHA-256: " + expected["release-manifest.json"]["digest"].removeprefix("sha256:"), flush=True)
+
+
+def promote(approved_manifest: str, *, keep_previous: bool = False, desktop: tuple[str, ...] = ()) -> None:
+    repository_info, _, _, prior, current = release_context()
+    if repository_info["private"] or current is None:
+        raise ValueError("Promotion requires an existing audited draft and approved public visibility")
+    repository = repository_info["full_name"]
+    expected = checked_assets(desktop)
+    if expected["release-manifest.json"]["digest"] != "sha256:" + approved_manifest:
+        raise ValueError("Draft manifest differs from the explicitly approved digest")
+    verify_remote(repository, current["id"], expected)
+    api(f"repos/{repository}/releases/{current['id']}", method="PATCH", payload={"draft": False, "make_latest": "true"})
     if not keep_previous:
         for old in prior:
             latest = api(f"repos/{repository}/releases/latest")
@@ -312,7 +387,7 @@ def publish(*, keep_previous: bool = False, desktop: tuple[str, ...] = ()) -> No
                 raise ValueError("Latest changed; no cleanup allowed")
             verify_remote(repository, current["id"], expected)
             api(f"repos/{repository}/releases/{old['id']}", method="DELETE")
-    print(f"Published in {target_repository()['visibility']} repository: https://github.com/{repository}/releases/tag/{tag}", flush=True)
+    print("Published: " + current["html_url"], flush=True)
 
 
 def verify_remote(repository: str, release_id: int, expected: dict) -> None:
@@ -327,8 +402,9 @@ def verify_remote(repository: str, release_id: int, expected: dict) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("assemble", "verify", "publish"))
+    parser.add_argument("action", choices=("assemble", "verify", "draft", "promote"))
     parser.add_argument("--keep-previous", action="store_true")
+    parser.add_argument("--manifest-sha256", help="Explicitly approved manifest digest for promotion")
     parser.add_argument("--desktop", action="append", choices=DESKTOP_PLATFORMS.values(), default=[],
                         help="Require a native desktop package and its checksum (repeat for each platform)")
     args = parser.parse_args()
@@ -337,5 +413,9 @@ if __name__ == "__main__":
         assemble(desktop=desktop)
     elif args.action == "verify":
         verify_local(desktop=desktop)
+    elif args.action == "draft":
+        draft(desktop=desktop)
     else:
-        publish(keep_previous=args.keep_previous, desktop=desktop)
+        if not args.manifest_sha256 or not re.fullmatch(r"[0-9a-f]{64}", args.manifest_sha256):
+            parser.error("Promotion requires --manifest-sha256 with the explicitly approved digest.")
+        promote(args.manifest_sha256, keep_previous=args.keep_previous, desktop=desktop)

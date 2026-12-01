@@ -12,6 +12,8 @@
 
 ### Changes in v{{VERSION}}
 
+- Windows and Linux distribution resumes at the existing GitHub Releases address from the audited source history. The Windows installer and in-app update use the existing application identity.
+- Windows update notes render without template placeholders.
 - Use **Graph → Create Graph from Template** to turn measurement files or existing waves into editable XY, XRD, MPMS or PPMS figures.
 - Use the optional Graph Editor MCP server from a source checkout to reproduce editable figures. Synthetic XRD examples cover parent structures and pressure-series maps.
 - Run the Linux x86_64 app from the extracted folder. It includes Rust acceleration for XRD and large numeric files. Windows retains in-app updates, and Linux packages are updated manually.
@@ -54,6 +56,8 @@ MDS application code is MIT; dependencies and data retain their own licenses. MD
 
 ### v{{VERSION}}の変更点
 
+- 監査済みのソースからWindows版・Linux版の配布を従来のGitHub ReleasesのURLで再開します。Windowsのインストール先とアプリ内更新の識別子を維持しています。
+- Windowsのソフト内更新に表示するリリースノートのテンプレート記号を取り除きました。
 - **Graph → テンプレートから作図**で、測定ファイルや読み込み済みのWaveから編集可能なXY・XRD・MPMS・PPMSの図を作れます。
 - ソース版からオプションのGraph Editor MCPサーバーを使うと、編集可能な図を再現できます。合成データによるXRDの作図例として、母構造と圧力系列マップを収録しました。
 - Linux x86_64版はアーカイブを展開して起動できます。XRD計算と大容量数値ファイル処理にはRustによる高速化が適用されます。Windows版はソフト内更新に対応し、Linux版は手動で更新します。
