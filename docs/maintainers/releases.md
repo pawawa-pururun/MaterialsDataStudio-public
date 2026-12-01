@@ -11,13 +11,12 @@ Same-version replacement tools from the private development process are not expo
 
 PRs require publication and safety checks, with test scope selected from the affected files.
 An ordinary main merge runs lightweight publication checks. For official distribution,
-dispatch Desktop release build from private main with the exact version tag
+dispatch Desktop release build from the approved distribution repository's main with the exact version tag
 (`gh workflow run release.yml --ref main -f version_tag=vX.Y.Z`).
 The workflow resolves the tag to a commit on main and checks for a successful
 PR run that tested the exact same Git tree. It uses focused tests when that
 evidence is available and full tests otherwise. The Windows, macOS and selected
-Linux jobs then build in parallel from the tagged commit. The private artifact
-combines the audited build inputs for review.
+Linux jobs then build in parallel from the tagged commit. The workflow combines the verified build inputs in an allowlisted artifact.
 If Actions is unavailable, retain the local validation
 results and defer distribution until the hosted build succeeds.
 
@@ -52,38 +51,26 @@ required to run on Apple Silicon.
 After the tagged Windows checks pass on Python 3.12 and 3.14, Actions builds
 and verifies the desktop packages on their respective platforms. The macOS job
 mounts the finished DMG, verifies the bundle and exercises the packaged app in
-offscreen and Cocoa modes. The private CI artifact also contains an archive of
+offscreen and Cocoa modes. The CI artifact also contains an archive of
 the mounted files for local privacy review. The Release includes the DMG and
 its checksum, matching sources, and a bilingual download link. The audit archive
-and build record stay in the private review process.
+and build record are CI evidence and are omitted from the Release assets.
 
-### Review and stage the first draft
+### Verify and stage a draft
 
-1. In the exact tagged checkout, download the successful run's `private-release-build` artifact into `release_assets`. Its build record ties those files to the tested main commit and Actions run.
-2. Run `python -m scripts.restore_reference_assets --seed-directory` with the locally reviewed COD directory. Only manifest-matched files are accepted.
-3. Run `python -m scripts.publish_release draft --desktop linux`. It includes the macOS DMG by default, adds Linux when requested, and checks the mounted Mac payload with the local privacy policy before upload. It also assembles the sources and manuals and verifies the draft’s asset digests.
-4. After separate authorization for public visibility and distribution, run `python -m scripts.publish_release promote --desktop linux --manifest-sha256` with the approved digest and the same CI build files, including the private audit archive. Recheck the Windows feed anonymously.
+Run the workflow from the approved distribution repository. This works with either
+repository visibility. Official jobs use GitHub-hosted runners, a fresh dependency
+install, and the exact version tag on main. Each platform job verifies the finished
+package. The final job checks the Windows feed and signatures, verifies the checksums,
+and uploads only the named build inputs. Diagnostic logs and temporary directories
+are not included in the official artifact.
 
-### Build after the distribution repository becomes public
+1. Download and retain the original `official-release-build` ZIP from the successful run. In the exact tagged checkout, extract its files into `release_assets`.
+2. Obtain the checksum-pinned COD data with `python -m scripts.restore_reference_assets`. For a reviewed local seed, pass `--seed-directory PATH`.
+3. Run `python -m scripts.publish_release draft --desktop linux --build-archive PATH`. This binds the extracted files to the official ZIP, repository, run and exact tag, and scans every Release asset and the mounted DMG contents against the local privacy policy before uploading. The workflow token is read-only. Draft creation uses the separate maintainer session.
+4. After explicit distribution approval, run `python -m scripts.publish_release promote --desktop linux --build-archive PATH --manifest-sha256 DIGEST` with the approved manifest digest. Recheck the Windows feed anonymously once the repository is public.
 
-Create a dedicated **private** repository named `tanabe0719/MaterialsDataStudio-release-build`.
-Record its numeric repository ID outside Git and set the builder repository's Actions variable
-`MDS_RELEASE_BUILDER_ID` to that ID. Use the clean distribution history as its only input.
-Start from a clean checkout of the approved distribution repository. Fast-forward the builder's
-`main` to the **exact** approved version-tag commit, and copy only that version tag.
-Set `MDS_RELEASE_BUILDER_ID` locally too. The pre-push hook accepts the builder's HTTPS
-remote only for an exact tagged source transfer after it verifies the private repository ID.
-Dispatch **Desktop release build** from the builder's `main`. It checks the ID and visibility
-of both repositories, the tag, and reachability from the public `main`.
-Keep the builder's workflow logs and artifacts private.
-
-Download the original artifact ZIP (the Actions artifact download rather than the extracted
-folder), retain it, and place its verified files in `release_assets` of the canonical tagged checkout.
-Run `python -m scripts.publish_release draft --desktop linux --builder-id ID --build-archive PATH`.
-The tool verifies the ZIP against GitHub, binds the build record to the ZIP and tag,
-scans the selected assets and only creates a draft. Save the audited manifest digest.
-With separate publication approval, use `promote` with the same builder arguments and
-`--manifest-sha256`. Retain the CI artifact until promotion completes.
+Keep the original ZIP and the GitHub Actions artifact until promotion completes.
 
 The full-package HTTPS feed is now used by v0.15.0 installed Windows copies. Startup checks respect opt-out. Download and apply require consent; auto-apply-on-startup stays disabled. A separate process handles bounded network operations; apply is armed in the GUI process only after all document confirmations and idle checks. Downloads are pinned to the exact version tag, rechecked against that feed and validated by the SDK. Embed bilingual NotesMarkdown in every new feed using --releaseNotes. Never embed a PAT. Source/portable copies need Setup, and pre-0.15.0 users must first upgrade manually.
 
@@ -105,9 +92,9 @@ Velopackの既存package id `MaterialsDataStudio`、channel `win`、Windows x64�
 
 PRでは変更範囲に応じてPython 3.12・3.14の検査を実施します。通常のmainマージ後は軽量な公開用検査を実行します。
 正式配布時は `gh workflow run release.yml --ref main -f version_tag=vX.Y.Z` のように、mainからバージョンタグを
-指定して、privateリポジトリで Desktop release build を実行します。ワークフローはタグがmainの履歴上にあることを確認し、
+指定して、承認済みの配布リポジトリで Desktop release build を実行します。ワークフローはタグがmainの履歴上にあることを確認し、
 同じGitツリーがPRで検証済みならタグ側では重点検査を行い、証跡がなければ全件テストを実行します。
-タグの検査が成功した後、Windows、macOS、選択したLinuxのビルドを並列で行い、配布物を非公開成果物に集約します。
+タグの検査が成功した後、Windows、macOS、選択したLinuxのビルドを並列で行い、配布物をCI成果物に集約します。
 Actionsを実行できない場合はローカル検査結果を保持し、CIビルドが成功するまで配布を延期します。
 
 「実装して」「pushして」は通常、開発ブランチへの保存またはPR作成までです。
@@ -134,32 +121,23 @@ CODと帰属表示をドラフトで検証してから掲載します。Release�
 タグが指すコミットでWindowsのPython 3.12・3.14の検査が通過した後、
 各OS上でビルド・検証します。macOSでは完成したDMGをマウントし、アプリの署名と
 オフスクリーン・Cocoaでの起動を検査します。マウントした内容はローカルで機密情報検査を
-行うため、CIの非公開成果物にも収録します。ReleaseにはDMGとチェックサム、対応ソース、
-日英のダウンロードリンクを掲載し、監査用アーカイブとビルド記録は非公開の審査で扱います。
+行うため、許可するファイルを絞ったCI成果物にも収録します。ReleaseにはDMGとチェックサム、対応ソース、
+日英のダウンロードリンクを掲載します。監査用アーカイブとビルド記録はCIの証跡として扱います。
 
-### 初回ドラフトの作成と確認
+### ドラフトの作成と確認
 
-1. タグの作業コピーで、成功したCI実行の `private-release-build` を `release_assets` に取得します。ビルド記録には対象コミットとActionsの実行番号が含まれます。
-2. `python -m scripts.restore_reference_assets --seed-directory` で審査済みCODの保管先を指定します。配布マニフェストと一致したファイルだけを取り込みます。
-3. `python -m scripts.publish_release draft --desktop linux` でmacOS版と指定したLinux版、ソース、マニュアルを用意します。DMGの中身を含むローカル検査を通過した配布物をアップロードし、GitHubでもハッシュを照合します。
-4. public化と正式配布の別途承認後、`python -m scripts.publish_release promote --desktop linux --manifest-sha256` に審査済みのハッシュを指定します。監査用アーカイブを含め、審査時と同じCIビルド成果物を使います。公開後はWindows更新フィードを匿名で再確認します。
+配布リポジトリの可視性にかかわらず、同じワークフローを使用します。
+公式ビルドはGitHubホストの新規ランナーで、承認済みタグから依存関係を入れ直して実行します。
+各OS上で完成パッケージを確認し、最終ジョブではWindowsの更新フィードと署名情報、
+チェックサムを照合します。必要な配布用ファイルと証跡を明示してアップロードします。
+診断ログや一時ディレクトリは公式成果物に含めません。
 
-### 配布先をPublicにした後のビルド
+1. 成功したCI実行から `official-release-build` の元ZIPを取得して保管し、正規タグの作業コピーの `release_assets` に展開します。
+2. `python -m scripts.restore_reference_assets` でハッシュを照合したCODを取得します。審査済みのローカル保管先を使う場合は `--seed-directory PATH` を指定します。
+3. `python -m scripts.publish_release draft --desktop linux --build-archive PATH` を実行します。GitHub上の成果物、元ZIP、ビルド記録、実行元リポジトリ、タグ、展開ファイルを照合します。ローカルの機密情報ルールで配布物全体とDMGの中身を検査してから、メンテナの認証でドラフトを作成します。
+4. 正式配布が明示的に承認されたら、`python -m scripts.publish_release promote --desktop linux --build-archive PATH --manifest-sha256 DIGEST` に審査済みのマニフェストハッシュを指定します。Public化後は未ログイン状態でWindows更新フィードを再確認します。
 
-公式ビルド専用の **Private** リポジトリ `tanabe0719/MaterialsDataStudio-release-build` を作ります。
-その数値IDをGitの外で記録し、同じ値をビルド先のActions変数 `MDS_RELEASE_BUILDER_ID` に設定します。
-回収済みの公開用履歴だけを使い、ビルド先の `main` を承認済みの公開用タグと同一のコミットへ
-fast-forwardして、そのバージョンタグだけを送ります。ローカル環境変数にも
-`MDS_RELEASE_BUILDER_ID` を設定します。pre-pushフックは、IDを照合できたPrivateの
-ビルド先HTTPSリモートに限り、公開用タグと同一のソース転送を許可します。ビルド先の `main` から
-**Desktop release build** を実行します。CIは両リポジトリのID・可視性、両方のタグの一致、
-公開用mainから辿れるコミットかを照合します。ビルド先のログ・成果物はPrivateに保ちます。
-
-Actionsから元の成果物ZIPを保管し、正規のタグの作業コピーの `release_assets` に展開します。
-`python -m scripts.publish_release draft --desktop linux --builder-id ID --build-archive PATH` で
-GitHub上のビルド成果物、元ZIP、ビルド記録、タグを照合し、機密情報を検査してドラフトを作成します。
-正式配布が別途承認されたら、同じビルド指定と審査済みの `--manifest-sha256` を付けて
-`promote` を実行します。公開が完了するまでは元のCI成果物を保持してください。
+公開完了までは元ZIPとGitHub上のCI成果物を保管してください。
 
 v0.15.0のWindows導入版はHTTPSのfull feedで更新します。起動時確認は無効化設定を尊重し、取得・適用には確認を挟みます。ネットワークは別プロセスで処理し、適用指示は全保存確認・実行中ジョブの確認後にGUIプロセスから行います。取得先は版付きtagへ固定して再検査し、SDKでhashを検証します。--releaseNotesで新しいfeedに日英NotesMarkdownを埋め込みます。PATは埋め込まず、起動時の自動適用は無効のままです。ソース版・portable版および0.15.0より前の版の初回更新はSetupを使います。
 

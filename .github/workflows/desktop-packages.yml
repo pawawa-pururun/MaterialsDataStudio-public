@@ -12,7 +12,11 @@ on:
         type: string
         default: ''
       release_audit:
-        description: Upload the mounted macOS DMG payload for private release review
+        description: Upload the mounted macOS DMG contents for release review
+        type: boolean
+        default: false
+      official_release:
+        description: Use a fresh dependency install and omit diagnostic uploads
         type: boolean
         default: false
   workflow_dispatch:
@@ -51,7 +55,7 @@ jobs:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.8.15"
-          enable-cache: true
+          enable-cache: ${{ !inputs.official_release }}
           cache-suffix: ${{ runner.os == 'Linux' && 'ubuntu-22.04' || 'macos-latest' }}
       - name: Linux Qt runtime libraries
         if: runner.os == 'Linux'
@@ -68,18 +72,27 @@ jobs:
           build_args=()
           if [ "$RUNNER_OS" = macOS ]; then build_args+=(--macos-audit); fi
           uv run --no-sync python scripts/build_desktop.py --output "$RUNNER_TEMP/mds-native-assets" "${build_args[@]}"
+      - name: Select the exact package for upload
+        id: package
+        shell: bash
+        run: |
+          version=$(python -c 'import json; print(json.load(open("packaging/publication.json"))["version"])')
+          name="MaterialsDataStudio-v${version}-${DESKTOP_TARGET}.${PACKAGE_EXTENSION}"
+          test -f "$RUNNER_TEMP/mds-native-assets/$name"
+          test -f "$RUNNER_TEMP/mds-native-assets/$name.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: MaterialsDataStudio-${{ env.DESKTOP_TARGET }}
           path: |
-            ${{ runner.temp }}/mds-native-assets/MaterialsDataStudio-v*-${{ env.DESKTOP_TARGET }}.${{ env.PACKAGE_EXTENSION }}
-            ${{ runner.temp }}/mds-native-assets/MaterialsDataStudio-v*-${{ env.DESKTOP_TARGET }}.${{ env.PACKAGE_EXTENSION }}.sha256
+            ${{ runner.temp }}/mds-native-assets/${{ steps.package.outputs.name }}
+            ${{ runner.temp }}/mds-native-assets/${{ steps.package.outputs.name }}.sha256
           if-no-files-found: error
           overwrite: true
           compression-level: 0
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: always() && !inputs.official_release
         with:
           name: desktop-diagnostics-${{ env.DESKTOP_TARGET }}
           path: .test-tmp/desktop-build/*smoke.txt
@@ -87,10 +100,10 @@ jobs:
           overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: runner.os == 'macOS' && inputs.release_audit && github.event.repository.private
+        if: runner.os == 'macOS' && inputs.release_audit
         with:
           name: MaterialsDataStudio-macos-audit
-          path: ${{ runner.temp }}/mds-native-assets/MaterialsDataStudio-v*-macos-arm64.dmg.audit.tar.gz
+          path: ${{ runner.temp }}/mds-native-assets/${{ steps.package.outputs.name }}.audit.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

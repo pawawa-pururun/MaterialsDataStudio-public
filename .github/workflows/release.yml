@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: Exact version tag to build for private review
+        description: Exact approved version tag on main
         required: true
         type: string
       build_linux:
@@ -21,8 +21,6 @@ jobs:
     timeout-minutes: 5
     env:
       RELEASE_TAG: ${{ inputs.version_tag }}
-      REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
-      APPROVED_BUILDER_ID: ${{ vars.MDS_RELEASE_BUILDER_ID }}
     permissions:
       contents: read
       actions: read
@@ -35,7 +33,6 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Dispatch this workflow from main.' }
-          if ($env:REPOSITORY_PRIVATE -ne 'true') { throw 'Pre-audit package artifacts require a private repository.' }
           if ($env:RELEASE_TAG -notmatch '\Av[0-9]+[.][0-9]+[.][0-9]+\z') { throw 'An exact version tag is required.' }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,15 +42,10 @@ jobs:
       - name: Resolve and verify the tagged source
         id: check
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $Policy = Get-Content packaging/publication.json -Raw -Encoding utf8 | ConvertFrom-Json
-          if ($env:GITHUB_REPOSITORY -ceq $Policy.repository) {
-            if ($env:GITHUB_REPOSITORY_ID -ne $Policy.repository_id) { throw 'Use the audited repository ID.' }
-          } elseif ($env:GITHUB_REPOSITORY -cne $Policy.private_builder -or
-                    $env:APPROVED_BUILDER_ID -ne $env:GITHUB_REPOSITORY_ID) {
-            throw 'Use the approved private release builder.'
+          if ($env:GITHUB_REPOSITORY -cne $Policy.repository -or $env:GITHUB_REPOSITORY_ID -ne $Policy.repository_id) {
+            throw 'Use the approved publication repository and ID.'
           }
           $Version = $Policy.version
           if ($env:RELEASE_TAG -cne "v$Version") { throw 'Version tag mismatch.' }
@@ -62,20 +54,7 @@ jobs:
           git merge-base --is-ancestor $Commit $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Version tag must point to a commit on the dispatched main history.' }
           if ($Commit -ne $env:GITHUB_SHA) { throw 'Dispatch main must point to the exact tagged commit.' }
-          if ($env:GITHUB_REPOSITORY -cne $Policy.repository) {
-            $PublicRepo = gh api "repos/$($Policy.repository)" | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or $PublicRepo.private -ne $false -or $PublicRepo.id -ne $Policy.repository_id) {
-              throw 'Could not verify the public distribution repository.'
-            }
-            $PublicCommit = gh api "repos/$($Policy.repository)/commits/$env:RELEASE_TAG" --jq .sha
-            if ($LASTEXITCODE -ne 0 -or $PublicCommit -cne $Commit) { throw 'Public tag differs from the private build tag.' }
-            git fetch --no-tags "https://github.com/$($Policy.repository).git" refs/heads/main
-            if ($LASTEXITCODE -ne 0) { throw 'Could not resolve current public main.' }
-            git merge-base --is-ancestor $Commit FETCH_HEAD
-            if ($LASTEXITCODE -ne 0) { throw 'Release tag is outside public main.' }
-          }
           "commit=$Commit" >> $env:GITHUB_OUTPUT
-          "source_repository=$($Policy.repository)" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
@@ -84,7 +63,6 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          MDS_RELEASE_SOURCE_REPOSITORY: ${{ steps.check.outputs.source_repository }}
         run: python -m scripts.ci_test_plan --release-proof >> $env:GITHUB_OUTPUT
   test:
     needs: source
@@ -99,6 +77,7 @@ jobs:
     with:
       platform: linux
       source_ref: ${{ needs.source.outputs.commit }}
+      official_release: true
 
   macos:
     needs: [source, test]
@@ -107,6 +86,7 @@ jobs:
       platform: macos
       source_ref: ${{ needs.source.outputs.commit }}
       release_audit: true
+      official_release: true
 
   windows:
     needs: [source, test]
@@ -124,6 +104,7 @@ jobs:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: '0.8.15'
+          enable-cache: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
@@ -136,16 +117,22 @@ jobs:
         run: uv run --no-sync python scripts/build_manual.py
       - run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -Package -SkipValidation
       - run: uv run python scripts/prepare_corresponding_sources.py --bundle
+      - name: Read version for the Windows package allowlist
+        id: version
+        shell: pwsh
+        run: |
+          $Version = (Get-Content packaging/publication.json -Raw | ConvertFrom-Json).version
+          "version=$Version" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: windows-release-package
           path: |
-            release_assets/*-Setup.exe
-            release_assets/*-Setup.exe.sha256
-            release_assets/*-full.nupkg
+            release_assets/MaterialsDataStudio-${{ inputs.version_tag }}-Setup.exe
+            release_assets/MaterialsDataStudio-${{ inputs.version_tag }}-Setup.exe.sha256
+            release_assets/MaterialsDataStudio-${{ steps.version.outputs.version }}-full.nupkg
             release_assets/releases.win.json
             release_assets/signature.json
-            release_assets/*-CorrespondingSources.zip
+            release_assets/MaterialsDataStudio-${{ inputs.version_tag }}-CorrespondingSources.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -177,7 +164,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-linux-x86_64 --dir release_assets
-      - name: Download the macOS DMG, checksum, and private audit archive
+      - name: Download the verified macOS DMG, checksum, and mounted contents
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,25 +172,22 @@ jobs:
           gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-arm64 --dir release_assets
           if ($LASTEXITCODE -ne 0) { throw 'macOS package download failed.' }
           gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-audit --dir release_assets
-      - name: Record build identity and file digests
-        shell: pwsh
+      - uses: actions/setup-python@5fda3b95a4ea91299a94e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Verify the exact build payload before upload
+        id: verified
+        shell: bash
+        env:
+          BUILD_LINUX: ${{ inputs.build_linux }}
         run: |
-          $Files = @{}
-          Get-ChildItem release_assets -File | ForEach-Object {
-            $Files[$_.Name] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          }
-          @{
-            repository_id = [long](Get-Content packaging/publication.json -Raw -Encoding utf8 | ConvertFrom-Json).repository_id
-            build_repository = $env:GITHUB_REPOSITORY
-            build_repository_id = [long]$env:GITHUB_REPOSITORY_ID
-            run_id = [long]$env:GITHUB_RUN_ID
-            source_commit = (git rev-parse HEAD)
-            files = $Files
-          } | ConvertTo-Json -Depth 4 | Set-Content release_assets/build-record.json -Encoding utf8
+          desktop=()
+          if [[ "$BUILD_LINUX" = true ]]; then desktop+=(--desktop linux); fi
+          python -m scripts.publish_release record-build "${desktop[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: private-release-build
-          path: release_assets/*
+          name: official-release-build
+          path: ${{ steps.verified.outputs.paths }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

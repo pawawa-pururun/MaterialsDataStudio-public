@@ -92,7 +92,7 @@ def tag_has_pr_evidence(repository: str) -> bool:
 def main() -> None:
     if sys.argv[1:] == ["--release-proof"]:
         try:
-            matched = tag_has_pr_evidence(os.environ.get("MDS_RELEASE_SOURCE_REPOSITORY") or os.environ["GITHUB_REPOSITORY"])
+            matched = tag_has_pr_evidence(os.environ["GITHUB_REPOSITORY"])
         except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
             matched = False
         print(f"verified={'true' if matched else 'false'}")

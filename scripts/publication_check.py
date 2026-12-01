@@ -178,10 +178,8 @@ def check_push(remote: str, url: str) -> None:
 
     settings = config()
     expected = settings["repository"]
-    builder = settings.get("private_builder")
     normalized = url.removesuffix(".git").rstrip("/")
-    approved_builder = bool(builder and normalized == f"https://github.com/{builder}")
-    if normalized not in {f"https://github.com/{expected}", f"git@github.com:{expected}", f"ssh://git@github.com/{expected}"} and not approved_builder:
+    if normalized not in {f"https://github.com/{expected}", f"git@github.com:{expected}", f"ssh://git@github.com/{expected}"}:
         raise ValueError("Push destination is not the approved publication repository")
     if git("status", "--porcelain"):
         raise ValueError("Commit all reviewed changes before pushing")
@@ -190,29 +188,12 @@ def check_push(remote: str, url: str) -> None:
             or (not metadata["private"] and not settings["allow_public_repository"])):
         raise ValueError("Repository visibility is not approved by the publication policy")
     head = git("rev-parse", "HEAD")
-    if approved_builder:
-        builder_id = os.environ.get("MDS_RELEASE_BUILDER_ID", "")
-        destination = json.loads(subprocess.check_output(["gh", "api", f"repos/{builder}"], text=True, encoding="utf-8"))
-        if (metadata["private"] or not builder_id.isascii() or not builder_id.isdecimal()
-                or destination["full_name"] != builder or not destination["private"]
-                or destination["id"] != int(builder_id)):
-            raise ValueError("A public source and a pinned private builder are required for build transfer")
-        tagged = json.loads(subprocess.check_output(
-            ["gh", "api", f"repos/{expected}/commits/v{settings['version']}"], text=True, encoding="utf-8",
-        ))
-        ancestry = json.loads(subprocess.check_output(
-            ["gh", "api", f"repos/{expected}/compare/{head}...main"], text=True, encoding="utf-8",
-        ))
-        if tagged["sha"] != head or ancestry["status"] not in {"identical", "ahead"}:
-            raise ValueError("Only the exact public version tag on main may be transferred to the builder")
     for line in sys.stdin:
         if not line.strip():
             continue
         local_ref, local_sha, remote_ref, remote_sha = line.split()
         if set(local_sha) == {"0"}:
             raise ValueError("Ref deletion is not allowed by the publication hook")
-        if approved_builder and remote_ref not in {"refs/heads/main", "refs/tags/v" + settings["version"]}:
-            raise ValueError("Only main and the current version tag may be transferred to the builder")
         if git("rev-parse", local_sha + "^{commit}") != head:
             raise ValueError("Push only the currently validated checkout and its version tag.")
         if remote_ref.startswith("refs/tags/") and set(remote_sha) != {"0"} and local_sha != remote_sha:
@@ -223,8 +204,7 @@ def check_push(remote: str, url: str) -> None:
     if result.get("fingerprint") != fingerprint() or not result.get("passed"):
         raise ValueError("Run validate_publication.py for the current content before push")
     git_scan(ROOT, head, PrivacyAudit.local(ROOT))
-    print(f"Approved push target: {remote}: {builder if approved_builder else expected} "
-          f"({'private builder' if approved_builder else metadata['visibility']})")
+    print(f"Approved push target: {remote}: {expected} ({metadata['visibility']})")
 
 
 def main() -> None:

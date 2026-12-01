@@ -207,7 +207,7 @@ def test_release_verifies_selected_native_package_and_checksum(tmp_path, monkeyp
             releases.verify_local()
 
 
-def test_macos_release_scans_the_private_archive_and_omits_it_from_release_assets(tmp_path, monkeypatch):
+def test_macos_release_scans_the_mounted_contents_archive_and_omits_it_from_release_assets(tmp_path, monkeypatch):
     version = "0.15.6"
     dmg = releases.desktop_package_names(version)["macos"]
     audit_name = dmg + ".audit.tar.gz"
@@ -229,7 +229,7 @@ def test_macos_release_scans_the_private_archive_and_omits_it_from_release_asset
             archive.addfile(member, io.BytesIO(data))
         return releases.digest(folder / audit_name)
 
-    with pytest.raises(ValueError, match="requires its private audit archive"):
+    with pytest.raises(ValueError, match="requires its mounted-contents archive"):
         releases.checked_assets(("macos",), build_files={dmg: asset["sha256"]})
     build_files = {dmg: asset["sha256"], audit_name: write_audit(b"synthetic-id-720")}
     with pytest.raises(ValueError, match="privacy check matched text"):
@@ -292,7 +292,7 @@ def test_published_release_is_never_replaced(monkeypatch):
     monkeypatch.setattr(releases, "api", lambda endpoint, **_kw: {"sha": "same-commit"} if endpoint.endswith("/commits/v0.14.7") else pytest.fail("No mutation allowed"))
     monkeypatch.setattr(releases, "all_releases", lambda _repo: [{"tag_name": "v0.14.7", "draft": False}])
     with pytest.raises(ValueError, match="immutable"):
-        releases.draft()
+        releases.draft(build_archive=Path("unused.zip"))
 
 
 def test_reused_repository_name_does_not_bypass_identity_check(monkeypatch):
@@ -440,68 +440,113 @@ def test_release_reuses_only_successful_ci_for_the_exact_tree(monkeypatch):
     assert not ci_test_plan.tag_has_pr_evidence(repository)
 
 
-def test_private_builder_requires_an_api_verified_artifact(tmp_path, monkeypatch):
-    builder, repository = "owner/builder", "owner/public"
+def test_verified_ci_archive_is_bound_to_repository_commit_and_exact_file_list(tmp_path, monkeypatch):
+    repository = "owner/public"
     monkeypatch.setattr(releases, "ROOT", tmp_path)
-    monkeypatch.setattr(releases, "policy", lambda: {"repository_id": 8, "private_builder": builder})
+    monkeypatch.setattr(releases, "policy", lambda: {"repository_id": 8})
     monkeypatch.setattr(releases, "desktop_package_names", lambda _: {})
     folder = tmp_path / "release_assets"
     folder.mkdir()
-    files = ("signature.json", "releases.win.json", "MaterialsDataStudio-v1.0.0-Setup.exe",
-             "MaterialsDataStudio-v1.0.0-Setup.exe.sha256", "MaterialsDataStudio-1.0.0-full.nupkg",
-             "MaterialsDataStudio-v1.0.0-CorrespondingSources.zip")
+    files = releases.ci_package_files("1.0.0", ())
     for name in files:
         (folder / name).write_text("synthetic", encoding="utf-8")
-    record = {"repository_id": 8, "build_repository": builder, "build_repository_id": 9,
-              "run_id": 12, "source_commit": "test-commit",
+    record = {"repository_id": 8, "run_id": 12, "source_commit": "test-commit",
               "files": {name: releases.digest(folder / name) for name in files}}
     content = json.dumps(record).encode()
     (folder / "build-record.json").write_bytes(content)
     artifact = folder / "ci.zip"
     with zipfile.ZipFile(artifact, "w") as archive:
         archive.writestr("build-record.json", content)
-    metadata = {"private": True, "id": 9, "full_name": builder}
-    responses = {
-        f"repos/{builder}": metadata,
-        f"repos/{builder}/actions/runs/12/artifacts": {"artifacts": [
-            {"name": "private-release-build", "expired": False, "digest": "sha256:" + releases.digest(artifact)},
-        ]},
-        f"repos/{builder}/actions/runs/12": {"conclusion": "success", "event": "workflow_dispatch",
-                                           "head_branch": "main", "head_sha": "test-commit", "repository": {"id": 9},
-                                           "path": ".github/workflows/release.yml"},
-    }
+        for name in files:
+            archive.write(folder / name, name)
+    asset = {"name": "official-release-build", "expired": False, "digest": "sha256:" + releases.digest(artifact)}
+    run = {"conclusion": "success", "event": "workflow_dispatch", "head_branch": "main",
+           "head_sha": "test-commit", "repository": {"id": 8}, "path": ".github/workflows/release.yml"}
+    route = f"repos/{repository}/actions/runs/12"
+    responses = {route: run, route + "/artifacts": {"artifacts": [asset]}}
     monkeypatch.setattr(releases, "api", lambda route: responses[route])
-    with pytest.raises(ValueError, match="pinned private builder ID"):
-        releases.verify_build_record(repository, "test-commit", "1.0.0", ())
     assert releases.verify_build_record(repository, "test-commit", "1.0.0", (),
-                                        builder_id=9, build_archive=artifact) == record["files"]
-    metadata["private"] = False
-    with pytest.raises(ValueError, match="visibility changed"):
-        releases.verify_build_record(repository, "test-commit", "1.0.0", (), builder_id=9, build_archive=artifact)
+                                        build_archive=artifact) == record["files"]
+    run["repository"]["id"] = 7
+    with pytest.raises(ValueError, match="exact main commit"):
+        releases.verify_build_record(repository, "test-commit", "1.0.0", (), build_archive=artifact)
+    run["repository"]["id"] = 8
+    with zipfile.ZipFile(artifact, "a") as archive:
+        archive.writestr("unexpected.txt", "synthetic")
+    with pytest.raises(ValueError, match="differs from the official workflow artifact"):
+        releases.verify_build_record(repository, "test-commit", "1.0.0", (), build_archive=artifact)
+    asset["digest"] = "sha256:" + releases.digest(artifact)
+    with pytest.raises(ValueError, match="file list differs"):
+        releases.verify_build_record(repository, "test-commit", "1.0.0", (), build_archive=artifact)
 
 
-def test_public_draft_without_private_builder_stops_before_upload(monkeypatch):
+def test_ci_upload_rejects_unexpected_file_before_emitting_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "policy", lambda: {"version": "1.0.0", "repository": "owner/repo", "repository_id": 8})
+    monkeypatch.setattr(releases, "desktop_package_names", lambda _: {})
+    monkeypatch.setattr(releases.subprocess, "check_output", lambda *args, **kwargs: "test-commit")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_REPOSITORY_ID", "8")
+    monkeypatch.setenv("GITHUB_SHA", "test-commit")
+    upload = tmp_path / "release_assets"
+    upload.mkdir()
+    for name in releases.ci_package_files("1.0.0", ()) | {"unexpected.txt"}:
+        (upload / name).write_text("synthetic", encoding="utf-8")
+    with pytest.raises(ValueError, match="missing or unexpected"):
+        releases.record_ci_build(())
+
+
+def test_public_draft_requires_successful_build_verification_before_upload(tmp_path, monkeypatch):
     monkeypatch.setattr(releases, "policy", dict)
     monkeypatch.setattr(releases, "release_context", lambda: (
         {"private": False, "full_name": "owner/public"}, "1.0.0", "test-commit", [], None,
     ))
     monkeypatch.setattr(releases, "api", lambda *_args, **_kw: pytest.fail("Unexpected remote mutation"))
-    with pytest.raises(ValueError, match="separate private builder"):
-        releases.draft()
+
+    def reject(*_args, **_kwargs):
+        raise ValueError("synthetic build verification failure")
+
+    monkeypatch.setattr(releases, "verify_build_record", reject)
+    with pytest.raises(ValueError, match="synthetic build verification failure"):
+        releases.draft(build_archive=tmp_path / "official.zip")
 
 
-def test_builder_push_rejects_an_unpinned_destination(monkeypatch):
-    monkeypatch.setattr(guard, "config", lambda: {
-        "repository": "owner/public", "repository_id": 8, "allow_public_repository": True,
-        "private_builder": "owner/builder", "version": "1.0.0",
+def test_public_destination_stages_verified_assets_as_draft(tmp_path, monkeypatch):
+    from scripts import build_manual
+
+    repository = {"private": False, "full_name": "owner/public"}
+    checkout = tmp_path / "packaging"
+    checkout.mkdir()
+    (checkout / "release_notes.md").write_text("## English\n\n## 日本語\n", encoding="utf-8")
+    artifact = tmp_path / "official.zip"
+    events = []
+    staged = {"id": 8, "draft": True, "tag_name": "v1.0.0", "assets": [], "html_url": "example"}
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "policy", dict)
+    monkeypatch.setattr(releases, "target_repository", lambda: repository)
+    monkeypatch.setattr(releases, "release_context", lambda: (repository, "1.0.0", "test-commit", [], None))
+    monkeypatch.setattr(releases, "verify_build_record", lambda *_args, build_archive: events.append(build_archive) or {})
+    monkeypatch.setattr(releases, "retain_sources", lambda *_args: ())
+    monkeypatch.setattr(build_manual, "main", lambda: None)
+    monkeypatch.setattr(releases, "assemble", lambda **_kwargs: None)
+    monkeypatch.setattr(releases, "desktop_package_names", lambda _: {})
+    monkeypatch.setattr(releases, "checked_assets", lambda *_args, **_kwargs: events.append("audited") or {
+        "release-manifest.json": {"digest": "sha256:" + "1" * 64, "size": 120},
     })
-    monkeypatch.setattr(guard, "git", lambda *args: "" if args[0] == "status" else "test-commit")
-    monkeypatch.delenv("MDS_RELEASE_BUILDER_ID", raising=False)
-    responses = {"repos/owner/public": {"id": 8, "full_name": "owner/public", "private": False},
-                 "repos/owner/builder": {"id": 9, "full_name": "owner/builder", "private": True}}
-    monkeypatch.setattr(guard.subprocess, "check_output", lambda args, **_: json.dumps(responses[args[2]]))
-    with pytest.raises(ValueError, match="pinned private builder"):
-        guard.check_push("builder", "https://github.com/owner/builder.git")
+
+    def api(_route, *, method="GET", payload=None):
+        if method == "POST":
+            assert payload == {"tag_name": "v1.0.0", "target_commitish": "test-commit",
+                               "name": "Materials Data Studio v1.0.0",
+                               "body": "## English\n\n## 日本語\n", "draft": True, "prerelease": False}
+            events.append("create draft")
+        return staged
+
+    monkeypatch.setattr(releases, "api", api)
+    monkeypatch.setattr(releases, "gh", lambda *_args: events.append("upload"))
+    monkeypatch.setattr(releases, "verify_remote", lambda *_args: events.append("verified"))
+    releases.draft(build_archive=artifact)
+    assert events == [artifact, "audited", "create draft", "upload", "verified"]
 
 
 @pytest.mark.parametrize("desktop", [(), ("linux",), ("macos",), ("linux", "macos")])
