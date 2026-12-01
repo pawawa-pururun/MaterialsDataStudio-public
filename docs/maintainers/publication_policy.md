@@ -93,6 +93,11 @@
     Main-branch pushes run lightweight publication checks. Formal releases run
     the same Windows CI matrix on the exact commit selected by the version tag.
 
+The release audit scans the members of corresponding-source archives. For an
+unreadable image or malformed archive in an upstream test directory, it scans the
+raw bytes and text after verifying the upstream archive against the pinned
+SHA-256. Application images still require their normal image and provenance checks.
+
 ## 日本語
 
 1. 既定の送信先は `tanabe0719/MaterialsDataStudio-public` のみ。2026-10-30に最終検査後のpublic化が明示許可された（MPのDB配布は撤回、未署名と明記）。通常のpush・Release指示を可視性変更の許可と解釈しない。開発履歴のあるツリーに公開用remoteを追加しない。
@@ -102,7 +107,7 @@
 5. 実ユーザー名・端末名・私的パス、未公開測定値、研究Procedure、セッション、鍵、token、キャッシュ、DB原本、環境、未確認画像を含めない。合成fixtureだけを明示許可する。画像の変更時はプライバシーを確認する。
 6. 著作権表示・ライセンスとバイナリに対応するソースを保持し、LGPLの差替え・再ビルドの権利を妨げない。COD/MPはMITと別条件。MP再作成時は元licenseを全件確認し、BY-NC・不明・GNoMEを除外する。
 7. README、導入・DB・ソース案内、対応マニュアル、Release説明を日英で揃える。利用者向けは作業順で整理し、開発情報はこの文書群へ分ける。
-8. 正しいtag、ソースとの一致、Setup、告知・対応ソース、DB、fullパッケージ、feed、hashをdraftで検証してから配布する。掲載済みassetとtagは上書きせず、次の版を増加させる。
+8. 正しいtag、ソースとの一致、Setup、告知・対応ソース、DB、fullパッケージ、feed、hashをdraftで検証してから配布する。掲載済みassetとtagは上書きせず、次の版を増加させる。対応ソース内の上流テスト用画像やアーカイブを読み取れない場合は、上流アーカイブのSHA-256を照合した上でそのファイルをバイナリとテキストとして検査する。アプリの画像には従来どおり画像と出所の検査を行う。
 9. Velopackのpackage id、channel、x64を維持し、full更新を常に用意する。v0.15.0で起動時確認と確認後の取得・適用が明示許可された。無効化設定を守り、起動時の自動適用は無効のままにする。PATを埋め込まない。通常のsource pushでは不要な配布バイナリをActionsへ置かない。
 10. 最新Releaseだけを残す前に、旧版の対応ソース・MDSソースを新Releaseへ移し、検証する。稼働中feedが参照するファイルや、配布中バイナリの必要なソースを削除しない。適用されるsource offerの保存義務も守る。
 11. public化前にMP現行規約の確認・署名方針・GitHub保護・再監査を終える。根拠なくreadinessを完了にしない。可視性の変更には別の明示指示が必要。

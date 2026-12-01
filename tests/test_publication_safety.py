@@ -1,13 +1,17 @@
 """Publication boundaries must fail before remote mutation or unsafe extraction."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import subprocess
+import tarfile
 import zipfile
 from unittest.mock import MagicMock
 
 import pytest
+from PIL import Image, UnidentifiedImageError
+from PIL.PngImagePlugin import MAX_TEXT_CHUNK, PngInfo
 from scripts import prepare_reference_notices as notices
 from scripts import publication_check as guard
 from scripts import publish_release as releases
@@ -286,6 +290,65 @@ def test_privacy_audit_opens_nested_package_members():
     outer.seek(0)
     with pytest.raises(ValueError, match=r"matched text in package\.zip/nested\.zip/metadata\.txt"):
         PrivacyAudit({"literals": ["synthetic-id-720"]}).scan("package.zip", outer)
+
+
+def test_only_pinned_upstream_test_fixtures_can_fall_back_to_raw_scanning():
+    def bundle(data: bytes, *, folder: str = "Tests", directory: str = "sources", fixture: str = "picker.png"):
+        payload = io.BytesIO()
+        with tarfile.open(fileobj=payload, mode="w:xz") as inner:
+            member = tarfile.TarInfo(f"module/{folder}/{fixture}")
+            member.size = len(data)
+            inner.addfile(member, io.BytesIO(data))
+        outer = io.BytesIO()
+        archive_bytes = payload.getvalue()
+        with zipfile.ZipFile(outer, "w") as archive:
+            archive.writestr(f"{directory}/upstream.tar.xz", archive_bytes)
+        outer.seek(0)
+        return outer, hashlib.sha256(archive_bytes).hexdigest()
+
+    def check(data, pin=None, *, bundle_name="Test-CorrespondingSources.zip", **kwargs):
+        payload, digest = bundle(data, **kwargs)
+        sources = {"upstream.tar.xz": digest if pin is True else pin} if pin is not None else {}
+        audit = PrivacyAudit({"literals": ["synthetic-id-720"]}, upstream_sources=sources)
+        audit.scan(bundle_name, payload)
+
+    check(b"not an image", True)
+    with pytest.raises(UnidentifiedImageError):
+        check(b"not an image")
+    with pytest.raises(UnidentifiedImageError):
+        check(b"not an image", True, folder="assets")
+    with pytest.raises(UnidentifiedImageError):
+        check(b"not an image", True, directory="other")
+    with pytest.raises(UnidentifiedImageError):
+        check(b"not an image", True, bundle_name="package.zip")
+    with pytest.raises(ValueError, match="differs from its pinned checksum"):
+        check(b"not an image", "0" * 64)
+    with pytest.raises(ValueError, match="matched text"):
+        check(b"synthetic-id-720", True)
+    valid_png = io.BytesIO()
+    with Image.new("RGB", (16, 16)) as image:
+        image.save(valid_png, "PNG")
+    truncated = valid_png.getvalue()[:48]
+    with pytest.raises(OSError, match="truncated"):
+        check(truncated)
+    check(truncated, True)
+    with pytest.raises(zipfile.BadZipFile):
+        check(b"not a ZIP file", fixture="corrupt.zip")
+    check(b"not a ZIP file", True, fixture="corrupt.zip")
+    check(b"not a ZIP file", True, folder="test cases", fixture="corrupt.zip")
+    with pytest.raises(ValueError, match="matched text"):
+        check(b"synthetic-id-720", True, fixture="corrupt.zip")
+    with pytest.raises(tarfile.ReadError):
+        check(b"not a tar file", fixture="corrupt.tar.gz")
+    check(b"not a tar file", True, folder="test cases", fixture="corrupt.tar.gz")
+    metadata = PngInfo()
+    metadata.add_text("notes", "x" * (MAX_TEXT_CHUNK + 1), zip=True)
+    oversized = io.BytesIO()
+    with Image.new("RGB", (16, 16)) as image:
+        image.save(oversized, "PNG", pnginfo=metadata)
+    with pytest.raises(ValueError, match="Decompressed data too large"):
+        check(oversized.getvalue())
+    check(oversized.getvalue(), True)
 
 
 def test_package_selection_keeps_windows_only_changes_separate():

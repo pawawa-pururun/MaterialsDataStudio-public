@@ -1,6 +1,7 @@
 """Screen unpublished identifiers locally, before pushing or uploading a release."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import tarfile
 import tempfile
 import unicodedata
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 
 TEXT = {
@@ -19,6 +21,7 @@ TEXT = {
 }
 ZIP = {".nupkg", ".rasx", ".whl", ".zip"}
 ARCHIVE_DEPTH = 8
+UPSTREAM_TEST_DIRECTORIES = {"test", "tests", "test cases", "testdata", "testing"}
 
 
 def normalize(text: str) -> str:
@@ -26,7 +29,7 @@ def normalize(text: str) -> str:
 
 
 class PrivacyAudit:
-    def __init__(self, rules: dict) -> None:
+    def __init__(self, rules: dict, *, upstream_sources: dict[str, str] | None = None) -> None:
         literals = [normalize(item) for item in rules["literals"]]
         if not literals or any(len(item) < 4 for item in literals):
             raise ValueError("The local publication privacy policy needs nonempty identifiers.")
@@ -42,6 +45,7 @@ class PrivacyAudit:
             for encoding in ("utf-8", "utf-16-le", "utf-16-be")
         )
         self.ocr_hashes = frozenset(rules.get("reviewed_ocr_sha256", []))
+        self.upstream_sources = upstream_sources if upstream_sources is not None else {}
 
     @classmethod
     def local(cls, root: Path) -> PrivacyAudit:
@@ -51,7 +55,9 @@ class PrivacyAudit:
         if path.is_relative_to(root.resolve()) or not path.is_file():
             raise ValueError("A local publication privacy policy outside the checkout is required.")
         try:
-            return cls(json.loads(path.read_text(encoding="utf-8-sig")))
+            manifest = json.loads((root / "packaging/corresponding_sources.json").read_text(encoding="utf-8"))
+            pinned_sources = {item["name"]: item["sha256"] for item in manifest["sources"]}
+            return cls(json.loads(path.read_text(encoding="utf-8-sig")), upstream_sources=pinned_sources)
         except (KeyError, TypeError, ValueError, re.error):
             raise ValueError("The local publication privacy policy is invalid.") from None
 
@@ -59,7 +65,8 @@ class PrivacyAudit:
         normalized = normalize(text)
         return any(item in normalized for item in self.literals) or any(p.search(normalized) for p in self.patterns)
 
-    def scan(self, name: str, stream, *, depth: int = 0, source: bool = False) -> None:
+    def scan(self, name: str, stream, *, depth: int = 0, source: bool = False, verified_upstream: bool = False,
+             upstream_test_fixture: bool = False) -> None:
         if depth > ARCHIVE_DEPTH:
             raise ValueError("Publication contains archives nested beyond the audit limit.")
         # A matching filename can itself be sensitive. Do not put it in logs.
@@ -70,15 +77,34 @@ class PrivacyAudit:
         compressed_tar = name.lower().endswith((".tar", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2"))
         stream.seek(0)
         if archived:
-            with zipfile.ZipFile(stream) as archive:
+            try:
+                archive = zipfile.ZipFile(stream)
+            except zipfile.BadZipFile:
+                if source or not upstream_test_fixture:
+                    raise
+                self.scan_fixture_bytes(name, stream)
+                return
+            with archive:
                 self.scan_text(name, archive.comment.decode("utf-8", errors="replace"))
                 for member in archive.infolist():
                     if not member.is_dir():
+                        directory, _, basename = member.filename.rpartition("/")
+                        expected_hash = None
+                        if depth == 0 and name.endswith("-CorrespondingSources.zip") and directory == "sources":
+                            expected_hash = self.upstream_sources.get(basename)
                         with archive.open(member) as part:
-                            self.scan_member(f"{name}/{member.filename}", part, depth + 1)
+                            self.scan_member(f"{name}/{member.filename}", part, depth + 1,
+                                             expected_hash=expected_hash)
             return
         if compressed_tar:
-            with tarfile.open(fileobj=stream, mode="r|*") as archive:
+            with ExitStack() as files:
+                try:
+                    archive = files.enter_context(tarfile.open(fileobj=stream, mode="r|*"))
+                except tarfile.ReadError:
+                    if source or not upstream_test_fixture:
+                        raise
+                    self.scan_fixture_bytes(name, stream)
+                    return
                 for member in archive:
                     if self.matches(member.name) or self.matches(member.linkname):
                         raise ValueError("Publication privacy check matched an archive member name.")
@@ -86,20 +112,31 @@ class PrivacyAudit:
                         part = archive.extractfile(member)
                         if part is None:
                             raise ValueError("Publication archive member could not be read.")
+                        directories = Path(member.name).parts[:-1]
+                        test_fixture = verified_upstream and any(
+                            directory.casefold() in UPSTREAM_TEST_DIRECTORIES for directory in directories
+                        )
                         with part:
-                            self.scan_member(f"{name}/{member.name}", part, depth + 1)
+                            self.scan_member(f"{name}/{member.name}", part, depth + 1,
+                                             upstream_test_fixture=test_fixture)
             return
         if suffix in {".png", ".ico"}:
-            import hashlib
-
             from PIL import Image
 
             if source and suffix == ".png" and hashlib.file_digest(stream, "sha256").hexdigest() not in self.ocr_hashes:
                 raise ValueError("A source PNG requires a local OCR and provenance review: " + name)
             stream.seek(0)
-            with Image.open(stream) as image:
-                self.scan_text(name, repr(image.info))
-                self.scan_text(name, repr(dict(image.getexif())))
+            metadata = []
+            try:
+                with Image.open(stream) as image:
+                    metadata.append(repr(image.info))
+                    metadata.append(repr(dict(image.getexif())))
+            except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+                if source or not upstream_test_fixture:
+                    raise
+                self.scan_fixture_bytes(name, stream)
+            for item in metadata:
+                self.scan_text(name, item)
             return
         if suffix == ".h5xp":
             import h5py
@@ -119,6 +156,13 @@ class PrivacyAudit:
             self.scan_text_stream(name, stream)
         else:
             self.scan_binary(name, stream)
+
+    def scan_fixture_bytes(self, name: str, stream) -> None:
+        # Upstream tests may intentionally ship malformed or disguised files.
+        stream.seek(0)
+        self.scan_text_stream(name, stream)
+        stream.seek(0)
+        self.scan_binary(name, stream)
 
     def scan_text(self, name: str, text: str) -> None:
         if self.matches(text):
@@ -148,16 +192,22 @@ class PrivacyAudit:
                 raise ValueError("Publication privacy check matched a binary payload in " + name)
             last = buffer[-4096:]
 
-    def scan_member(self, name: str, part, depth: int) -> None:
+    def scan_member(self, name: str, part, depth: int, *, expected_hash: str | None = None,
+                    upstream_test_fixture: bool = False) -> None:
         import shutil
 
         suffix = Path(name).suffix.lower()
-        if suffix in ZIP | {".exe", ".png", ".ico", ".h5xp"} or name.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
+        if expected_hash is not None or suffix in ZIP | {".exe", ".png", ".ico", ".h5xp"} or name.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
             # Archive streams may not seek, especially entries in a streaming tar.
             with tempfile.SpooledTemporaryFile(max_size=16 * 1024**2) as copy:
                 shutil.copyfileobj(part, copy)
                 copy.seek(0)
-                self.scan(name, copy, depth=depth)
+                if expected_hash is not None:
+                    if hashlib.file_digest(copy, "sha256").hexdigest() != expected_hash:
+                        raise ValueError("An upstream corresponding-source archive differs from its pinned checksum.")
+                    copy.seek(0)
+                self.scan(name, copy, depth=depth, verified_upstream=expected_hash is not None,
+                          upstream_test_fixture=upstream_test_fixture)
         elif suffix in TEXT:
             if self.matches(name):
                 raise ValueError("Publication privacy check matched an archive member name.")
