@@ -16,7 +16,9 @@
    run `python -m scripts.validate_publication`; its cached result is bound to the
    content fingerprint. The pre-push hook checks the exact destination, clean
    history, forbidden files, workflow SHA pins, bilingual documentation, validation
-   fingerprint and a pinned Gitleaks scan. The hook supports Windows x64 and
+   fingerprint and a pinned Gitleaks scan. Version tags can identify the current
+   stable version or a macOS development build `vX.Y.Z-dev.N` of the audited source.
+   The hook supports Windows x64 and
    Linux x86_64. Do not suppress errors.
    The hook also pins the repository ID and audited Git root and inspects
    outgoing snapshots with a local privacy policy. Keep `rules.json` outside
@@ -105,7 +107,7 @@ SHA-256. Application images still require their normal image and provenance chec
 
 1. 既定の送信先は `tanabe0719/MaterialsDataStudio-public` のみ。2026-10-30に最終検査後のpublic化が明示許可された（MPのDB配布は撤回、未署名と明記）。通常のpush・Release指示を可視性変更の許可と解釈しない。開発履歴のあるツリーに公開用remoteを追加しない。
 2. allowlist方式のexportを使用し、`.publication-root` を持つ単一のroot commitから履歴を始める。以降は通常のcommitを重ねる。私的履歴・旧タグ・監査原文・研究データを持ち込まない。mirror/all/force、タグ上書き、hook回避は禁止。
-3. `.githooks` を設定し、`scripts/validate_publication.py` を実行する。内容fingerprintが一致する結果だけ再利用する。pre-pushで送信先・履歴・禁止ファイル・workflow SHA・日英文書・検証記録・Gitleaksを確認する。フックはWindows x64とLinux x86_64に対応する。失敗を無視しない。
+3. `.githooks` を設定し、`scripts/validate_publication.py` を実行する。内容fingerprintが一致する結果だけ再利用する。pre-pushで送信先・履歴・禁止ファイル・workflow SHA・日英文書・検証記録・Gitleaksを確認する。タグは現行stableまたは監査対象ソースのmacOS開発版 `vX.Y.Z-dev.N` を指定できる。フックはWindows x64とLinux x86_64に対応する。失敗を無視しない。
 4. 全テスト（実装・テスト・データ・Pythonのhashが不変なら成功記録を再利用）、Ruff、実装・テストのPyright、公開用検査と文書リンクを確認する。CIのusage limit時もローカル検査を完了し、CI成功とは報告しない。Gitのhookは利用者が回避できるため、所有者のレビューとサーバー側保護を併用する。
 5. 実ユーザー名・端末名・私的パス、未公開測定値、研究Procedure、セッション、鍵、token、キャッシュ、DB原本、環境、未確認画像を含めない。合成fixtureだけを明示許可する。画像の変更時はプライバシーを確認する。
 6. 著作権表示・ライセンスとバイナリに対応するソースを保持し、LGPLの差替え・再ビルドの権利を妨げない。COD/MPはMITと別条件。MP再作成時は元licenseを全件確認し、BY-NC・不明・GNoMEを除外する。

@@ -497,3 +497,17 @@ def test_macos_development_promotion_keeps_the_stable_latest(monkeypatch, tmp_pa
         ("owner/repo", 1, approved),
         ("repos/owner/repo/releases/1", "PATCH", {"draft": False, "prerelease": True, "make_latest": "false"}),
     ]
+
+
+@pytest.mark.parametrize("ref", ["refs/tags/v0.17.4", "refs/tags/v0.17.4-dev.1", "refs/tags/v0.17.5-dev.10"])
+def test_publication_allows_current_stable_and_macos_development_tags(ref):
+    guard.validate_release_tag(ref, "0.17.4")
+
+
+@pytest.mark.parametrize("ref", [
+    "refs/tags/v0.17.5", "refs/tags/v0.17.3-dev.1", "refs/tags/v0.17.5-beta.1",
+    "refs/tags/v0.17.5-dev.0", "refs/tags/0.17.5-dev.1",
+])
+def test_publication_rejects_unrelated_tags(ref):
+    with pytest.raises(ValueError):
+        guard.validate_release_tag(ref, "0.17.4")
