@@ -18,6 +18,13 @@
    history, forbidden files, workflow SHA pins, bilingual documentation, validation
    fingerprint and a pinned Gitleaks scan. The hook supports Windows x64 and
    Linux x86_64. Do not suppress errors.
+   The hook also pins the repository ID and audited Git root and inspects
+   outgoing snapshots with a local privacy policy. Keep `rules.json` outside
+   Git under `MaterialsDataStudio/PublicationPrivacy` in local application
+   data, or use `MDS_PUBLICATION_PRIVACY_RULES` to point to a separate local
+   file. The JSON contains `literals`, optional `patterns` and
+   `reviewed_ocr_sha256`. Record screenshot hashes after local OCR and
+   provenance review. Keep identifiers and raw scan results out of CI.
 4. **Checks.** The validation runner executes the full tests (reusing a hashed successful result only when application/test/data/Python inputs are unchanged), Ruff, source/test
    Pyright, static publication checks and documentation links. New behavior needs
    relevant tests. A GitHub quota block may use the same successful local checks;
@@ -75,8 +82,9 @@
    artifacts in GitHub Actions, and verify the draft assets.
 
     On pull requests, the Windows CI jobs run the full suites for Python 3.12
-    and 3.14 with the 80% coverage gate, Rust XRD, publication and secrets
-    checks, lint, typing, manuals, and visual and performance baselines.
+    and 3.14 with the 80% coverage gate and Rust XRD. The shared Linux job
+    runs publication checks, Gitleaks, lint and manual generation once.
+    Windows 3.12 runs typing and visual and performance baselines once.
     Native CI adds full Linux tests and 80% coverage on Python 3.14, plus Apple
     Silicon Cocoa and desktop smoke tests. Linux and macOS also check plot
     reproducibility and Rust XRD. Manual Native CI can run the full suite on
@@ -103,8 +111,8 @@
 
 
     PRではWindowsのPython 3.12・3.14で全テストとカバレッジ80%を必須とする。
-    Rust XRD、公開履歴・シークレット、Lint、型、マニュアル、描画と性能の基準も
-    WindowsのCIで検証する。Native CIではLinuxのPython 3.14で全テストとカバレッジ80%、
+    両方のWindowsジョブでRust XRDを検証する。Linuxの共通ジョブでは公開履歴・Gitleaks・Lint・
+    マニュアル生成を1回実行し、型・描画・性能の検査はWindowsのPython 3.12で行う。Native CIではLinuxのPython 3.14で全テストとカバレッジ80%、
     Apple Silicon macOSでCocoaとデスクトップのスモークテストを実行する。
     LinuxとmacOSでも作図の再現性とRust XRDを検証する。Native CIの手動実行では
     3 OSのいずれかで全テストを実行できる。

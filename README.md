@@ -5,9 +5,9 @@
 A desktop application for importing, comparing and analyzing XRD, MPMS
 and PPMS measurements, and preparing publication figures in an independent Graph Editor.
 
-**Current version: 0.17.2 · Windows 11/10 x64 and Linux x86_64.**
+**Current version: 0.17.3 · Windows 11/10 x64 and Linux x86_64.**
 
-Version 0.17.2 adds a Linux desktop package and Graph Editor templates for creating editable figures from measurement files or existing waves. The source checkout also provides an optional [Graph Editor MCP server](docs/graph_mcp/README.md) for reproducing figures, with synthetic XRD examples to get started.
+Version 0.17.3 resumes Windows and Linux distribution from the audited source history at the existing Releases address. Windows installations can check for the new version in the app. Graph Editor includes templates for creating editable figures from measurements or existing waves, and the source checkout provides an optional [Graph Editor MCP server](docs/graph_mcp/README.md).
 
 Newly saved sessions require v0.15.2 or another version supporting the newer
 session format; keep an original copy when continuing to use an older version.

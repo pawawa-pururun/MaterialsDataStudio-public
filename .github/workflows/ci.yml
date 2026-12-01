@@ -13,8 +13,32 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  publication:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: '3.12'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.8.15"
+          enable-cache: true
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - run: uv tool run --from "$(python -c 'import tomllib; print(next("ruff==" + p["version"] for p in tomllib.load(open("uv.lock","rb"))["package"] if p["name"] == "ruff"))')" ruff check .
+      - run: python -m scripts.publication_check --secrets
+      - run: python scripts/build_manual.py
+
   test:
     name: test (${{ matrix.python }})
+    needs: publication
+    if: always()
     runs-on: windows-2022
     timeout-minutes: 35
     env:
@@ -24,6 +48,9 @@ jobs:
       matrix:
         python: ['3.12', '3.14']
     steps:
+      - name: Require successful shared publication checks
+        if: needs.publication.result != 'success'
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit || github.sha }}
@@ -39,13 +66,13 @@ jobs:
       - run: rustup toolchain install 1.95.0-x86_64-pc-windows-gnu --profile minimal
       - run: uv sync --frozen --extra dev --extra mcp
       - run: uv run python scripts/build_native_xrd.py
-      - run: uv run python -m scripts.publication_check --secrets
       - run: uv run pytest --cov=materials_data_studio --cov-report=term-missing --cov-fail-under=80 --maxfail=1 -q
         env:
           QT_QPA_PLATFORM: offscreen
           MDS_REQUIRE_NATIVE_XRD: "1"
-      - run: uv run ruff check .
       - run: uv run pyright
+        if: matrix.python == '3.12'
       - run: uv run pyright --project pyright-tests.json
-      - run: uv run python scripts/build_manual.py
+        if: matrix.python == '3.12'
       - run: uv run python scripts/check_visual_performance.py
+        if: matrix.python == '3.12'

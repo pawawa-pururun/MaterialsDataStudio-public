@@ -2,18 +2,6 @@ name: Native package verification
 
 on:
   pull_request:
-    paths:
-      - ".github/workflows/desktop-package-check.yml"
-      - ".github/workflows/desktop-packages.yml"
-      - ".github/workflows/release.yml"
-      - "packaging/build_windows.ps1"
-      - "packaging/materials_data_studio.spec"
-      - "packaging/corresponding_sources.json"
-      - "packaging/desktop_targets.json"
-      - "scripts/build_desktop.py"
-      - "scripts/verify_installer.py"
-      - "scripts/verify_local_package.py"
-      - "uv.lock"
 
 permissions:
   contents: read
@@ -23,19 +11,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  package:
-    if: github.event.pull_request.head.repo.full_name == github.repository
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [linux, macos]
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      windows: ${{ steps.classify.outputs.windows }}
+      linux: ${{ steps.classify.outputs.linux }}
+      macos: ${{ steps.classify.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify installer inputs
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python -m scripts.ci_package_targets
+
+  linux:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true' && github.event.pull_request.head.repo.full_name == github.repository
     uses: ./.github/workflows/desktop-packages.yml
     with:
-      platform: ${{ matrix.platform }}
+      platform: linux
+      source_ref: ${{ github.sha }}
+
+  macos:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/desktop-packages.yml
+    with:
+      platform: macos
       source_ref: ${{ github.sha }}
 
   windows-installer:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    needs: changes
+    if: needs.changes.outputs.windows == 'true' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-2022
     timeout-minutes: 35
     env:
@@ -57,3 +69,38 @@ jobs:
           dotnet-version: "8.0.x"
       - run: rustup toolchain install 1.95.0-x86_64-pc-windows-gnu --profile minimal
       - run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -Package -SkipValidation
+
+  package-policy:
+    name: package-policy
+    needs: [changes, windows-installer, linux, macos]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+      INPUT_RESULT: ${{ needs.changes.result }}
+      WINDOWS_NEEDED: ${{ needs.changes.outputs.windows }}
+      WINDOWS_RESULT: ${{ needs.windows-installer.result }}
+      LINUX_NEEDED: ${{ needs.changes.outputs.linux }}
+      LINUX_RESULT: ${{ needs.linux.result }}
+      MACOS_NEEDED: ${{ needs.changes.outputs.macos }}
+      MACOS_RESULT: ${{ needs.macos.result }}
+    steps:
+      - name: Require each selected package job
+        run: |
+          test "$INPUT_RESULT" = success
+          for platform in WINDOWS LINUX MACOS; do
+            flag="${platform}_NEEDED"
+            result="${platform}_RESULT"
+            case "${!flag}" in
+              true)
+                if [ "$SAME_REPOSITORY" != true ]; then
+                  echo "::error::Re-audit installer changes from forks on a maintainer branch before merge."
+                  exit 1
+                fi
+                test "${!result}" = success
+                ;;
+              false) ;;
+              *) exit 1 ;;
+            esac
+          done

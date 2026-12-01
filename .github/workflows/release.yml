@@ -1,9 +1,9 @@
-name: Desktop release
+name: Desktop release build
 on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: Exact version tag to build and publish
+        description: Exact version tag to build for private review
         required: true
         type: string
       build_linux:
@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 5
     env:
       RELEASE_TAG: ${{ inputs.version_tag }}
+      REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
     outputs:
       commit: ${{ steps.check.outputs.commit }}
     steps:
@@ -32,6 +33,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Dispatch this workflow from main.' }
+          if ($env:REPOSITORY_PRIVATE -ne 'true') { throw 'Pre-audit package artifacts require a private repository.' }
           if ($env:RELEASE_TAG -notmatch '\Av[0-9]+[.][0-9]+[.][0-9]+\z') { throw 'An exact version tag is required.' }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +46,7 @@ jobs:
         run: |
           $Policy = Get-Content packaging/publication.json -Raw -Encoding utf8 | ConvertFrom-Json
           if ($env:GITHUB_REPOSITORY -cne $Policy.repository) { throw 'Use the approved publication repository.' }
+          if ($env:GITHUB_REPOSITORY_ID -ne $Policy.repository_id) { throw 'Use the audited repository ID.' }
           $Version = $Policy.version
           if ($env:RELEASE_TAG -cne "v$Version") { throw 'Version tag mismatch.' }
           $Commit = git rev-parse HEAD
@@ -88,7 +91,7 @@ jobs:
       (!inputs.build_macos || needs.macos.result == 'success')
     permissions:
       actions: read
-      contents: write
+      contents: read
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -127,21 +130,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-arm64 --dir release_assets
-      - name: Restore reviewed reference assets
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          uv run python scripts/restore_reference_assets.py
-          if ($LASTEXITCODE -ne 0) { throw 'Reference assets are not ready; release remains unpublished.' }
-      - name: Verify and publish immutable release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_LINUX: ${{ inputs.build_linux }}
-          BUILD_MACOS: ${{ inputs.build_macos }}
+      - name: Record build identity and file digests
         shell: pwsh
         run: |
-          $ReleaseArgs = @('publish')
-          if ($env:BUILD_LINUX -eq 'true') { $ReleaseArgs += @('--desktop', 'linux') }
-          if ($env:BUILD_MACOS -eq 'true') { $ReleaseArgs += @('--desktop', 'macos') }
-          uv run python scripts/publish_release.py @ReleaseArgs
+          $Files = @{}
+          Get-ChildItem release_assets -File | ForEach-Object {
+            $Files[$_.Name] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          @{
+            repository_id = [long]$env:GITHUB_REPOSITORY_ID
+            run_id = [long]$env:GITHUB_RUN_ID
+            source_commit = (git rev-parse HEAD)
+            files = $Files
+          } | ConvertTo-Json -Depth 4 | Set-Content release_assets/build-record.json -Encoding utf8
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: private-release-build
+          path: release_assets/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -4,17 +4,18 @@
 
 The publication repository uses the existing `MaterialsDataStudio` Velopack
 package id, `win` channel and Windows x64 runtime. This preserves the manual
-installer upgrade path. The initial audited baseline remains 0.14.7 in this
-new repository; every subsequent published binary change needs a higher version.
+installer upgrade path. The first release from the reconstructed history is
+v0.17.3. Subsequent published binary changes need a higher version.
 Same-version replacement tools from the private development process are not exported.
 
 PRs run the full source, test and publication checks on Python 3.12 and 3.14.
 An ordinary main merge runs lightweight publication checks. For official distribution,
-dispatch Desktop release from main with the exact version tag
+dispatch Desktop release build from private main with the exact version tag
 (`gh workflow run release.yml --ref main -f version_tag=vX.Y.Z`).
 The workflow resolves the tag to a commit on main, runs the full Python matrix
 on that commit, and builds the Windows installer and update package from the same commit
-after both jobs succeed. If Actions is unavailable, retain the local validation
+after both jobs succeed. Its private build artifact is ready for local review.
+If Actions is unavailable, retain the local validation
 results and defer distribution until the hosted build succeeds.
 
 An instruction to implement or push ends at a development branch or PR by default.
@@ -37,7 +38,7 @@ Do not publish a draft with missing sources or a feed pointing to absent package
 
 ### Include Linux and macOS packages
 
-In the approved publication repository, open **Actions → Desktop release → Run
+In the approved publication repository, open **Actions → Desktop release build → Run
 workflow**. Select `main` and enter the new `vX.Y.Z` tag matching
 `packaging/publication.json` in `version_tag`.
 Enable `build_linux` for the Linux x86_64 `.tar.gz` and `build_macos` for the
@@ -47,11 +48,22 @@ Developer ID Application signing and notarytool secrets listed in the
 
 The workflow requires the full Windows suites on Python 3.12 and 3.14
 against the exact tagged commit. It builds each selected native package
-on its platform and smoke-tests the frozen app and its Rust library. The DMG must be signed and notarized. Once these jobs succeed, the
-workflow packages Windows and publishes the verified draft. Each selected native
+on its platform and smoke-tests the frozen app and its Rust library. The DMG must be signed and notarized.
+The workflow packages Windows and saves a checksum-bound private build artifact. Each selected native
 package and its `.sha256` appear in the same Release Assets with the matching
 source archives and coverage in `SHA256SUMS`. To keep offering a native platform
 as new releases replace the latest listing, select it in each release.
+
+### Review and stage the first draft
+
+1. In the exact tagged checkout, download the successful run's `private-release-build` artifact into `release_assets`. Its build record ties those files to the tested main commit and Actions run.
+2. Run `python -m scripts.restore_reference_assets --seed-directory` with the locally reviewed COD directory. Only manifest-matched files are accepted.
+3. Run `python -m scripts.publish_release draft --desktop linux`. It assembles sources and manuals, inspects the finished files with the local privacy policy, and verifies the draft's asset digests.
+4. After separate authorization for public visibility and distribution, run `python -m scripts.publish_release promote --desktop linux --manifest-sha256` with the digest approved at review. Recheck the Windows feed anonymously.
+
+This initial-draft workflow requires private visibility. Subsequent builds
+while the distribution repository is public need an approved private build
+location for artifact review before upload.
 
 The full-package HTTPS feed is now used by v0.15.0 installed Windows copies. Startup checks respect opt-out. Download and apply require consent; auto-apply-on-startup stays disabled. A separate process handles bounded network operations; apply is armed in the GUI process only after all document confirmations and idle checks. Downloads are pinned to the exact version tag, rechecked against that feed and validated by the SDK. Embed bilingual NotesMarkdown in every new feed using --releaseNotes. Never embed a PAT. Source/portable copies need Setup, and pre-0.15.0 users must first upgrade manually.
 
@@ -68,12 +80,12 @@ No automatic historical cleanup is allowed unless those checks succeed.
 ## 日本語
 
 Velopackの既存package id `MaterialsDataStudio`、channel `win`、Windows x64を維持します。
-新しいリポジトリの最初の監査済みbaselineは0.14.7です。それ以降の配布バイナリ変更では版を上げ、
+再構築した履歴からの初回配布はv0.17.3です。それ以降の配布バイナリ変更では版を上げ、
 私的開発で使っていた同版差替えツールは公開用に移しません。
 
 PRではPython 3.12・3.14でフルCIを実行します。通常のmainマージ後は軽量な公開用検査を実行します。
 正式配布時は `gh workflow run release.yml --ref main -f version_tag=vX.Y.Z` のように、mainからバージョンタグを
-指定して Desktop release を実行します。ワークフローはタグがmainの履歴上にあることを確認し、
+指定して、privateリポジトリで Desktop release build を実行します。ワークフローはタグがmainの履歴上にあることを確認し、
 指しているコミットに対して両方のPythonでフルCIを実行します。両方が成功したコミットからWindowsインストーラと更新パッケージをビルドします。
 Actionsを実行できない場合はローカル検査結果を保持し、CIビルドが成功するまで配布を延期します。
 
@@ -92,7 +104,7 @@ Setup、full `.nupkg`、`releases.win.json`、ライブラリ対応ソース、M
 
 ### Linux版とmacOS版を含める
 
-配布先に設定されたリポジトリで **Actions → Desktop release → Run workflow** を開き、
+配布先に設定されたリポジトリで **Actions → Desktop release build → Run workflow** を開き、
 実行ブランチを `main` にし、`version_tag` に `packaging/publication.json` の版番号と一致する新しい `vX.Y.Z` タグを入力します。
 Linux x86_64の `.tar.gz` を含めるには `build_linux`、Apple Siliconの `.dmg` を含めるには
 `build_macos` をオンにします。初期値はどちらもオフです。macOS版の配布には
@@ -100,9 +112,18 @@ Linux x86_64の `.tar.gz` を含めるには `build_linux`、Apple Siliconの `.
 
 タグが指すコミットでWindowsのPython 3.12・3.14の全件テストが成功してからビルドします。
 選択した各OS上でビルドし、配布アプリの起動と同梱Rustライブラリを検査します。
-DMGは署名・公証が必要です。これらのジョブがすべて成功すると、Windows版をパッケージ化し、検証済みのDraftを公開します。
+DMGは署名・公証が必要です。これらのジョブがすべて成功すると、Windows版をパッケージ化し、ハッシュ付きのビルド成果物をprivateで保管します。
 選択したパッケージと `.sha256` は、対応ソースと `SHA256SUMS` とともに同じリリースのAssetsに掲載されます。
 最新版の掲載が切り替わるたびに配布を継続するには、対象のプラットフォームを各リリースで選択します。
+
+### 初回ドラフトの作成と確認
+
+1. タグの作業コピーで、成功したCI実行の `private-release-build` を `release_assets` に取得します。ビルド記録には対象コミットとActionsの実行番号が含まれます。
+2. `python -m scripts.restore_reference_assets --seed-directory` で審査済みCODの保管先を指定します。配布マニフェストと一致したファイルだけを取り込みます。
+3. `python -m scripts.publish_release draft --desktop linux` でソース・マニュアルを組み立てます。ローカル検査を通過した配布物をドラフトへアップロードし、GitHub側でもハッシュを照合します。
+4. public化と正式配布の別途承認後、`python -m scripts.publish_release promote --desktop linux --manifest-sha256` に審査済みのハッシュを指定して公開し、Windows更新フィードを匿名で再確認します。
+
+初回ビルドとドラフト作成にはprivate状態が必要です。配布先がpublicになった後の新しいビルドは、審査前の配布物を扱えるprivateのビルド環境を用意します。
 
 v0.15.0のWindows導入版はHTTPSのfull feedで更新します。起動時確認は無効化設定を尊重し、取得・適用には確認を挟みます。ネットワークは別プロセスで処理し、適用指示は全保存確認・実行中ジョブの確認後にGUIプロセスから行います。取得先は版付きtagへ固定して再検査し、SDKでhashを検証します。--releaseNotesで新しいfeedに日英NotesMarkdownを埋め込みます。PATは埋め込まず、起動時の自動適用は無効のままです。ソース版・portable版および0.15.0より前の版の初回更新はSetupを使います。
 

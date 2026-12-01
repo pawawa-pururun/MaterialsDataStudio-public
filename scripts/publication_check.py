@@ -127,7 +127,8 @@ def history_checks() -> None:
     roots = git("rev-list", "--all", "--max-parents=0").splitlines()
     if len(roots) != 1:
         raise ValueError("Publication history must have exactly one clean root")
-    if git("show", roots[0] + ":.publication-root") != config()["baseline_id"]:
+    settings = config()
+    if roots[0] != settings["baseline_commit"] or git("show", roots[0] + ":.publication-root") != settings["baseline_id"]:
         raise ValueError("Private development history must not be pushed")
 
 
@@ -173,21 +174,28 @@ def gitleaks() -> None:
 
 
 def check_push(remote: str, url: str) -> None:
-    expected = config()["repository"]
+    from scripts.publication_privacy import PrivacyAudit, git_scan
+
+    settings = config()
+    expected = settings["repository"]
     normalized = url.removesuffix(".git").rstrip("/")
     if normalized not in {f"https://github.com/{expected}", f"git@github.com:{expected}", f"ssh://git@github.com/{expected}"}:
         raise ValueError("Push destination is not the approved publication repository")
     if git("status", "--porcelain"):
         raise ValueError("Commit all reviewed changes before pushing")
     metadata = json.loads(subprocess.check_output(["gh", "api", f"repos/{expected}"], text=True, encoding="utf-8"))
-    if metadata["full_name"] != expected or (not metadata["private"] and not config()["allow_public_repository"]):
+    if (metadata["full_name"] != expected or metadata["id"] != settings["repository_id"]
+            or (not metadata["private"] and not settings["allow_public_repository"])):
         raise ValueError("Repository visibility is not approved by the publication policy")
+    head = git("rev-parse", "HEAD")
     for line in sys.stdin:
         if not line.strip():
             continue
         local_ref, local_sha, remote_ref, remote_sha = line.split()
         if set(local_sha) == {"0"}:
             raise ValueError("Ref deletion is not allowed by the publication hook")
+        if git("rev-parse", local_sha + "^{commit}") != head:
+            raise ValueError("Push only the currently validated checkout and its version tag.")
         if remote_ref.startswith("refs/tags/") and set(remote_sha) != {"0"} and local_sha != remote_sha:
             raise ValueError("Published tag updates are forbidden")
         if local_ref.startswith("refs/tags/") and local_ref != "refs/tags/v" + config()["version"]:
@@ -195,6 +203,7 @@ def check_push(remote: str, url: str) -> None:
     result = json.loads(VALIDATION.read_text(encoding="utf-8"))
     if result.get("fingerprint") != fingerprint() or not result.get("passed"):
         raise ValueError("Run validate_publication.py for the current content before push")
+    git_scan(ROOT, head, PrivacyAudit.local(ROOT))
     print(f"Approved push target: {remote}: {expected} ({metadata['visibility']})")
 
 

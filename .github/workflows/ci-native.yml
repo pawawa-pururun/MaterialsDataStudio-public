@@ -1,6 +1,19 @@
 name: Native CI
 on:
   pull_request:
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "resources/**"
+      - "packaging/**"
+      - "scripts/**"
+      - ".github/workflows/ci-native.yml"
+      - "docs/demo_data/**"
+      - "docs/graph_examples/**"
+      - "docs/graph_mcp/**"
+      - "docs/igor_audit/**"
+      - "pyproject.toml"
+      - "uv.lock"
   workflow_dispatch:
     inputs:
       platform:
