@@ -1,0 +1,147 @@
+name: Desktop release
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: Exact version tag to build and publish
+        required: true
+        type: string
+      build_linux:
+        description: Include the Linux x86_64 tar.gz
+        type: boolean
+        default: false
+      build_macos:
+        description: Include the signed and notarized Apple Silicon DMG
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: mds-installer-release
+  cancel-in-progress: false
+jobs:
+  source:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    env:
+      RELEASE_TAG: ${{ inputs.version_tag }}
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - name: Validate the dispatch ref and version tag
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Dispatch this workflow from main.' }
+          if ($env:RELEASE_TAG -notmatch '\Av[0-9]+[.][0-9]+[.][0-9]+\z') { throw 'An exact version tag is required.' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.version_tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve and verify the tagged source
+        id: check
+        shell: pwsh
+        run: |
+          $Policy = Get-Content packaging/publication.json -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($env:GITHUB_REPOSITORY -cne $Policy.repository) { throw 'Use the approved publication repository.' }
+          $Version = $Policy.version
+          if ($env:RELEASE_TAG -cne "v$Version") { throw 'Version tag mismatch.' }
+          $Commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the tagged commit.' }
+          git merge-base --is-ancestor $Commit $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Version tag must point to a commit on the dispatched main history.' }
+          "commit=$Commit" >> $env:GITHUB_OUTPUT
+  test:
+    needs: source
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.source.outputs.commit }}
+  linux:
+    needs: [source, test]
+    if: inputs.build_linux
+    uses: ./.github/workflows/desktop-packages.yml
+    with:
+      platform: linux
+      source_ref: ${{ needs.source.outputs.commit }}
+
+  macos:
+    needs: [source, test]
+    if: inputs.build_macos
+    uses: ./.github/workflows/desktop-packages.yml
+    with:
+      platform: macos
+      source_ref: ${{ needs.source.outputs.commit }}
+      release_candidate: true
+    secrets:
+      MDS_MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MDS_MAC_CERTIFICATE_P12_BASE64 }}
+      MDS_MAC_CERTIFICATE_PASSWORD: ${{ secrets.MDS_MAC_CERTIFICATE_PASSWORD }}
+      MDS_MAC_SIGN_IDENTITY: ${{ secrets.MDS_MAC_SIGN_IDENTITY }}
+      MDS_MAC_NOTARY_APPLE_ID: ${{ secrets.MDS_MAC_NOTARY_APPLE_ID }}
+      MDS_MAC_NOTARY_TEAM_ID: ${{ secrets.MDS_MAC_NOTARY_TEAM_ID }}
+      MDS_MAC_NOTARY_PASSWORD: ${{ secrets.MDS_MAC_NOTARY_PASSWORD }}
+
+  release:
+    needs: [source, test, linux, macos]
+    if: >-
+      !cancelled() && needs.source.result == 'success' && needs.test.result == 'success' &&
+      (!inputs.build_linux || needs.linux.result == 'success') &&
+      (!inputs.build_macos || needs.macos.result == 'success')
+    permissions:
+      actions: read
+      contents: write
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      UV_PYTHON: '3.12'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: '0.8.15'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '8.0.x'
+      - run: rustup toolchain install 1.95.0-x86_64-pc-windows-gnu --profile minimal
+      - run: uv sync --frozen --extra dev
+      - name: Build the offline English and Japanese manuals
+        run: uv run --no-sync python scripts/build_manual.py
+      - run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -Package -SkipValidation
+      - run: uv run python scripts/prepare_corresponding_sources.py --bundle
+      - name: Download the Linux package and checksum
+        if: inputs.build_linux
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-linux-x86_64 --dir release_assets
+      - name: Download the macOS DMG and checksum
+        if: inputs.build_macos
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-arm64 --dir release_assets
+      - name: Restore reviewed reference assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run python scripts/restore_reference_assets.py
+          if ($LASTEXITCODE -ne 0) { throw 'Reference assets are not ready; release remains unpublished.' }
+      - name: Verify and publish immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_LINUX: ${{ inputs.build_linux }}
+          BUILD_MACOS: ${{ inputs.build_macos }}
+        shell: pwsh
+        run: |
+          $ReleaseArgs = @('publish')
+          if ($env:BUILD_LINUX -eq 'true') { $ReleaseArgs += @('--desktop', 'linux') }
+          if ($env:BUILD_MACOS -eq 'true') { $ReleaseArgs += @('--desktop', 'macos') }
+          uv run python scripts/publish_release.py @ReleaseArgs

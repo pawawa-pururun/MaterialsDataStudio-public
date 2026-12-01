@@ -1,0 +1,193 @@
+{
+  "format": 1,
+  "sources": [
+    {
+      "url": "https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtbase-everywhere-src-6.11.2.tar.xz",
+      "name": "qtbase-everywhere-src-6.11.2.tar.xz",
+      "sha256": "5b2e00eccaf5a4d8c14134ffa0ea8dfd0a35ae1ffc7f8d87fa4305a1ed23cf22",
+      "project": "qtbase",
+      "version": "6.11.2"
+    },
+    {
+      "url": "https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtsvg-everywhere-src-6.11.2.tar.xz",
+      "name": "qtsvg-everywhere-src-6.11.2.tar.xz",
+      "sha256": "d594337feca84c26fb67fe87b85e6a5c12fda404b611d905f9d138210c311876",
+      "project": "qtsvg",
+      "version": "6.11.2"
+    },
+    {
+      "url": "https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtwayland-everywhere-src-6.11.2.tar.xz",
+      "name": "qtwayland-everywhere-src-6.11.2.tar.xz",
+      "sha256": "8eb7615e39332a10f506e8dd70f02d5954bb5949ff54f6dcbf8bd6168222f9df",
+      "project": "qtwayland",
+      "version": "6.11.2"
+    },
+    {
+      "url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.2-src/pyside-setup-everywhere-src-6.11.2.tar.xz",
+      "name": "pyside-setup-everywhere-src-6.11.2.tar.xz",
+      "sha256": "cba47efbaad1bedd529725cbc14e21f156c7a19366f07b3edfbb076ffd7afdf8",
+      "project": "pyside6-essentials+shiboken6",
+      "version": "6.11.2"
+    },
+    {
+      "project": "igor2",
+      "version": "0.5.13",
+      "name": "igor2-0.5.13.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/dc/3a/33cf141cb07ee86e593657d14fc35ede22cef245a29a5b48763331764418/igor2-0.5.13.tar.gz",
+      "sha256": "72b6ac8c73c0940182a5b832ad7924447b217ea4a25f650dc6574d7230b95e18",
+      "bytes": 61788
+    },
+    {
+      "project": "gemmi",
+      "version": "0.7.5",
+      "name": "gemmi-0.7.5.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/60/38/a79d9e672b837ceefa7da1921c33b10479362603c4c6370bc004d69558d6/gemmi-0.7.5.tar.gz",
+      "sha256": "3328f26c8a8a0ef6a7fc8bb28e167818e324e4239dd4197d6b6066ae2b6315fe",
+      "bytes": 1523171
+    },
+    {
+      "project": "certifi",
+      "version": "2026.10.23",
+      "name": "certifi-2026.10.23.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/fd/11/b524cbd9bbdaca58608e4cf4053fd463417549e1959fa8d3aa18319f9555/certifi-2026.10.23.tar.gz",
+      "sha256": "a9895e6e2758b371e0545e321a3a8fd1fcfd9829ada8824a936dfb16aaaf36cd",
+      "bytes": 138112
+    },
+    {
+      "project": "orjson",
+      "version": "3.11.9",
+      "name": "orjson-3.11.9.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/7e/0c/964746fcafbd16f8ff53219ad9f6b412b34f345c75f384ad434ceaadb538/orjson-3.11.9.tar.gz",
+      "sha256": "4fef17e1f8722c11587a6ef18e35902450221da0028e65dbaaa543619e68e48f",
+      "bytes": 5599163
+    },
+    {
+      "project": "tqdm",
+      "version": "4.69.1",
+      "name": "tqdm-4.69.1.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/dd/84/da0e5038228fa34dfd77c5026b173ed035d2a3ba31f1077590c013de2bff/tqdm-4.69.1.tar.gz",
+      "sha256": "2be21080a0ce17e902c2f1baeb6a74bf551b67bbdfa4bc0109fad471d0b4cb0d",
+      "bytes": 793046
+    },
+    {
+      "project": "numpy",
+      "version": "2.5.1",
+      "name": "numpy-2.5.1.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/22/fd/89965aa4ac08c74998539fcbf24fa3540f3e15237fbeb6bcf9c908f4aade/numpy-2.5.1.tar.gz",
+      "sha256": "a48a113e6afea91f5608793bafa7ef2ad481fefbda87ec5069f483de61cb9fa3",
+      "bytes": 20755553
+    },
+    {
+      "project": "scipy",
+      "version": "1.18.0",
+      "name": "scipy-1.18.0.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/a7/25/c2700dfaf6442b4effaa91af24ebce5dc9d31bb4a69706313aae70d72cd0/scipy-1.18.0.tar.gz",
+      "sha256": "67b2ad2ad54c72ca6d04975a9b2df8c3638c34ddd5b28738e94fc2b57929d378",
+      "bytes": 30774447
+    },
+    {
+      "project": "pandas",
+      "version": "3.0.5",
+      "name": "pandas-3.0.5.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/be/4f/5f3422a2afec5ffc46308b79e53291365a93748b498ac2e58bead0197916/pandas-3.0.5.tar.gz",
+      "sha256": "dca3734d6ab7c906e6730f0788b0a1dbb9f2467731f9711f77995c8e9d62d712",
+      "bytes": 4658219
+    },
+    {
+      "project": "matplotlib",
+      "version": "3.11.1",
+      "name": "matplotlib-3.11.1.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/49/64/f9a391af28f518b11ad45a8a712353c94a0aefce09d3703200e5c54b610a/matplotlib-3.11.1.tar.gz",
+      "sha256": "69647db5746941c793d6e445a4cd349323ffb87d9cc958c2ad84a659b4832d30",
+      "bytes": 32612045
+    },
+    {
+      "project": "pyqtgraph",
+      "version": "0.14.0",
+      "name": "pyqtgraph-0.14.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/32/36/4c242f81fdcbfa4fb62a5645f6af79191f4097a0577bd5460c24f19cc4ef/pyqtgraph-0.14.0-py3-none-any.whl",
+      "sha256": "7abb7c3e17362add64f8711b474dffac5e7b0e9245abdf992e9a44119b7aa4f5",
+      "bytes": 1924755
+    },
+    {
+      "project": "pillow",
+      "version": "13.0.0",
+      "name": "pillow-13.0.0.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz",
+      "sha256": "cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510",
+      "bytes": 47025035
+    },
+    {
+      "project": "fonttools",
+      "version": "4.63.0",
+      "name": "fonttools-4.63.0.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/84/69/c97f2c18e0db87d2c7b15da1974dace76ae938f1cfa22e2727a648b7ed43/fonttools-4.63.0.tar.gz",
+      "sha256": "caeb583deeb5168e694b65cda8b4ee62abedfa66cf88488734466f2366b9c4e0",
+      "bytes": 3597189
+    },
+    {
+      "project": "spglib",
+      "version": "2.7.0",
+      "name": "spglib-2.7.0.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/a9/06/7964acb4c444191376bd87f91579475fbe7623ca943cce40cee8fb7f2c36/spglib-2.7.0.tar.gz",
+      "sha256": "c40907a42c9dc45572f46740bf95412f84fb0eda30267e31665d104a4bde6627",
+      "bytes": 2366134
+    },
+    {
+      "project": "pymatgen",
+      "version": "2026.5.4",
+      "name": "pymatgen-2026.5.4.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/0c/a1/727feae7083bb3b10ba9d43ccbbe83317d4654957a08cee52096ef86bfde/pymatgen-2026.5.4.tar.gz",
+      "sha256": "4998d6084da72224c8025dc1e9645b2aab73896109a7ef1e05bd479a25a55b79",
+      "bytes": 743199
+    },
+    {
+      "project": "pymatgen-core",
+      "version": "2026.7.16",
+      "name": "pymatgen_core-2026.7.16.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/e2/07/8f6e7cf1ea5a0a12cf6b619229adaa936991eead51a625a53ed0275b51e8/pymatgen_core-2026.7.16.tar.gz",
+      "sha256": "7db6f26be624c02b2e97f259b8f250a7ea8e71397b8bada15fae012622833f29",
+      "bytes": 2875352
+    },
+    {
+      "project": "monty",
+      "version": "2026.7.16",
+      "name": "monty-2026.7.16.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/84/19/84e75646bc64083ea9a1904f01efadbd50a53b1d6a2989f275743e51c98b/monty-2026.7.16.tar.gz",
+      "sha256": "2c51224b6715794cfbbb8202b9749077fad8e67b238b0ab6f2abb9bde33c2f86",
+      "bytes": 217428
+    },
+    {
+      "project": "bibtexparser",
+      "version": "1.4.4",
+      "name": "bibtexparser-1.4.4.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/44/1c/577d3ce406e88f370e80a6ebf76ae52a2866521e0b585e8ec612759894f1/bibtexparser-1.4.4.tar.gz",
+      "sha256": "093b6c824f7a71d3a748867c4057b71f77c55b8dbc07efc993b781771520d8fb",
+      "bytes": 55594
+    },
+    {
+      "project": "packaging",
+      "version": "26.2",
+      "name": "packaging-26.2.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/d7/f1/e7a6dd94a8d4a5626c03e4e99c87f241ba9e350cd9e6d75123f992427270/packaging-26.2.tar.gz",
+      "sha256": "ff452ff5a3e828ce110190feff1178bb1f2ea2281fa2075aadb987c2fb221661",
+      "bytes": 228134
+    },
+    {
+      "project": "psutil",
+      "version": "7.2.2",
+      "name": "psutil-7.2.2.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/aa/c6/d1ddf4abb55e93cebc4f2ed8b5d6dbad109ecb8d63748dd2b20ab5e57ebe/psutil-7.2.2.tar.gz",
+      "sha256": "0746f5f8d406af344fd547f1c8daa5f5c33dbc293bb8d6a16d80b4bb88f59372",
+      "bytes": 493740
+    },
+    {
+      "project": "velopack",
+      "version": "1.2.161",
+      "name": "velopack-1.2.161.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/0f/aa/bf2bcea59cc586c9fdd079640f8534d78f36d59e5bfb6395fb5746d0d786/velopack-1.2.161.tar.gz",
+      "sha256": "beb7655e1ad42f1fe3d9dcbf2694fb255b13d0131ea03579bbe55ba3accd9b85",
+      "bytes": 129748
+    }
+  ]
+}

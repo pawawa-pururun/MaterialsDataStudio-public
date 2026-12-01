@@ -1,0 +1,27 @@
+[
+  {
+    "name": "COD-Inorganic-2026-07.zip",
+    "size": 351113882,
+    "digest": "sha256:89c98c82894cc0eb3b41c01d5770086e4b932922c5a40035b9dcbb2117ff27d7"
+  },
+  {
+    "name": "COD-Inorganic-2026-07.zip.sha256",
+    "size": 93,
+    "digest": "sha256:d66a7bce0441f234f7915fdfbda189d8935655e7fedd388de58a264d74fc1a64"
+  },
+  {
+    "name": "reference-payload-verification.json",
+    "size": 2051,
+    "digest": "sha256:6da4db3ad5c7e08b35e62869c5dac50ab1f25589bd7bcbdccf308fba2f7e3917"
+  },
+  {
+    "name": "REFERENCE_DATABASE_NOTICES.txt",
+    "size": 3234,
+    "digest": "sha256:760092b58cbbadb6c0135e9bed796a624430a6661321fda4f7c4bbd13416cb04"
+  },
+  {
+    "name": "REFERENCE_DATABASE_NOTICES_ja.txt",
+    "size": 3388,
+    "digest": "sha256:2df8090d3a02f8cf1e097f1f42b982d8aeb8509b06e15872572ac40832d29fdc"
+  }
+]

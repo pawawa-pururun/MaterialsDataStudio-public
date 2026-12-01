@@ -1,0 +1,59 @@
+name: Native package verification
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/desktop-package-check.yml"
+      - ".github/workflows/desktop-packages.yml"
+      - ".github/workflows/release.yml"
+      - "packaging/build_windows.ps1"
+      - "packaging/materials_data_studio.spec"
+      - "packaging/corresponding_sources.json"
+      - "packaging/desktop_targets.json"
+      - "scripts/build_desktop.py"
+      - "scripts/verify_installer.py"
+      - "scripts/verify_local_package.py"
+      - "uv.lock"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-package-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, macos]
+    uses: ./.github/workflows/desktop-packages.yml
+    with:
+      platform: ${{ matrix.platform }}
+      source_ref: ${{ github.sha }}
+
+  windows-installer:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      UV_PYTHON: "3.12"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.8.15"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: "8.0.x"
+      - run: rustup toolchain install 1.95.0-x86_64-pc-windows-gnu --profile minimal
+      - run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -Package -SkipValidation

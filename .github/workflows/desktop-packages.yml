@@ -1,0 +1,142 @@
+name: Native desktop packages
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: Platform to package
+        type: string
+        default: linux
+      source_ref:
+        description: Commit checked by the release workflow
+        type: string
+        default: ''
+      release_candidate:
+        description: Require Developer ID signing and notarization on macOS
+        type: boolean
+        default: false
+    secrets:
+      MDS_MAC_CERTIFICATE_P12_BASE64:
+        required: false
+      MDS_MAC_CERTIFICATE_PASSWORD:
+        required: false
+      MDS_MAC_SIGN_IDENTITY:
+        required: false
+      MDS_MAC_NOTARY_APPLE_ID:
+        required: false
+      MDS_MAC_NOTARY_TEAM_ID:
+        required: false
+      MDS_MAC_NOTARY_PASSWORD:
+        required: false
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to package
+        type: choice
+        options: [linux, macos]
+        default: linux
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-packages-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  package:
+    if: inputs.platform == 'linux' || inputs.platform == 'macos'
+    runs-on: ${{ inputs.platform == 'macos' && 'macos-latest' || 'ubuntu-22.04' }}
+    timeout-minutes: 90
+    env:
+      UV_PYTHON: "3.12"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      DESKTOP_TARGET: ${{ inputs.platform == 'macos' && 'macos-arm64' || 'linux-x86_64' }}
+      PACKAGE_EXTENSION: ${{ inputs.platform == 'macos' && 'dmg' || 'tar.gz' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.8.15"
+          enable-cache: true
+          cache-suffix: ${{ runner.os == 'Linux' && 'ubuntu-22.04' || 'macos-latest' }}
+      - name: Linux Qt runtime libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0
+      - name: Verify Apple Silicon runner
+        if: runner.os == 'macOS'
+        run: test "$(uname -m)" = arm64
+      - name: Prepare macOS signing keychain
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+          MDS_MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MDS_MAC_CERTIFICATE_P12_BASE64 }}
+          MDS_MAC_CERTIFICATE_PASSWORD: ${{ secrets.MDS_MAC_CERTIFICATE_PASSWORD }}
+          MDS_MAC_SIGN_IDENTITY: ${{ secrets.MDS_MAC_SIGN_IDENTITY }}
+          MDS_MAC_NOTARY_APPLE_ID: ${{ secrets.MDS_MAC_NOTARY_APPLE_ID }}
+          MDS_MAC_NOTARY_TEAM_ID: ${{ secrets.MDS_MAC_NOTARY_TEAM_ID }}
+          MDS_MAC_NOTARY_PASSWORD: ${{ secrets.MDS_MAC_NOTARY_PASSWORD }}
+        run: |
+          if [ "$RELEASE_CANDIDATE" = true ]; then
+            for required in MDS_MAC_CERTIFICATE_P12_BASE64 MDS_MAC_CERTIFICATE_PASSWORD MDS_MAC_SIGN_IDENTITY MDS_MAC_NOTARY_APPLE_ID MDS_MAC_NOTARY_TEAM_ID MDS_MAC_NOTARY_PASSWORD; do
+              if [ -z "${!required}" ]; then
+                echo "::error::Missing GitHub Actions secret: $required"
+                exit 1
+              fi
+            done
+          fi
+          if [ -z "$MDS_MAC_CERTIFICATE_P12_BASE64" ]; then exit 0; fi
+          test -n "$MDS_MAC_SIGN_IDENTITY"
+          umask 077
+          task_keychain="$RUNNER_TEMP/mds-signing.keychain-db"
+          task_password=$(uuidgen)
+          task_certificate="$RUNNER_TEMP/mds-signing.p12"
+          trap 'rm -f "$task_certificate"' EXIT
+          printf '%s' "$MDS_MAC_CERTIFICATE_P12_BASE64" | base64 -D > "$task_certificate"
+          security create-keychain -p "$task_password" "$task_keychain"
+          security set-keychain-settings -lut 21600 "$task_keychain"
+          security unlock-keychain -p "$task_password" "$task_keychain"
+          security import "$task_certificate" -P "$MDS_MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -t cert -f pkcs12 -k "$task_keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$task_password" "$task_keychain"
+          security list-keychains -d user -s "$task_keychain"
+          echo "MDS_MAC_SIGN_IDENTITY=$MDS_MAC_SIGN_IDENTITY" >> "$GITHUB_ENV"
+          if [ -n "$MDS_MAC_NOTARY_APPLE_ID" ]; then
+            xcrun notarytool store-credentials mds-notary --apple-id "$MDS_MAC_NOTARY_APPLE_ID" --team-id "$MDS_MAC_NOTARY_TEAM_ID" --password "$MDS_MAC_NOTARY_PASSWORD" --keychain "$task_keychain"
+            echo "MDS_MAC_NOTARY_PROFILE=mds-notary" >> "$GITHUB_ENV"
+            echo "MDS_MAC_NOTARY_KEYCHAIN=$task_keychain" >> "$GITHUB_ENV"
+          fi
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: uv sync --frozen --extra dev
+      - run: uv run --no-sync python -m scripts.publication_check
+      - name: Build native application and run frozen smoke checks
+        run: uv run --no-sync python scripts/build_desktop.py --output "$RUNNER_TEMP/mds-native-assets"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: MaterialsDataStudio-${{ env.DESKTOP_TARGET }}
+          path: |
+            ${{ runner.temp }}/mds-native-assets/MaterialsDataStudio-v*-${{ env.DESKTOP_TARGET }}.${{ env.PACKAGE_EXTENSION }}
+            ${{ runner.temp }}/mds-native-assets/MaterialsDataStudio-v*-${{ env.DESKTOP_TARGET }}.${{ env.PACKAGE_EXTENSION }}.sha256
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: desktop-diagnostics-${{ env.DESKTOP_TARGET }}
+          path: .test-tmp/desktop-build/*smoke.txt
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+      - name: Remove temporary signing material
+        if: always() && runner.os == 'macOS'
+        run: |
+          if [ -f "$RUNNER_TEMP/mds-signing.keychain-db" ]; then security delete-keychain "$RUNNER_TEMP/mds-signing.keychain-db"; fi
+          rm -f "$RUNNER_TEMP/mds-signing.p12"
