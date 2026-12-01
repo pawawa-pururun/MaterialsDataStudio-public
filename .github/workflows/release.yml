@@ -9,11 +9,7 @@ on:
       build_linux:
         description: Include the Linux x86_64 tar.gz
         type: boolean
-        default: false
-      build_macos:
-        description: Include the signed and notarized Apple Silicon DMG
-        type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -26,7 +22,12 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.version_tag }}
       REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
+      verified: ${{ steps.proof.outputs.verified }}
       commit: ${{ steps.check.outputs.commit }}
     steps:
       - name: Validate the dispatch ref and version tag
@@ -54,11 +55,21 @@ jobs:
           git merge-base --is-ancestor $Commit $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Version tag must point to a commit on the dispatched main history.' }
           "commit=$Commit" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Check for matching PR CI evidence
+        id: proof
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.ci_test_plan --release-proof >> $env:GITHUB_OUTPUT
   test:
     needs: source
     uses: ./.github/workflows/ci.yml
     with:
       commit: ${{ needs.source.outputs.commit }}
+      verified_pr_tree: ${{ needs.source.outputs.verified == 'true' }}
   linux:
     needs: [source, test]
     if: inputs.build_linux
@@ -69,29 +80,14 @@ jobs:
 
   macos:
     needs: [source, test]
-    if: inputs.build_macos
     uses: ./.github/workflows/desktop-packages.yml
     with:
       platform: macos
       source_ref: ${{ needs.source.outputs.commit }}
-      release_candidate: true
-    secrets:
-      MDS_MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MDS_MAC_CERTIFICATE_P12_BASE64 }}
-      MDS_MAC_CERTIFICATE_PASSWORD: ${{ secrets.MDS_MAC_CERTIFICATE_PASSWORD }}
-      MDS_MAC_SIGN_IDENTITY: ${{ secrets.MDS_MAC_SIGN_IDENTITY }}
-      MDS_MAC_NOTARY_APPLE_ID: ${{ secrets.MDS_MAC_NOTARY_APPLE_ID }}
-      MDS_MAC_NOTARY_TEAM_ID: ${{ secrets.MDS_MAC_NOTARY_TEAM_ID }}
-      MDS_MAC_NOTARY_PASSWORD: ${{ secrets.MDS_MAC_NOTARY_PASSWORD }}
+      release_audit: true
 
-  release:
-    needs: [source, test, linux, macos]
-    if: >-
-      !cancelled() && needs.source.result == 'success' && needs.test.result == 'success' &&
-      (!inputs.build_linux || needs.linux.result == 'success') &&
-      (!inputs.build_macos || needs.macos.result == 'success')
-    permissions:
-      actions: read
-      contents: read
+  windows:
+    needs: [source, test]
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -118,18 +114,55 @@ jobs:
         run: uv run --no-sync python scripts/build_manual.py
       - run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -Package -SkipValidation
       - run: uv run python scripts/prepare_corresponding_sources.py --bundle
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: windows-release-package
+          path: |
+            release_assets/*-Setup.exe
+            release_assets/*-Setup.exe.sha256
+            release_assets/*-full.nupkg
+            release_assets/releases.win.json
+            release_assets/signature.json
+            release_assets/*-CorrespondingSources.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    needs: [source, test, windows, linux, macos]
+    if: >-
+      !cancelled() && needs.source.result == 'success' && needs.test.result == 'success' &&
+      needs.windows.result == 'success' && needs.macos.result == 'success' &&
+      (!inputs.build_linux || needs.linux.result == 'success')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - name: Download the Windows package and matching sources
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name windows-release-package --dir release_assets
       - name: Download the Linux package and checksum
         if: inputs.build_linux
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-linux-x86_64 --dir release_assets
-      - name: Download the macOS DMG and checksum
-        if: inputs.build_macos
+      - name: Download the macOS DMG, checksum, and private audit archive
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-arm64 --dir release_assets
+        run: |
+          gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-arm64 --dir release_assets
+          if ($LASTEXITCODE -ne 0) { throw 'macOS package download failed.' }
+          gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-audit --dir release_assets
       - name: Record build identity and file digests
         shell: pwsh
         run: |

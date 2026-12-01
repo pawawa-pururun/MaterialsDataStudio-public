@@ -111,7 +111,13 @@ def desktop_package_names(version: str) -> dict[str, str]:
             for target in targets}
 
 
+def release_desktop(selected: tuple[str, ...]) -> tuple[str, ...]:
+    required = policy().get("release_policy", {}).get("required_desktop", ())
+    return tuple(dict.fromkeys((*selected, *required)))
+
+
 def assemble(*, desktop: tuple[str, ...] = (), retained: tuple[str, ...] = ()) -> Path:
+    desktop = release_desktop(desktop)
     version, commit = identity()
     folder = ROOT / "release_assets"
     folder.mkdir(exist_ok=True)
@@ -189,6 +195,7 @@ def validate_checksum_pair(folder: Path, sums: dict[str, str], name: str) -> Non
 
 
 def verify_local(*, desktop: tuple[str, ...] = ()) -> dict:
+    desktop = release_desktop(desktop)
     folder = ROOT / "release_assets"
     manifest = json.loads((folder / "release-manifest.json").read_text(encoding="utf-8"))
     version, commit = identity()
@@ -256,8 +263,13 @@ def render_release_notes(template: str, version: str, repository: str, desktop: 
             "Linux x86_64（.tar.gz）", "アーカイブを展開し、展開先のフォルダからアプリを起動してください。",
         ),
         "macos": (
-            "macOS 15+ (Apple Silicon, .dmg)", "Open the DMG and copy the app to Applications.",
-            "macOS 15以降（Apple Silicon、.dmg）", "DMGを開き、アプリをApplicationsにコピーしてください。",
+            "macOS 15+ (Apple Silicon, .dmg)",
+            "This build has no Developer ID signature or Apple notarization. Check SHA256SUMS, "
+            "then copy the app from the DMG to Applications. See the [macOS installation guide]"
+            f"(https://github.com/{repository}/blob/v{version}/docs/installation.md#macos-apple-silicon) for first launch.",
+            "macOS 15以降（Apple Silicon、.dmg）",
+            "Developer ID署名・Appleの公証なし。SHA256SUMSを照合したうえで、DMGからアプリケーションへコピーしてください。"
+            f"初回起動は[macOSの導入手順](https://github.com/{repository}/blob/v{version}/docs/installation_ja.md#macos-apple-silicon)を参照してください。",
         ),
     }
     for marker, offset in (("DESKTOP_EN", 0), ("DESKTOP_JA", 2)):
@@ -286,7 +298,7 @@ def release_context() -> tuple[dict, str, str, list[dict], dict | None]:
     return repository_info, version, commit, prior, current
 
 
-def verify_build_record(repository: str, commit: str, version: str, desktop: tuple[str, ...]) -> None:
+def verify_build_record(repository: str, commit: str, version: str, desktop: tuple[str, ...]) -> dict[str, str]:
     folder = ROOT / "release_assets"
     record = json.loads((folder / "build-record.json").read_text(encoding="utf-8-sig"))
     if (record["repository_id"] != policy()["repository_id"] or record["source_commit"] != commit
@@ -303,14 +315,17 @@ def verify_build_record(repository: str, commit: str, version: str, desktop: tup
     packages = desktop_package_names(version)
     for platform in desktop:
         required.update((packages[platform], packages[platform] + ".sha256"))
+    if "macos" in desktop:
+        required.add(packages["macos"] + ".audit.tar.gz")
     if not required <= record["files"].keys():
         raise ValueError("The official build record is missing a required package")
     for name, sha in record["files"].items():
         if Path(name).name != name or digest(folder / name) != sha:
             raise ValueError("Release inputs differ from the official build record")
+    return record["files"]
 
 
-def checked_assets(desktop: tuple[str, ...]) -> dict:
+def checked_assets(desktop: tuple[str, ...], *, build_files: dict[str, str] | None = None) -> dict:
     from scripts.publication_privacy import PrivacyAudit
 
     folder = ROOT / "release_assets"
@@ -321,6 +336,16 @@ def checked_assets(desktop: tuple[str, ...]) -> dict:
         path = folder / name
         expected[name] = {"size": path.stat().st_size, "digest": "sha256:" + digest(path)}
     audit = PrivacyAudit.local(ROOT)
+    if "macos" in desktop:
+        name = desktop_package_names(manifest["version"])["macos"]
+        audit_name = name + ".audit.tar.gz"
+        if (build_files is None or build_files.get(audit_name) is None or audit_name in expected
+                or expected[name]["digest"].removeprefix("sha256:") != build_files.get(name)):
+            raise ValueError("The macOS release requires its private audit archive and verified DMG")
+        with (folder / audit_name).open("rb") as archive:
+            audit.scan(audit_name, archive)
+        if digest(folder / audit_name) != build_files[audit_name]:
+            raise ValueError("macOS audit archive differs from the official build record")
     for name in expected:
         with (folder / name).open("rb") as asset:
             audit.scan(name, asset)
@@ -331,12 +356,13 @@ def checked_assets(desktop: tuple[str, ...]) -> dict:
 
 
 def draft(*, desktop: tuple[str, ...] = ()) -> None:
+    desktop = release_desktop(desktop)
     repository_info, version, commit, prior, current = release_context()
     if not repository_info["private"]:
         raise ValueError("This draft procedure requires private visibility before upload")
     repository = repository_info["full_name"]
     tag = "v" + version
-    verify_build_record(repository, commit, version, desktop)
+    build_files = verify_build_record(repository, commit, version, desktop)
     retained = retain_sources(repository, prior)
     folder = ROOT / "release_assets"
     if not current or not (folder / "release-manifest.json").is_file():
@@ -345,7 +371,7 @@ def draft(*, desktop: tuple[str, ...] = ()) -> None:
 
         build_manual.main()
         assemble(desktop=desktop, retained=retained)
-    expected = checked_assets(desktop)
+    expected = checked_assets(desktop, build_files=build_files)
     notes = render_release_notes(
         (ROOT / "packaging/release_notes.md").read_text(encoding="utf-8"), version, repository, desktop,
     )
@@ -371,11 +397,13 @@ def draft(*, desktop: tuple[str, ...] = ()) -> None:
 
 
 def promote(approved_manifest: str, *, keep_previous: bool = False, desktop: tuple[str, ...] = ()) -> None:
-    repository_info, _, _, prior, current = release_context()
+    desktop = release_desktop(desktop)
+    repository_info, version, commit, prior, current = release_context()
     if repository_info["private"] or current is None:
         raise ValueError("Promotion requires an existing audited draft and approved public visibility")
     repository = repository_info["full_name"]
-    expected = checked_assets(desktop)
+    build_files = verify_build_record(repository, commit, version, desktop) if "macos" in desktop else None
+    expected = checked_assets(desktop, build_files=build_files)
     if expected["release-manifest.json"]["digest"] != "sha256:" + approved_manifest:
         raise ValueError("Draft manifest differs from the explicitly approved digest")
     verify_remote(repository, current["id"], expected)
@@ -406,7 +434,7 @@ if __name__ == "__main__":
     parser.add_argument("--keep-previous", action="store_true")
     parser.add_argument("--manifest-sha256", help="Explicitly approved manifest digest for promotion")
     parser.add_argument("--desktop", action="append", choices=DESKTOP_PLATFORMS.values(), default=[],
-                        help="Require a native desktop package and its checksum (repeat for each platform)")
+                        help="Include an additional native package alongside the platforms required by publication policy")
     args = parser.parse_args()
     desktop = tuple(args.desktop)
     if args.action == "assemble":

@@ -77,7 +77,27 @@ def prepare_user_cache(executable: Path, work: Path) -> bool:
     return True
 
 
-def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache: bool = True) -> Path:
+def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool) -> None:
+    """Exercise the final image and capture its mounted contents for local review."""
+    with tempfile.TemporaryDirectory(prefix="mds-mount-", dir=work) as folder:
+        mount = Path(folder)
+        run(["hdiutil", "attach", "-readonly", "-nobrowse", "-verify", "-mountpoint", str(mount), str(artifact)])
+        try:
+            app = mount / app_name
+            applications = mount / "Applications"
+            if app.is_symlink() or not app.is_dir() or applications.readlink() != Path("/Applications"):
+                raise ValueError("Unexpected macOS disk image layout")
+            run(["codesign", "--verify", "--deep", "--strict", str(app)])
+            run_smoke_tests(app / "Contents/MacOS/MaterialsDataStudio", work)
+            if audit:
+                with tarfile.open(artifact.with_name(artifact.name + ".audit.tar.gz"), "w:gz") as archive:
+                    archive.add(mount, arcname="Materials Data Studio")
+        finally:
+            run(["hdiutil", "detach", str(mount)])
+
+
+def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache: bool = True,
+          macos_audit: bool = False) -> Path:
     from materials_data_studio.version import __version__
 
     machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
@@ -102,9 +122,6 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
     )
     folder = dist / ("Materials Data Studio.app" if sys.platform == "darwin" else "MaterialsDataStudio")
     executable = folder / ("Contents/MacOS/MaterialsDataStudio" if sys.platform == "darwin" else "MaterialsDataStudio")
-    run_smoke_tests(executable, work)
-    if warm_user_cache:
-        prepare_user_cache(executable, work)
     artifact = output / f"MaterialsDataStudio-v{__version__}-{target['suffix']}"
     if sys.platform == "darwin":
         identity = os.environ.get("MDS_MAC_SIGN_IDENTITY", "")
@@ -132,7 +149,9 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
             run(["xcrun", "notarytool", "submit", str(artifact), *notary_options], timeout=1800)
             run(["xcrun", "stapler", "staple", str(artifact)])
             run(["xcrun", "stapler", "validate", str(artifact)])
+        verify_macos_image(artifact, folder.name, work, audit=macos_audit)
     else:
+        run_smoke_tests(executable, work)
         (folder / "INSTALL.txt").write_text(
             "Run ./MaterialsDataStudio from this directory. Keep the entire directory together.\n"
             "To add file associations and a launcher, run ./MaterialsDataStudio --register-file-types\n"
@@ -141,6 +160,8 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
         )
         with tarfile.open(artifact, "w:gz") as archive:
             archive.add(folder, arcname=folder.name)
+    if warm_user_cache:
+        prepare_user_cache(executable, work)
     with artifact.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     artifact.with_name(artifact.name + ".sha256").write_text(f"{digest}  {artifact.name}\n", encoding="utf-8")
@@ -153,11 +174,13 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=ROOT / "release_assets")
     parser.add_argument("--work", type=Path, default=ROOT / ".test-tmp/desktop-build")
     parser.add_argument("--notary-profile", default=os.environ.get("MDS_MAC_NOTARY_PROFILE", ""))
+    parser.add_argument("--macos-audit", action="store_true", help="Save the mounted DMG contents for release auditing")
     parser.add_argument("--prepare-user-cache", action=argparse.BooleanOptionalAction,
                         default=not bool(os.environ.get("CI")),
                         help="Prepare this machine's user font cache (default: local builds only)")
     args = parser.parse_args()
-    build(args.output, args.work, notary_profile=args.notary_profile, warm_user_cache=args.prepare_user_cache)
+    build(args.output, args.work, notary_profile=args.notary_profile, warm_user_cache=args.prepare_user_cache,
+          macos_audit=args.macos_audit)
 
 
 if __name__ == "__main__":

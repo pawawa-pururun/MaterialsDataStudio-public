@@ -29,10 +29,14 @@ These instructions apply to this tree and its publication checkout.
   and preserve source access while its binaries remain offered. Acquisition of
   online updates was explicitly authorized for v0.15.0. Respect startup opt-out;
   require consent for downloads and applying updates; never silently auto-apply.
-- Ordinary main merges run lightweight publication checks. Keep full Python 3.12
-  and 3.14 checks on PRs and on the exact tagged source in the official release
-  workflow. Build Windows artifacts only after both release checks pass.
-  A CI quota or runner failure postpones distribution. Keep local validation as required.
+- Ordinary main merges run lightweight publication checks. PRs require Python
+  3.12 and 3.14 checks against the up-to-date base. Keep publication and safety
+  checks in every profile. Use focused tests for classified changes and full
+  tests for uncertain changes. On releases, use the focused tagged suite only
+  when successful PR checks cover the exact release tree. Otherwise run full CI.
+  Build the Windows installer, Linux archive when selected, and Apple Silicon
+  DMG in parallel after the tagged checks. Disclose the Mac signing policy and
+  audit the mounted DMG. A failed CI gate postpones distribution.
 - GitHub CI quota failures do not justify skipping local checks. Record local
   successful checks and report the CI account limitation without changing billing.
 - Requests to implement changes or push do not authorize publishing a Release.
@@ -45,8 +49,9 @@ These instructions apply to this tree and its publication checkout.
 「実装して」「pushして」だけではReleaseを公開せず、通常は開発ブランチへの保存・PR作成までとする。
 「正式配布して」「Releasesを更新して」の明示指示があって初めて公開する。
 公開用mainはPRと最新baseに対するPython 3.12・3.14のCI成功を必須とし、直接push・保護の回避は禁止。
-通常のmainマージ後は軽量な公開用検査を行う。正式配布時はタグで指定したコミットでPython 3.12・3.14の
-フルCIを実行し、両方の成功後に同じコミットからGitHub ActionsでWindows版をビルドする。
+通常のmainマージ後は軽量な公開用検査を行う。PRでは変更範囲に応じた検査を行い、不明な変更は全件を実行する。
+安全性・機密情報の検査は各プロファイルで維持する。正式配布時はタグとPRの検証済みツリーを照合し、一致を証明できなければ全件検査に戻す。
+タグの検査成功後、Windows・macOSと選択したLinuxの成果物を並列でビルドする。macOSの署名・公証方針を日英で明記し、DMGの中身を監査する。
 正式配布のPRでは、アプリの版と日英リリースノートにあわせ、日英READMEの現行版と主な変更点も更新する。
 CIの利用制限時も必須条件を緩めず、PRを未マージのまま保持する。
 

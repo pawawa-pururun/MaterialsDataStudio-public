@@ -14,6 +14,8 @@ on:
       - "docs/igor_audit/**"
       - "pyproject.toml"
       - "uv.lock"
+  schedule:
+    - cron: '0 4 * * 1'
   workflow_dispatch:
     inputs:
       platform:
@@ -58,15 +60,16 @@ jobs:
 
   native-linux:
     name: Native tests (linux)
-    if: github.event_name == 'pull_request' || inputs.platform == 'linux'
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.platform == 'linux'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      UV_PYTHON: ${{ github.event_name == 'pull_request' && '3.14' || '3.12' }}
+      UV_PYTHON: ${{ github.event_name == 'workflow_dispatch' && '3.12' || '3.14' }}
       UV_PYTHON_PREFERENCE: only-system
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
@@ -81,9 +84,13 @@ jobs:
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: uv sync --frozen --extra dev --extra mcp
       - run: uv run --no-sync python scripts/build_native_xrd.py
-      - name: Full tests and coverage
-        run: uv run --no-sync pytest -q --maxfail=1 --cov=materials_data_studio --cov-report=term-missing --cov-fail-under=80 -o faulthandler_timeout=120
+      - name: Linux tests
+        id: suite
+        env:
+          MDS_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: uv run --no-sync python -m scripts.ci_test_plan linux "$UV_PYTHON"
       - name: Linux visual and performance baselines
+        if: steps.suite.outputs.visual == 'true'
         run: uv run --no-sync python scripts/check_visual_performance.py --report .test-tmp/visual-performance.json
 
   native-macos:

@@ -4,9 +4,9 @@
 
 XRD・MPMS・PPMSの測定データを読み込み、比較・解析し、独立したGraph Editorで発表・論文用の図を作るデスクトップアプリです。
 
-**現行版：0.17.3 · Windows 11/10 x64・Linux x86_64対応。**
+**現行版：0.17.4 · Windows 11/10 x64・Linux x86_64・macOS 15以降のApple Silicon対応。**
 
-v0.17.3では、監査済みのソースからWindows・Linux版の配布を従来のReleasesのURLで再開します。Windowsのインストーラ導入版では、アプリ内で最新版を確認できます。Graph Editorでは測定ファイルや読み込み済みのWaveからテンプレートで図を作成でき、ソース版からはオプションの [Graph Editor MCPサーバー](docs/graph_mcp/README_ja.md) を利用できます。
+v0.17.4ではmacOS 15以降のApple Silicon向けDMGを追加します。Developer ID署名・Appleの公証なしで配布します。Windowsのインストーラ導入版では、アプリ内で最新版を確認できます。Graph Editorでは測定ファイルや読み込み済みのWaveからテンプレートで図を作成でき、ソース版からはオプションの [Graph Editor MCPサーバー](docs/graph_mcp/README_ja.md) を利用できます。
 
 この版で新しく保存するセッションは、新形式に対応するv0.15.2以降の版で開いてください。
 旧版でも作業を続ける場合は、元ファイルを別に保管してください。
@@ -30,7 +30,9 @@ Windowsのインストーラ導入版では、起動時に更新を確認し、�
 
 ## Linux・macOS
 
-[Releases](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest) からLinux x86_64用のアーカイブを取得し、フォルダごと展開して `./MaterialsDataStudio` を起動します。Linux版の更新は、新版のアーカイブを取得して手動で行います。macOS 15以降のApple Siliconでソースから起動する手順は、[ネイティブビルドガイド](docs/cross_platform.md)を参照してください。
+[Releases](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest) からLinux x86_64用のアーカイブを取得し、フォルダごと展開して `./MaterialsDataStudio` を起動します。更新時は新版のアーカイブを取得して展開します。
+
+macOS 15以降のApple Siliconでは、Releasesに掲載された `macos-arm64.dmg` を使います。Developer ID署名・Appleの公証なしで配布します。[macOSの導入・更新手順](docs/installation_ja.md#macos-apple-silicon)を参照してください。
 
 ## 主な作業画面
 

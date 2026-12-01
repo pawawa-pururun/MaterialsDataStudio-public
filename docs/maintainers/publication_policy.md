@@ -47,6 +47,9 @@
    installer contents, library notices/sources, database notices, full `.nupkg`,
    `releases.win.json` and checksums in a draft before publishing. Existing
    published assets and version tags must not be replaced. Use a new higher version.
+   Build the Apple Silicon DMG in the same tagged CI run. Disclose the absence
+   of Developer ID signing and Apple notarization, and scan the mounted contents
+   before any release upload.
 9. **Future updates.** Keep `packId=MaterialsDataStudio`, `channel=win`, Windows
    x64. Publish a complete full package so users can upgrade from old versions
    without a delta chain. Startup checks and user-confirmed downloads/application
@@ -81,17 +84,17 @@
     require successful CI on the exact release source, build official Windows
    artifacts in GitHub Actions, and verify the draft assets.
 
-    On pull requests, the Windows CI jobs run the full suites for Python 3.12
-    and 3.14 with the 80% coverage gate and Rust XRD. The shared Linux job
-    runs publication checks, Gitleaks, lint and manual generation once.
-    Windows 3.12 runs typing and visual and performance baselines once.
-    Native CI adds full Linux tests and 80% coverage on Python 3.14, plus Apple
-    Silicon Cocoa and desktop smoke tests. Linux and macOS also check plot
-    reproducibility and Rust XRD. Manual Native CI can run the full suite on
-    any of the three platforms.
+    PRs always run publication and safety checks. Windows 3.12 adds targeted
+    regressions for classified application changes. Windows 3.14 and Linux
+    focus on compatibility. Unclassified changes, CI, and dependency changes
+    run the full suite and require 80% coverage. The full suites are also
+    available on schedule and on demand. Plotting changes and full suites run
+    the visual and performance baselines. macOS retains native Cocoa checks.
 
-    Main-branch pushes run lightweight publication checks. Formal releases run
-    the same Windows CI matrix on the exact commit selected by the version tag.
+    Main-branch pushes run lightweight publication checks. A tagged release
+    can use focused tests only after matching the exact tested PR tree and
+    both successful Windows jobs. Missing or expired evidence requires a full
+    tagged suite. Build verified desktop packages in parallel.
 
 The release audit scans the members of corresponding-source archives. For an
 unreadable image or malformed archive in an upstream test directory, it scans the
@@ -107,7 +110,7 @@ SHA-256. Application images still require their normal image and provenance chec
 5. 実ユーザー名・端末名・私的パス、未公開測定値、研究Procedure、セッション、鍵、token、キャッシュ、DB原本、環境、未確認画像を含めない。合成fixtureだけを明示許可する。画像の変更時はプライバシーを確認する。
 6. 著作権表示・ライセンスとバイナリに対応するソースを保持し、LGPLの差替え・再ビルドの権利を妨げない。COD/MPはMITと別条件。MP再作成時は元licenseを全件確認し、BY-NC・不明・GNoMEを除外する。
 7. README、導入・DB・ソース案内、対応マニュアル、Release説明を日英で揃える。利用者向けは作業順で整理し、開発情報はこの文書群へ分ける。
-8. 正しいtag、ソースとの一致、Setup、告知・対応ソース、DB、fullパッケージ、feed、hashをdraftで検証してから配布する。掲載済みassetとtagは上書きせず、次の版を増加させる。対応ソース内の上流テスト用画像やアーカイブを読み取れない場合は、上流アーカイブのSHA-256を照合した上でそのファイルをバイナリとテキストとして検査する。アプリの画像には従来どおり画像と出所の検査を行う。
+8. 正しいtag、ソースとの一致、Setup、告知・対応ソース、DB、fullパッケージ、feed、hashをdraftで検証してから配布する。掲載済みassetとtagは上書きせず、次の版を増加させる。Apple Silicon用DMGも同じタグのCIでビルドする。Developer ID署名・Appleの公証なしと日英で明記し、配布前にマウントした中身を監査する。対応ソース内の上流テスト用画像やアーカイブを読み取れない場合は、上流アーカイブのSHA-256を照合した上でそのファイルをバイナリとテキストとして検査する。アプリの画像には従来どおり画像と出所の検査を行う。
 9. Velopackのpackage id、channel、x64を維持し、full更新を常に用意する。v0.15.0で起動時確認と確認後の取得・適用が明示許可された。無効化設定を守り、起動時の自動適用は無効のままにする。PATを埋め込まない。通常のsource pushでは不要な配布バイナリをActionsへ置かない。
 10. 最新Releaseだけを残す前に、旧版の対応ソース・MDSソースを新Releaseへ移し、検証する。稼働中feedが参照するファイルや、配布中バイナリの必要なソースを削除しない。適用されるsource offerの保存義務も守る。
 11. public化前にMP現行規約の確認・署名方針・GitHub保護・再監査を終える。根拠なくreadinessを完了にしない。可視性の変更には別の明示指示が必要。
@@ -115,12 +118,11 @@ SHA-256. Application images still require their normal image and provenance chec
 13. 「実装して」「pushして」は通常、開発ブランチへの保存またはPR作成までとし、Release公開の許可と解釈しない。「正式配布して」「Releasesを更新して」の明示指示後に公開する。公開用mainはPRと、最新baseに対するGitHub Actionsの `test (3.12)`・`test (3.14)` 成功を必須とする。直接push・保護の回避は認めない。個人開発のため他者のレビュー承認は必須にしない。CIの利用制限時もローカル検査を行うが、PRは未マージで保持し、CI必須条件を緩めない。開発中は安定版Release・更新feedを維持する。正式配布前には配布対象ソースのCI成功を確認し、GitHub ActionsでWindows版をビルドしてdraft配布物を検証する。
 
 
-    PRではWindowsのPython 3.12・3.14で全テストとカバレッジ80%を必須とする。
-    両方のWindowsジョブでRust XRDを検証する。Linuxの共通ジョブでは公開履歴・Gitleaks・Lint・
-    マニュアル生成を1回実行し、型・描画・性能の検査はWindowsのPython 3.12で行う。Native CIではLinuxのPython 3.14で全テストとカバレッジ80%、
-    Apple Silicon macOSでCocoaとデスクトップのスモークテストを実行する。
-    LinuxとmacOSでも作図の再現性とRust XRDを検証する。Native CIの手動実行では
-    3 OSのいずれかで全テストを実行できる。
+    PRでは全プロファイルで機密情報・安全性の検査を行う。分類できるソース変更ではWindowsのPython 3.12で関連する回帰テストを追加し、
+    3.14とLinuxでは互換性を重点的に確認する。分類不能・CI・依存関係などの変更は全件テストとカバレッジ80%を適用する。
+    全件テストは定期実行と手動実行でも利用できる。作図の変更時と全件テスト時に描画・性能の基準を確認する。
+    macOSはCocoaの起動検査を維持する。
 
-    通常のmainマージ後は軽量な公開用検査を行い、正式配布時はタグが指すコミットで
-    WindowsのPython 3.12・3.14のフルCIを実行する。
+    mainマージ後は軽量な公開用検査を行う。正式配布のタグとPRで検証したツリーが一致し、
+    両方のWindows CI成功を確認できるときはタグ側を重点検査にする。証跡がない場合は全件検査を行う。
+    タグの検査が成功してから、対象OSの公式パッケージを並列に作成する。

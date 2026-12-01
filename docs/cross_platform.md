@@ -9,13 +9,13 @@ Linux、Apple Silicon macOSで利用するためのものです。Windows版の�
 | --- | --- |
 | Windows 10/11 x64 | Velopack Setup.exe。公開版の Windows 用ビルド手順を使用 |
 | Linux x86_64 | tar.gz。自動テストはUbuntu 26.04、配布ビルドはUbuntu 22.04 |
-| macOS Apple Silicon | DMG。テスト／ビルドは最新arm64ランナーの手動実行のみ |
+| macOS Apple Silicon | DMG。PRと正式配布のCIではApple Siliconランナーを使用 |
 
 Pythonは3.12を基本とします。固定されたQtのwheelはmacOS 13以降、Linux x86_64では
 glibc 2.34以降を要求します。実際の配布物にはビルド環境と収録バイナリの要件も適用されます。
 Linuxの配布ビルドは古いLinuxとの互換性のためUbuntu 22.04／glibc 2.35を維持し、
-テストだけを最新OSへ更新します。Macの手動テスト／ビルドは`macos-latest`を使用し、
-現在はmacOS 26 arm64です。配布物のdeployment target設定は15.0を維持します。
+テストだけを最新OSへ更新します。Macのテストとビルドは`macos-latest`のApple Siliconランナーを使い、
+配布物のdeployment targetは15.0とします。
 古いOSで使う場合は、そのOSに対応した依存一式を使ってネイティブに再ビルド・検証してください。
 Intel Mac、Linux ARM、Alpine/musl、Windows ARMは対応対象に含めません。
 
@@ -44,8 +44,8 @@ PreferencesのApplicationsタブからも登録できます。登録はユーザ
 登録後に展開フォルダを移動した場合は、新しい場所で再登録してください。
 
 macOSではApple Silicon用DMGから`.app`をApplicationsにコピーします。Finderからの
-文書オープンは起動前・起動後の両方で受け付けます。署名・公証を設定していないCI成果物は
-開発検証用です。一般向けの配布には下記のDeveloper ID署名・公証を行ってください。
+文書オープンは起動前・起動後の両方で受け付けます。正式配布のDMGはDeveloper ID署名・Appleの公証なしで提供します。
+初回起動と更新は[macOSの導入手順](installation_ja.md#macos-apple-silicon)を参照してください。
 
 Windowsで作成したセッションも再保存できます。元データのパスは来歴として保持し、
 ZIP内のファイル名だけをOSに依存しない名前にします。
@@ -147,7 +147,7 @@ uv run python scripts/build_desktop.py --notary-profile your-notarytool-profile
 
 ## CI と配布ビルド
 
-プルリクエストではWindowsのPython 3.12・3.14で全件テストを実行します。Native CIではLinux / Python 3.14の全件テストとApple Silicon macOSの起動・描画テストを実行します。
+プルリクエストではWindowsのPython 3.12・3.14とLinuxで変更範囲に応じたテストを実行します。Apple Silicon macOSでは起動・描画を確認します。共通基盤などの変更時や定期実行では全件テストを行います。
 3 OSともRustライブラリをビルドして検証します。各OSの全件テストは `ci-native.yml` の手動実行でも選択できます。通常のmainマージ後は軽量な公開用検査を行います。
 
 ```sh
@@ -160,15 +160,12 @@ Actions の成果物に保存します。Linux のビルドは ABI 互換性の�
 正式配布では [Desktop release](maintainers/releases.md) を選び、パッケージを対応ソースとともに
 リリースページへ掲載します。配布の承認は [公開用ルール](maintainers/publication_policy.md) に従います。
 
-署名・公証が未設定のDMGは開発検証用です。配布用DMGにはDeveloper ID Application証明書の
-`MDS_MAC_CERTIFICATE_P12_BASE64`、`MDS_MAC_CERTIFICATE_PASSWORD`、署名IDの `MDS_MAC_SIGN_IDENTITY` を
-GitHub ActionsのSecretsに設定します。公証用には `MDS_MAC_NOTARY_APPLE_ID`、`MDS_MAC_NOTARY_TEAM_ID`、
-`MDS_MAC_NOTARY_PASSWORD`（アプリ用パスワード）を設定します。ワークフローは一時キーチェーンを作成し、
-終了時に署名用ファイルとキーチェーンを削除します。
+正式配布のCIではApple Silicon用DMGを作成し、マウントしたアプリをオフスクリーン・Cocoaで起動します。
+DMG内のファイルはローカル審査用の非公開CI成果物に含めます。
 
 ## 検証上の区別
 
 Linux上のテストやMac向け分岐の単体テストは、macOS実機での検証の代わりにはなりません。
-macOS版は手動のmacOSテストと配布ビルドの成功を確認してから配布対象として扱ってください。
+macOS版の配布ではApple Silicon上のDMG検証とローカル監査の成功を確認します。
 Igor Proの実機転送は別途確認が必要です。macOSの`.app`起動とファイル関連付けに対応し、
 Linuxでは互換ランチャーの明示設定かH5XPへの書き出しを利用します。

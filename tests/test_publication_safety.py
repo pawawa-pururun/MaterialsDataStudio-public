@@ -7,16 +7,19 @@ import json
 import subprocess
 import tarfile
 import zipfile
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image, UnidentifiedImageError
 from PIL.PngImagePlugin import MAX_TEXT_CHUNK, PngInfo
+from scripts import ci_test_plan
 from scripts import prepare_reference_notices as notices
 from scripts import publication_check as guard
 from scripts import publish_release as releases
 from scripts import validate_publication as validation
 from scripts.ci_package_targets import package_targets
+from scripts.ci_test_plan import plan
 from scripts.collect_licenses import legal_name
 from scripts.publication_privacy import PrivacyAudit, git_scan
 from scripts.verify_local_package import verify_frozen_application
@@ -162,6 +165,7 @@ def test_reviewed_reference_digest_is_required_before_assembly(tmp_path, monkeyp
     (packaging / "reference_assets.json").write_text(json.dumps([{"name": "reference.zip", "size": 7, "digest": "sha256:" + "0" * 64}]))
     monkeypatch.setattr(releases, "ROOT", tmp_path)
     monkeypatch.setattr(releases, "identity", lambda: ("0.14.7", "synthetic"))
+    monkeypatch.setattr(releases, "policy", dict)
     monkeypatch.setattr(releases, "validate_feed", lambda *_a: pytest.fail("No assembly after digest mismatch"))
     with pytest.raises(ValueError, match="reviewed source manifest"):
         releases.assemble()
@@ -175,7 +179,9 @@ def test_release_verifies_selected_native_package_and_checksum(tmp_path, monkeyp
     (tmp_path / "packaging/desktop_targets.json").write_bytes(targets.read_bytes())
     monkeypatch.setattr(releases, "ROOT", tmp_path)
     monkeypatch.setattr(releases, "identity", lambda: (version, "synthetic"))
-    monkeypatch.setattr(releases, "policy", lambda: {"repository": "owner/approved"})
+    monkeypatch.setattr(releases, "policy", lambda: {
+        "repository": "owner/approved", "release_policy": {"required_desktop": ["macos"]},
+    })
     monkeypatch.setattr(releases, "validate_feed", lambda *_args: None)
     folder = tmp_path / "release_assets"
     folder.mkdir()
@@ -194,10 +200,45 @@ def test_release_verifies_selected_native_package_and_checksum(tmp_path, monkeyp
     sums = [f"{item['sha256']}  {item['name']}\n" for item in assets]
     (folder / "SHA256SUMS").write_text("".join(sums) + f"{releases.digest(manifest)}  {manifest.name}\n", encoding="ascii")
     if native_checksum == "valid":
-        assert releases.verify_local(desktop=("linux", "macos"))["assets"] == assets
+        assert releases.verify_local(desktop=("linux",))["assets"] == assets
     else:
         with pytest.raises(ValueError, match=r"checksum pair mismatch: .*macos-arm64\.dmg"):
-            releases.verify_local(desktop=("linux", "macos"))
+            releases.verify_local()
+
+
+def test_macos_release_scans_the_private_archive_and_omits_it_from_release_assets(tmp_path, monkeypatch):
+    version = "0.15.6"
+    dmg = releases.desktop_package_names(version)["macos"]
+    audit_name = dmg + ".audit.tar.gz"
+    folder = tmp_path / "release_assets"
+    folder.mkdir()
+    for name in (dmg, "release-manifest.json", "SHA256SUMS"):
+        (folder / name).write_bytes(b"synthetic")
+    asset = {"name": dmg, "bytes": (folder / dmg).stat().st_size, "sha256": releases.digest(folder / dmg)}
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "desktop_package_names", lambda _version: {"macos": dmg})
+    monkeypatch.setattr(releases, "verify_local", lambda **_: {"assets": [asset], "version": version, "signature": "Valid"})
+    monkeypatch.setattr(releases, "policy", dict)
+    monkeypatch.setattr(PrivacyAudit, "local", lambda _root: PrivacyAudit({"literals": ["synthetic-id-720"]}))
+
+    def write_audit(data):
+        with tarfile.open(folder / audit_name, "w:gz") as archive:
+            member = tarfile.TarInfo("Application/metadata.txt")
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+        return releases.digest(folder / audit_name)
+
+    with pytest.raises(ValueError, match="requires its private audit archive"):
+        releases.checked_assets(("macos",), build_files={dmg: asset["sha256"]})
+    build_files = {dmg: asset["sha256"], audit_name: write_audit(b"synthetic-id-720")}
+    with pytest.raises(ValueError, match="privacy check matched text"):
+        releases.checked_assets(("macos",), build_files=build_files)
+    reviewed_digest = write_audit(b"safe synthetic metadata")
+    with pytest.raises(ValueError, match="differs from the official build"):
+        releases.checked_assets(("macos",), build_files=build_files)
+    build_files[audit_name] = reviewed_digest
+    result = releases.checked_assets(("macos",), build_files=build_files)
+    assert set(result) == {dmg, "release-manifest.json", "SHA256SUMS"}
 
 
 def test_private_history_root_is_rejected(monkeypatch):
@@ -356,6 +397,44 @@ def test_package_selection_keeps_windows_only_changes_separate():
     assert package_targets(["docs/user_manual.md"]) == set()
     assert package_targets(["packaging/macos_entitlements.plist", "src/materials_data_studio/integrations/linux_files.py"]) == {"linux", "macos"}
     assert package_targets(["src/materials_data_studio/modules/xrd/native_xrd.rs"]) == {"linux", "macos", "windows"}
+    assert package_targets([".github/workflows/ci.yml"]) == set()
+    assert package_targets([".github/workflows/release.yml"]) == {"linux", "macos", "windows"}
+
+
+def test_ci_plan_classifies_only_known_low_impact_changes():
+    assert plan(["README.md", "docs/user_manual.md"]) == ("docs", set())
+    assert plan(["README.md", "src/materials_data_studio/modules/xrd/cache.py"]) == ("focused", {"xrd"})
+    assert plan(["src/materials_data_studio/plotting/backend.py", "tests/ppms/test_session.py"]) == (
+        "focused", {"plotting", "ppms"},
+    )
+    assert plan(["uv.lock", "tests/xrd/test_parser.py"]) == ("full", set())
+    assert plan(["src/materials_data_studio/app.py"]) == ("full", set())
+
+
+def test_release_reuses_only_successful_ci_for_the_exact_tree(monkeypatch):
+    repository = "owner/project"
+    owner = {"full_name": repository}
+    pr = {"number": 12, "merged_at": "synthetic", "merge_commit_sha": "merged", "base": {"ref": "main"},
+          "head": {"sha": "head", "repo": owner}}
+    run = {"id": 34, "run_attempt": 2, "head_sha": "head", "head_repository": owner, "event": "pull_request",
+           "conclusion": "success", "path": ".github/workflows/ci.yml", "pull_requests": [{"number": 12}]}
+    jobs = [{"name": name, "conclusion": "success"} for name in ("publication", "test (3.12)", "test (3.14)")]
+    responses = {"commits/merged/pulls": [pr], "actions/runs/34/attempts/2/jobs": {"jobs": jobs},
+                 "actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=head": {"workflow_runs": [run]}}
+    monkeypatch.setattr(ci_test_plan, "git", lambda *args: "merged" if args[-1] == "HEAD" else "tag-tree")
+    monkeypatch.setattr(ci_test_plan, "api", lambda _repository, route: responses[route])
+    evidence = ["wrong-tree"]
+
+    def download(args, **_kwargs):
+        assert "tested-pr-tree-2" in args
+        (Path(args[-1]) / "tree.txt").write_text(evidence[0], encoding="ascii")
+
+    monkeypatch.setattr(ci_test_plan.subprocess, "run", download)
+    assert not ci_test_plan.tag_has_pr_evidence(repository)
+    evidence[0] = "tag-tree"
+    assert ci_test_plan.tag_has_pr_evidence(repository)
+    jobs[-1]["conclusion"] = "failure"
+    assert not ci_test_plan.tag_has_pr_evidence(repository)
 
 
 @pytest.mark.parametrize("desktop", [(), ("linux",), ("macos",), ("linux", "macos")])
@@ -363,6 +442,7 @@ def test_release_notes_link_only_the_selected_platforms(desktop):
     template = "{{DESKTOP_EN}}\n\n{{DESKTOP_JA}}\n\n{{VERSION}}"
     notes = releases.render_release_notes(template, "0.17.1", "owner/project", desktop)
     assert "{{" not in notes
+    assert ("Developer ID signature" in notes and "Appleの公証なし" in notes) == ("macos" in desktop)
     for platform, suffix in (("linux", "linux-x86_64.tar.gz"), ("macos", "macos-arm64.dmg")):
         link = f"https://github.com/owner/project/releases/download/v0.17.1/MaterialsDataStudio-v0.17.1-{suffix}"
         assert notes.count(link) == (2 if platform in desktop else 0)

@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 
 PLATFORMS = ("windows", "linux", "macos")
+TEST_WORKFLOWS = {".github/workflows/ci.yml", ".github/workflows/ci-native.yml",
+                  ".github/workflows/main-publication.yml"}
 SPECIFIC = {
     "windows": ("packaging/*.ps1", "packaging/version_info.txt", "packaging/velopack.json",
                 "scripts/verify_installer.py", "scripts/verify_local_package.py", "scripts/fetch_velopack.py"),
@@ -19,6 +21,8 @@ SPECIFIC = {
 def package_targets(paths: list[str]) -> set[str]:
     result: set[str] = set()
     for path in paths:
+        if path in TEST_WORKFLOWS:
+            continue
         specific = {platform for platform, patterns in SPECIFIC.items()
                     if any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)}
         if specific:

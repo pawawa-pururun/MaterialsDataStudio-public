@@ -4,17 +4,20 @@
 
 The publication repository uses the existing `MaterialsDataStudio` Velopack
 package id, `win` channel and Windows x64 runtime. This preserves the manual
-installer upgrade path. The first release from the reconstructed history is
-v0.17.3. Subsequent published binary changes need a higher version.
+installer upgrade path. v0.17.3 was staged as a private draft from the
+reconstructed history. v0.17.4 adds the macOS package to release preparation.
+Subsequent published binary changes need a higher version.
 Same-version replacement tools from the private development process are not exported.
 
-PRs run the full source, test and publication checks on Python 3.12 and 3.14.
+PRs require publication and safety checks, with test scope selected from the affected files.
 An ordinary main merge runs lightweight publication checks. For official distribution,
 dispatch Desktop release build from private main with the exact version tag
 (`gh workflow run release.yml --ref main -f version_tag=vX.Y.Z`).
-The workflow resolves the tag to a commit on main, runs the full Python matrix
-on that commit, and builds the Windows installer and update package from the same commit
-after both jobs succeed. Its private build artifact is ready for local review.
+The workflow resolves the tag to a commit on main and checks for a successful
+PR run that tested the exact same Git tree. It uses focused tests when that
+evidence is available and full tests otherwise. The Windows, macOS and selected
+Linux jobs then build in parallel from the tagged commit. The private artifact
+combines the audited build inputs for review.
 If Actions is unavailable, retain the local validation
 results and defer distribution until the hosted build succeeds.
 
@@ -41,25 +44,25 @@ Do not publish a draft with missing sources or a feed pointing to absent package
 In the approved publication repository, open **Actions → Desktop release build → Run
 workflow**. Select `main` and enter the new `vX.Y.Z` tag matching
 `packaging/publication.json` in `version_tag`.
-Enable `build_linux` for the Linux x86_64 `.tar.gz` and `build_macos` for the
-Apple Silicon `.dmg`. Both options default to off. For macOS, configure the
-Developer ID Application signing and notarytool secrets listed in the
-[native build guide](../cross_platform_en.md).
+The Apple Silicon DMG is built for every new version. Enable `build_linux`
+to include the Linux x86_64 archive (on by default). macOS distribution uses no Developer ID
+signature or Apple notarization. The app bundle uses the local ad hoc signature
+required to run on Apple Silicon.
 
-The workflow requires the full Windows suites on Python 3.12 and 3.14
-against the exact tagged commit. It builds each selected native package
-on its platform and smoke-tests the frozen app and its Rust library. The DMG must be signed and notarized.
-The workflow packages Windows and saves a checksum-bound private build artifact. Each selected native
-package and its `.sha256` appear in the same Release Assets with the matching
-source archives and coverage in `SHA256SUMS`. To keep offering a native platform
-as new releases replace the latest listing, select it in each release.
+After the tagged Windows checks pass on Python 3.12 and 3.14, Actions builds
+and verifies the desktop packages on their respective platforms. The macOS job
+mounts the finished DMG, verifies the bundle and exercises the packaged app in
+offscreen and Cocoa modes. The private CI artifact also contains an archive of
+the mounted files for local privacy review. The Release includes the DMG and
+its checksum, matching sources, and a bilingual download link. The audit archive
+and build record stay in the private review process.
 
 ### Review and stage the first draft
 
 1. In the exact tagged checkout, download the successful run's `private-release-build` artifact into `release_assets`. Its build record ties those files to the tested main commit and Actions run.
 2. Run `python -m scripts.restore_reference_assets --seed-directory` with the locally reviewed COD directory. Only manifest-matched files are accepted.
-3. Run `python -m scripts.publish_release draft --desktop linux`. It assembles sources and manuals, inspects the finished files with the local privacy policy, and verifies the draft's asset digests.
-4. After separate authorization for public visibility and distribution, run `python -m scripts.publish_release promote --desktop linux --manifest-sha256` with the digest approved at review. Recheck the Windows feed anonymously.
+3. Run `python -m scripts.publish_release draft --desktop linux`. It includes the macOS DMG by default, adds Linux when requested, and checks the mounted Mac payload with the local privacy policy before upload. It also assembles the sources and manuals and verifies the draft’s asset digests.
+4. After separate authorization for public visibility and distribution, run `python -m scripts.publish_release promote --desktop linux --manifest-sha256` with the approved digest and the same CI build files, including the private audit archive. Recheck the Windows feed anonymously.
 
 This initial-draft workflow requires private visibility. Subsequent builds
 while the distribution repository is public need an approved private build
@@ -80,13 +83,14 @@ No automatic historical cleanup is allowed unless those checks succeed.
 ## 日本語
 
 Velopackの既存package id `MaterialsDataStudio`、channel `win`、Windows x64を維持します。
-再構築した履歴からの初回配布はv0.17.3です。それ以降の配布バイナリ変更では版を上げ、
+再構築した履歴からv0.17.3を非公開ドラフトにし、v0.17.4の配布準備でmacOS版を追加します。配布バイナリを変更する場合は版を上げ、
 私的開発で使っていた同版差替えツールは公開用に移しません。
 
-PRではPython 3.12・3.14でフルCIを実行します。通常のmainマージ後は軽量な公開用検査を実行します。
+PRでは変更範囲に応じてPython 3.12・3.14の検査を実施します。通常のmainマージ後は軽量な公開用検査を実行します。
 正式配布時は `gh workflow run release.yml --ref main -f version_tag=vX.Y.Z` のように、mainからバージョンタグを
 指定して、privateリポジトリで Desktop release build を実行します。ワークフローはタグがmainの履歴上にあることを確認し、
-指しているコミットに対して両方のPythonでフルCIを実行します。両方が成功したコミットからWindowsインストーラと更新パッケージをビルドします。
+同じGitツリーがPRで検証済みならタグ側では重点検査を行い、証跡がなければ全件テストを実行します。
+タグの検査が成功した後、Windows、macOS、選択したLinuxのビルドを並列で行い、配布物を非公開成果物に集約します。
 Actionsを実行できない場合はローカル検査結果を保持し、CIビルドが成功するまで配布を延期します。
 
 「実装して」「pushして」は通常、開発ブランチへの保存またはPR作成までです。
@@ -106,22 +110,22 @@ Setup、full `.nupkg`、`releases.win.json`、ライブラリ対応ソース、M
 
 配布先に設定されたリポジトリで **Actions → Desktop release build → Run workflow** を開き、
 実行ブランチを `main` にし、`version_tag` に `packaging/publication.json` の版番号と一致する新しい `vX.Y.Z` タグを入力します。
-Linux x86_64の `.tar.gz` を含めるには `build_linux`、Apple Siliconの `.dmg` を含めるには
-`build_macos` をオンにします。初期値はどちらもオフです。macOS版の配布には
-[ネイティブビルドガイド](../cross_platform.md) に沿ってDeveloper ID Application署名と公証のSecretsを設定します。
+今後の正式配布用ビルドにはApple Silicon用DMGが含まれます。Linux x86_64版も同梱する場合は
+`build_linux` を有効にします（既定で有効）。macOS版はDeveloper ID署名・Appleの公証なしで配布します。
+アプリ本体にはApple Siliconで動かすためのアドホック署名が入ります。
 
-タグが指すコミットでWindowsのPython 3.12・3.14の全件テストが成功してからビルドします。
-選択した各OS上でビルドし、配布アプリの起動と同梱Rustライブラリを検査します。
-DMGは署名・公証が必要です。これらのジョブがすべて成功すると、Windows版をパッケージ化し、ハッシュ付きのビルド成果物をprivateで保管します。
-選択したパッケージと `.sha256` は、対応ソースと `SHA256SUMS` とともに同じリリースのAssetsに掲載されます。
-最新版の掲載が切り替わるたびに配布を継続するには、対象のプラットフォームを各リリースで選択します。
+タグが指すコミットでWindowsのPython 3.12・3.14の検査が通過した後、
+各OS上でビルド・検証します。macOSでは完成したDMGをマウントし、アプリの署名と
+オフスクリーン・Cocoaでの起動を検査します。マウントした内容はローカルで機密情報検査を
+行うため、CIの非公開成果物にも収録します。ReleaseにはDMGとチェックサム、対応ソース、
+日英のダウンロードリンクを掲載し、監査用アーカイブとビルド記録は非公開の審査で扱います。
 
 ### 初回ドラフトの作成と確認
 
 1. タグの作業コピーで、成功したCI実行の `private-release-build` を `release_assets` に取得します。ビルド記録には対象コミットとActionsの実行番号が含まれます。
 2. `python -m scripts.restore_reference_assets --seed-directory` で審査済みCODの保管先を指定します。配布マニフェストと一致したファイルだけを取り込みます。
-3. `python -m scripts.publish_release draft --desktop linux` でソース・マニュアルを組み立てます。ローカル検査を通過した配布物をドラフトへアップロードし、GitHub側でもハッシュを照合します。
-4. public化と正式配布の別途承認後、`python -m scripts.publish_release promote --desktop linux --manifest-sha256` に審査済みのハッシュを指定して公開し、Windows更新フィードを匿名で再確認します。
+3. `python -m scripts.publish_release draft --desktop linux` でmacOS版と指定したLinux版、ソース、マニュアルを用意します。DMGの中身を含むローカル検査を通過した配布物をアップロードし、GitHubでもハッシュを照合します。
+4. public化と正式配布の別途承認後、`python -m scripts.publish_release promote --desktop linux --manifest-sha256` に審査済みのハッシュを指定します。監査用アーカイブを含め、審査時と同じCIビルド成果物を使います。公開後はWindows更新フィードを匿名で再確認します。
 
 初回ビルドとドラフト作成にはprivate状態が必要です。配布先がpublicになった後の新しいビルドは、審査前の配布物を扱えるprivateのビルド環境を用意します。
 
@@ -139,15 +143,12 @@ public配布前に `packaging/publication.json` の現行MP規約確認・Authen
 For changes to packaging and its inputs, an upstream PR runs **Native package
 verification**. It collects the Linux x86_64 archive and the Apple Silicon macOS
 DMG with checksums as Actions artifacts. The Windows job builds and verifies
-Setup and its frozen payload without publishing. The macOS test artifact does not require
-Developer ID credentials. Official notarized DMGs still require signing and
-notary credentials through the version-tagged release workflow. Only selected
-and verified assets get download links in the release notes.
+Setup and its frozen payload without publishing. Both the PR and release
+workflows verify the finished macOS DMG on Apple Silicon. Actual Release links
+are generated from the set of verified packages.
 
 配布設定やビルド入力を変更する公式リポジトリ内のPRでは **Native package
 verification** が動きます。Linux x86_64アーカイブとApple Silicon用macOS
 DMGを、チェックサム付きのActions成果物として確認できます。WindowsではSetupを
-ビルドし、同梱ファイルを公開前に検証します。検証用DMGには
-Developer IDの資格情報は不要です。正式なmacOS配布では、版タグを指定する
-Releaseワークフローに署名と公証の資格情報が必要です。日英のRelease説明には、
-選択・検証された配布物のダウンロードリンクが表示されます。
+ビルドし、同梱ファイルを検証します。PRと正式配布用ビルドの両方で最終DMGをApple Silicon上で検証し、
+Release説明には検証済みの配布物へのリンクを日英で掲載します。
