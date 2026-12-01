@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable
+from itertools import product
 from threading import Event
 
 import numpy as np
@@ -29,12 +30,14 @@ from materials_data_studio.modules.xrd.peak_fitting.profile import (
 )
 from materials_data_studio.modules.xrd.peak_fitting.reflections import (
     d_spacing,
+    d_spacings,
     group_reflections,
     independent_lattice_parameters,
     shifted_two_theta,
+    shifted_two_thetas,
 )
 
-_NONLINEAR_NAMES = {
+_POSITION_NAMES = {
     "a",
     "b",
     "c",
@@ -44,9 +47,8 @@ _NONLINEAR_NAMES = {
     "wavelength",
     "zero_shift",
     "displacement",
-    "fwhm",
-    "eta",
 }
+_NONLINEAR_NAMES = _POSITION_NAMES | {"fwhm", "eta"}
 
 
 def _copy_parameters(
@@ -65,7 +67,7 @@ def _validate_parameter(parameter: FitParameter) -> None:
         raise AnalysisError(f"{parameter.name} lies outside its displayed bounds.")
 
 
-def _constrained_cell(
+def constrained_fit_cell(
     initial: UnitCell, values: dict[str, float], crystal_system: str
 ) -> UnitCell:
     cell_values = {
@@ -177,40 +179,36 @@ def _weights(
     raise AnalysisError(f"Unknown weighting mode: {configuration.weighting}")
 
 
-def _group_geometry(
-    groups: list[ReflectionGroup],
-    cell: UnitCell,
-    wavelength: float,
-    zero_shift: float,
-    displacement: float,
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    centers = []
-    group_d = []
-    for group in groups:
-        weights = np.asarray(
-            [max(item.calculated_intensity, 0.0) for item in group.reflections],
-            dtype=float,
-        )
-        if not np.any(weights > 0):
-            weights = np.ones(len(group.reflections))
-        spacings = np.asarray(
-            [d_spacing(item.hkl, cell) for item in group.reflections], dtype=float
-        )
-        positions = np.asarray(
-            [
-                shifted_two_theta(
-                    spacing,
-                    wavelength,
-                    zero_shift_deg=zero_shift,
-                    displacement_coefficient_deg=displacement,
-                )
-                for spacing in spacings
-            ],
-            dtype=float,
-        )
-        centers.append(float(np.average(positions, weights=weights)))
-        group_d.append(float(np.average(spacings, weights=weights)))
-    return np.asarray(centers), np.asarray(group_d)
+@dataclasses.dataclass(slots=True)
+class _GroupGeometry:
+    """Reflection membership and weights shared across trial unit cells."""
+
+    hkls: tuple[tuple[int, int, int], ...]
+    starts: NDArray[np.intp]
+    weights: NDArray[np.float64]
+    totals: NDArray[np.float64]
+
+    @classmethod
+    def from_groups(cls, groups: list[ReflectionGroup]) -> _GroupGeometry:
+        hkls = []
+        starts = []
+        weights = []
+        for group in groups:
+            starts.append(len(hkls))
+            hkls.extend(member.hkl for member in group.reflections)
+            intensity = [max(member.calculated_intensity, 0.) for member in group.reflections]
+            weights.extend(intensity if any(value > 0 for value in intensity) else [1.] * len(intensity))
+        indices = np.asarray(starts, dtype=np.intp)
+        values = np.asarray(weights, dtype=float)
+        return cls(tuple(hkls), indices, values, np.add.reduceat(values, indices))
+
+    def at(self, cell: UnitCell, wavelength: float, zero: float, displacement: float
+           ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        spacings = d_spacings(self.hkls, cell)
+        positions = shifted_two_thetas(spacings, wavelength, zero, displacement)
+        centers = np.add.reduceat(positions * self.weights, self.starts) / self.totals
+        group_d = np.add.reduceat(spacings * self.weights, self.starts) / self.totals
+        return centers, group_d
 
 
 def _reflections_at_geometry(
@@ -219,7 +217,7 @@ def _reflections_at_geometry(
 ) -> tuple[PeakReflection, ...]:
     """Return CIF reflections positioned with the current preview parameters."""
     values = {name: parameter.value for name, parameter in parameters.items()}
-    cell = _constrained_cell(
+    cell = constrained_fit_cell(
         configuration.initial_cell, values, configuration.crystal_system
     )
     updated = []
@@ -251,27 +249,41 @@ class _LinearSolution:
     linear_design: NDArray[np.float64]
 
 
-def _source_profile(x, center, fwhm, eta, configuration, parameters, geometry=None):
-    """One physical reflection, with constrained Cu components and total-area normalization."""
-    primary = pseudo_voigt_profile(x, center, fwhm, eta)
+def _source_profiles(
+    x: NDArray[np.float64], centers: NDArray[np.float64], fwhm: float, eta: float,
+    configuration: FitConfiguration, parameters: dict[str, FitParameter], geometry: dict[str, float] | None = None,
+) -> list[NDArray[np.float64]]:
+    """Calculate the profiles and the constrained Cu doublet positions in batches."""
+    sorted_axis = bool(np.isfinite(x).all() and np.all(x[:-1] <= x[1:]))
+    primary = [pseudo_voigt_profile(x, center, fwhm, eta, sorted_axis=sorted_axis) for center in centers]
     if configuration.radiation != "Cu Kα1/2":
         return primary
+
     from materials_data_studio.modules.xrd.radiation import CU_ALPHA1, CU_ALPHA2
+
     ratio = configuration.alpha2_ratio
     if not np.isfinite(ratio) or not 0 <= ratio <= 1:
         raise AnalysisError("Cu Kα2 / Kα1 ratio must be between 0 and 1")
-    values = geometry or {name: parameter.value for name, parameter in parameters.items()}
-    zero, displacement = values["zero_shift"], values["displacement"]
-    unshifted = center - zero
-    for _ in range(5):
-        angle = np.deg2rad(unshifted / 2)
-        unshifted -= (unshifted + zero + displacement * np.cos(angle) - center) / (1 - displacement * np.sin(angle) * np.pi / 360)
+    if ratio == 0:
+        return primary
+    zero = geometry["zero_shift"] if geometry is not None else parameters["zero_shift"].value
+    displacement = geometry["displacement"] if geometry is not None else parameters["displacement"].value
+    unshifted = centers - zero
+    if displacement:
+        for _ in range(5):
+            angle = np.deg2rad(unshifted / 2)
+            unshifted -= (unshifted + zero + displacement * np.cos(angle) - centers) / (
+                1 - displacement * np.sin(angle) * np.pi / 360
+            )
     argument = np.sin(np.deg2rad(unshifted / 2)) * CU_ALPHA2 / CU_ALPHA1
-    if not 0 < argument < 1:
-        return primary / (1 + ratio)
-    secondary = float(np.rad2deg(2 * np.arcsin(argument)))
+    valid = np.flatnonzero((argument > 0) & (argument < 1))
+    secondary = np.rad2deg(2 * np.arcsin(argument[valid]))
     secondary += zero + displacement * np.cos(np.deg2rad(secondary / 2))
-    return (primary + ratio * pseudo_voigt_profile(x, secondary, fwhm, eta)) / (1 + ratio)
+    for index, center in zip(valid, secondary, strict=True):
+        primary[index] += ratio * pseudo_voigt_profile(x, center, fwhm, eta, sorted_axis=sorted_axis)
+    for profile in primary:
+        profile /= 1 + ratio
+    return primary
 
 
 def _solve_linear(
@@ -289,9 +301,7 @@ def _solve_linear(
     solve_peak_areas: bool = True,
     geometry: dict[str, float] | None = None,
 ) -> _LinearSolution:
-    profiles = [
-        _source_profile(x, center, fwhm, eta, configuration, parameters, geometry) for center in centers
-    ]
+    profiles = _source_profiles(x, centers, fwhm, eta, configuration, parameters, geometry)
     fixed = np.zeros(len(x), dtype=float)
     terms: list[NDArray[np.float64]] = []
     names: list[str] = []
@@ -420,16 +430,24 @@ def _check_cancel(cancel_event: Event | None) -> None:
         raise FitCancelledError("Fit cancelled by user.")
 
 
+def reflection_identity(group: ReflectionGroup) -> tuple[tuple[int, int, int], ...]:
+    return tuple(sorted({hkl for member in group.reflections for hkl in (member.member_hkls or (member.hkl,))}))
+
+
 def _ensure_area_parameters(
-    parameters: dict[str, FitParameter], groups: list[ReflectionGroup]
+    parameters: dict[str, FitParameter], groups: list[ReflectionGroup],
+    seeds: dict[tuple[tuple[int, int, int], ...], float] | None = None,
 ) -> None:
     for group in groups:
         name = f"area_{group.group_id}"
+        intensity = group.calculated_intensity
+        if seeds:
+            intensity = seeds.get(reflection_identity(group), intensity)
         parameters.setdefault(
             name,
             FitParameter(
                 name,
-                max(group.calculated_intensity, 1.0e-12),
+                max(intensity, 1.0e-12),
                 0.0,
                 1.0e15,
                 "intensity·deg",
@@ -452,13 +470,7 @@ def _le_bail_intensity_cycle(
     configuration: FitConfiguration,
 ) -> float:
     """Apply one Rietveld-decomposition intensity redistribution cycle."""
-    profiles = np.asarray(
-        [
-            _source_profile(x, center, fwhm, eta, configuration, parameters)
-            for center in centers
-        ],
-        dtype=float,
-    )
+    profiles = np.asarray(_source_profiles(x, centers, fwhm, eta, configuration, parameters))
     areas = np.asarray(
         [
             max(parameters[f"area_{group.group_id}"].value, 1.0e-12)
@@ -517,19 +529,12 @@ def _assign_linearized_uncertainties(
     names: list[str] = []
     columns: list[NDArray[np.float64]] = []
     if configuration.intensity_mode == "independent":
-        for group, center in zip(groups, centers, strict=True):
-            name = f"area_{group.group_id}"
-            if parameters[name].refine:
-                names.append(name)
-                columns.append(
-                    _source_profile(
-                        x,
-                        center,
-                        parameters["fwhm"].value,
-                        parameters["eta"].value,
-                        configuration, parameters,
-                    )
-                )
+        indices = [i for i, group in enumerate(groups) if parameters[f"area_{group.group_id}"].refine]
+        if indices:
+            names.extend(f"area_{groups[i].group_id}" for i in indices)
+            columns.extend(_source_profiles(
+                x, centers[indices], parameters["fwhm"].value, parameters["eta"].value, configuration, parameters,
+            ))
     for index, name in enumerate(solution.linear_names):
         if name not in names:
             names.append(name)
@@ -574,11 +579,10 @@ def preview_pattern(
         return np.zeros_like(x), np.zeros_like(x), []
     _ensure_area_parameters(parameters, groups)
     values = {name: parameter.value for name, parameter in parameters.items()}
-    cell = _constrained_cell(
+    cell = constrained_fit_cell(
         configuration.initial_cell, values, configuration.crystal_system
     )
-    centers, spacings = _group_geometry(
-        groups,
+    centers, spacings = _GroupGeometry.from_groups(groups).at(
         cell,
         values["wavelength"],
         values["zero_shift"],
@@ -622,6 +626,70 @@ def preview_pattern(
     return solution.calculated, solution.background, groups
 
 
+def _lattice_alignment_from_peaks(
+    configuration: FitConfiguration,
+    geometry: _GroupGeometry,
+    parameters: dict[str, FitParameter],
+    fit_mask: NDArray[np.bool_],
+    lattice_names: list[str],
+    cancel_event: Event | None,
+) -> NDArray[np.float64] | None:
+    """Propose a bounded lattice start from measured peaks without assuming their areas."""
+    from scipy.signal import find_peaks
+
+    background = configuration.current_background
+    if background is None or len(geometry.starts) < len(lattice_names) + 1:
+        return None
+    signal = np.where(fit_mask, configuration.y - background, 0.)
+    maximum = float(np.max(signal))
+    if maximum <= 0:
+        return None
+    indices, properties = find_peaks(signal, prominence=.02 * maximum)
+    # Ignore artificial peaks at the margins of the fitted or excluded ranges.
+    interior = fit_mask[indices] & fit_mask[indices - 1] & fit_mask[indices + 1]
+    if np.count_nonzero(interior) < len(lattice_names) + 1:
+        return None
+    prominences = properties["prominences"][interior]
+    strongest = np.argsort(prominences)[-24:]
+    peaks = configuration.x[indices[interior][strongest]]
+    importance = np.sqrt(prominences[strongest])
+    values = {name: parameter.value for name, parameter in parameters.items()}
+    sigma = .65 * values["fwhm"]
+
+    def score(lattice: tuple[float, ...]) -> float:
+        values.update(zip(lattice_names, lattice, strict=True))
+        cell = constrained_fit_cell(configuration.initial_cell, values, configuration.crystal_system)
+        try:
+            centers, _ = geometry.at(cell, values["wavelength"], values["zero_shift"], values["displacement"])
+        except AnalysisError:
+            # Bounds can include cells for which a reflection leaves the Bragg domain.
+            return -np.inf
+        centers = np.sort(centers[np.isfinite(centers)])
+        if not centers.size:
+            return -np.inf
+        right = np.searchsorted(centers, peaks)
+        distances = np.minimum(abs(centers[np.minimum(right, len(centers) - 1)] - peaks),
+                               abs(centers[np.maximum(right - 1, 0)] - peaks))
+        return float(np.dot(importance, np.exp(-.5 * (distances / sigma)**2)))
+
+    low = np.array([parameters[name].lower for name in lattice_names])
+    high = np.array([parameters[name].upper for name in lattice_names])
+    steps = 7 if len(lattice_names) == 3 else 11
+    spacing = (high - low) / (steps - 1)
+    starts = set(product(*(np.linspace(a, b, steps) for a, b in zip(low, high, strict=True))))
+    starts.add(tuple(values[name] for name in lattice_names))
+    _check_cancel(cancel_event)
+    best = sorted(starts, key=lambda start: (score(start), start), reverse=True)[:2]
+    offsets = tuple(product(range(-2, 3), repeat=len(lattice_names)))
+    for _ in range(2):
+        _check_cancel(cancel_event)
+        spacing /= 3
+        starts = {tuple(np.clip(np.array(start) + np.array(offset) * spacing, low, high))
+                  for start in best for offset in offsets}
+        best = sorted(starts, key=lambda start: (score(start), start), reverse=True)[:2]
+    return np.asarray(best[0], dtype=float)
+
+
 def fit_pattern(
     configuration: FitConfiguration,
     *,
@@ -663,7 +731,8 @@ def fit_pattern(
     )
     if not groups:
         raise AnalysisError("No calculated CIF reflection lies inside the fit range.")
-    _ensure_area_parameters(parameters, groups)
+    _ensure_area_parameters(parameters, groups, configuration.group_intensity_seeds)
+    group_geometry = _GroupGeometry.from_groups(groups)
     weights = _weights(observed, configuration, fit_mask)
     nonlinear_names = [
         name
@@ -715,8 +784,10 @@ def fit_pattern(
         nonlinear_values: NDArray[np.float64],
         *,
         fwhm_floor: float = 0.0,
+        trial_parameters: dict[str, FitParameter] | None = None,
     ) -> tuple[_LinearSolution, NDArray[np.float64], NDArray[np.float64]]:
-        value_map = {name: parameter.value for name, parameter in parameters.items()}
+        fit_parameters = parameters if trial_parameters is None else trial_parameters
+        value_map = {name: parameter.value for name, parameter in fit_parameters.items()}
         value_map.update(
             {
                 name: float(value)
@@ -725,11 +796,10 @@ def fit_pattern(
                 )
             }
         )
-        cell = _constrained_cell(
+        cell = constrained_fit_cell(
             configuration.initial_cell, value_map, configuration.crystal_system
         )
-        centers, spacings = _group_geometry(
-            groups,
+        centers, spacings = group_geometry.at(
             cell,
             value_map["wavelength"],
             value_map["zero_shift"],
@@ -745,7 +815,7 @@ def fit_pattern(
             max(value_map["fwhm"], fwhm_floor),
             value_map["eta"],
             configuration,
-            parameters,
+            fit_parameters,
             solve_peak_areas=configuration.intensity_mode != "independent",
             geometry=value_map,
         )
@@ -768,49 +838,75 @@ def fit_pattern(
     completed_cycles = 0
     success = True
     message = "Le Bail intensity extraction completed."
-    if nonlinear_names:
-        # A narrow calculated peak can have almost no overlap with its observed
-        # counterpart when the starting lattice or wavelength is modestly off.
-        # In that case the local least-squares gradient vanishes.  First align
-        # position parameters with a deliberately broad profile, then perform
-        # the requested fit with the real profile width.
-        position_names = {
-            "a",
-            "b",
-            "c",
-            "alpha",
-            "beta",
-            "gamma",
-            "wavelength",
-            "zero_shift",
-            "displacement",
-        }
-        if position_names.intersection(nonlinear_names):
-            broad_fwhm = max(2.0, 4.0 * parameters["fwhm"].value)
+    le_bail_converged = False if configuration.intensity_mode == "independent" else None
+    position_indices = [i for i, name in enumerate(nonlinear_names) if name in _POSITION_NAMES]
+    if position_indices:
+        # A broad profile can help when the initial Bragg angles have little
+        # overlap with the observations. Keep the profile shape fixed during
+        # alignment: the artificial width contains no profile information.
+        extracted = configuration.intensity_mode == "independent"
+        broad_fwhm = max(0.25 if extracted else 2.0,
+                         (2.0 if extracted else 4.0) * parameters["fwhm"].value)
 
-            def broad_objective(
-                nonlinear_values: NDArray[np.float64],
-            ) -> NDArray[np.float64]:
+        def proposed_positions(values: NDArray[np.float64]) -> NDArray[np.float64]:
+            candidate = initial.copy()
+            candidate[position_indices] = values
+            return candidate
+
+        def broad_objective(values: NDArray[np.float64]) -> NDArray[np.float64]:
+            _check_cancel(cancel_event)
+            solution, _, _ = evaluate(proposed_positions(values), fwhm_floor=broad_fwhm)
+            return (solution.calculated[fit_mask] - observed[fit_mask]) * np.sqrt(weights)
+
+        preliminary = least_squares(
+            broad_objective,
+            initial[position_indices],
+            bounds=(lower[position_indices], upper[position_indices]),
+            method="trf",
+            loss=configuration.loss,
+            max_nfev=configuration.max_evaluations or 100,
+        )
+        evaluations += int(preliminary.nfev)
+        candidate = proposed_positions(preliminary.x) if preliminary.success and np.all(np.isfinite(preliminary.x)) else None
+        if not extracted:
+            if candidate is not None:
+                initial = candidate
+        else:
+            # Score real-width profiles after the same intensity update at each
+            # proposed geometry. The coarse, broadened cost alone is unreliable.
+            def alignment_score(values: NDArray[np.float64]) -> float:
                 _check_cancel(cancel_event)
-                solution, _, _ = evaluate(
-                    nonlinear_values, fwhm_floor=broad_fwhm
+                trial = _copy_parameters(parameters)
+                for name, value in zip(nonlinear_names, values, strict=True):
+                    trial[name].value = float(value)
+                solution, centers, _ = evaluate(values, trial_parameters=trial)
+                _le_bail_intensity_cycle(
+                    x, observed, fit_mask, solution.background, groups, centers,
+                    trial["fwhm"].value, trial["eta"].value, trial, configuration.intensity_floor, configuration,
                 )
-                return (
-                    (solution.calculated[fit_mask] - observed[fit_mask])
-                    * np.sqrt(weights)
-                )
+                solution, _, _ = evaluate(values, trial_parameters=trial)
+                residual = solution.calculated[fit_mask] - observed[fit_mask]
+                return float(np.dot(weights, residual**2))
 
-            preliminary = least_squares(
-                broad_objective,
-                initial,
-                bounds=(lower, upper),
-                method="trf",
-                loss=configuration.loss,
-                max_nfev=100,
-            )
-            evaluations += int(preliminary.nfev)
-            if preliminary.success and np.all(np.isfinite(preliminary.x)):
-                initial = preliminary.x
+            best_score = alignment_score(initial)
+            if candidate is not None and (candidate_score := alignment_score(candidate)) < best_score:
+                initial, best_score = candidate, candidate_score
+            # If local alignment still leaves a large residual, search a small
+            # lattice grid for a start consistent with several measured peaks.
+            # This is a starting-value heuristic; refine with the same model
+            # and user-selected bounds as before.
+            lattice = [i for i in position_indices if nonlinear_names[i] in {"a", "b", "c"}]
+            intensity_energy = float(np.dot(weights, observed[fit_mask]**2))
+            if (lattice and len(lattice) == len(position_indices)
+                    and best_score > .35**2 * intensity_energy and configuration.radiation != "Cu Kα1/2"):
+                seed = _lattice_alignment_from_peaks(
+                    configuration, group_geometry, parameters, fit_mask, [nonlinear_names[i] for i in lattice], cancel_event
+                )
+                if seed is not None:
+                    candidate = initial.copy()
+                    candidate[lattice] = seed
+                    if alignment_score(candidate) < best_score:
+                        initial = candidate
     final_values = initial
     cycle_count = (
         configuration.le_bail_cycles
@@ -856,7 +952,7 @@ def fit_pattern(
                 bounds=(lower, upper),
                 method="trf",
                 loss=configuration.loss,
-                max_nfev=50,
+                max_nfev=configuration.max_evaluations or 50,
             )
             evaluations += int(refined.nfev)
             final_values = refined.x
@@ -925,7 +1021,9 @@ def fit_pattern(
             and maximum_parameter_change < configuration.le_bail_tolerance
             and area_changed < configuration.le_bail_tolerance
         ):
-            message = f"Le Bail converged after {cycle} cycles."
+            le_bail_converged = True
+            if success:
+                message = f"Le Bail converged after {cycle} cycles."
             break
     last_linear, last_centers, last_d = evaluate(final_values)
     for name, value in last_linear.coefficients.items():
@@ -1050,6 +1148,7 @@ def fit_pattern(
         weighted_sse / dof if dof > 0 else None,
         evaluations,
         completed_cycles,
+        le_bail_converged=le_bail_converged,
     )
     if np.count_nonzero(fit_mask) <= parameter_count:
         raise AnalysisError(

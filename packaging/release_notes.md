@@ -12,6 +12,7 @@
 
 ### Changes in v{{VERSION}}
 
+- Use **XRD → Analysis → Sequential Le Bail…** to refine diffraction series, inspect fit quality, and send trends or diffraction maps to Graph Editor.
 - Added a DMG for macOS 15 and later on Apple Silicon. Copy the app to Applications and update manually with a newer DMG.
 - Windows continues to use the existing installer and in-app update channel. Linux x86_64 is distributed as an archive.
 
@@ -53,6 +54,7 @@ MDS application code is MIT; dependencies and data retain their own licenses. MD
 
 ### v{{VERSION}}の変更点
 
+- **XRD → Analysis → Sequential Le Bail…** で回折パターンを逐次精密化し、品質、条件依存性、回折マップを確認できます。結果はGraph Editorへ転送できます。
 - macOS 15以降のApple Silicon向けDMGを追加しました。アプリケーションにコピーして使用し、更新時は新しいDMGから置き換えます。
 - Windowsのインストーラとアプリ内更新の配布先は従来のものを使用します。Linux x86_64版はアーカイブで配布します。
 

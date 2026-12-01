@@ -801,19 +801,18 @@ class MainWindow(QMainWindow):
             state = GraphExportState("MDS", "", "", "", [])
             try:
                 self._add_checked_waves(state, widget, workspace)
-                self._send_plot_document(from_plot_spec(spec, extra_waves=state.waves))
+                self.send_plot_document(from_plot_spec(spec, extra_waves=state.waves))
             except ValueError as exc:
                 show_error(self, "Edit current plot in Graph Editor", str(exc))
         else:
             self.statusBar().showMessage("There is no plotted data to edit.", 4000)
 
-    def _send_plot_document(self, document: Any) -> None:
+    def send_plot_document(self, document: Any, *, parent: QWidget | None = None) -> None:
         from shiboken6 import isValid
 
         from materials_data_studio.ui.workspace_controller import workspace_controller
         manager = workspace_controller()
-        targets: list[Any] = [window for window in manager.live("graph")
-                              if getattr(window, "editor", None) is not None] if manager is not None else []
+        targets: list[Any] = manager.live("graph") if manager is not None else []
         if not targets:
             self.open_native_graph(document)
             return
@@ -821,7 +820,12 @@ class MainWindow(QMainWindow):
 
         from materials_data_studio.tools.workspace_transfer import merge_plot
         from materials_data_studio.ui.plot_transfer_dialog import PlotTransferDialog
-        dialog = PlotTransferDialog(targets, self)
+        graphs = document.current.graphs
+        dialog = PlotTransferDialog(
+            targets, parent or self,
+            has_graph=any(graph.traces or graph.images or graph.contours for graph in graphs),
+            has_traces=bool(graphs and graphs[0].traces),
+        )
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         mode = str(dialog.mode.currentData())
         target = targets[dialog.target.currentIndex()]
@@ -831,14 +835,21 @@ class MainWindow(QMainWindow):
             return
         if mode == "new":
             self.open_native_graph(document)
-        elif isValid(target) and target.isVisible() and target.editor is not None:
+        elif isValid(target) and target.isVisible():
             if target.command_workspace.is_running():
                 raise ValueError("Wait for the target Graph Editor procedure to finish.")
             target.command_workspace.flush()
+            if target.editor is None:
+                from materials_data_studio.tools.graph_waves import empty_document
+                blank = empty_document()
+                after = merge_plot(blank, document, mode=mode, graph_name=graph)
+                target.bind_graph_document(blank)
+            else:
+                after = merge_plot(target.editor.document, document, mode=mode, graph_name=graph)
             editor = target.editor
-            before = editor.document.current
-            after = merge_plot(editor.document, document, mode=mode, graph_name=graph)
-            editor.commit(before, after, "Import plot from Materials Analysis")
+            if editor is None:
+                raise ValueError("The selected graph document is no longer open.")
+            editor.commit(editor.document.current, after, "Import plot from Materials Analysis")
             target._state_changed()
             if manager is not None:
                 manager.bring_forward(target)
@@ -1126,6 +1137,15 @@ class MainWindow(QMainWindow):
         if window_has_blocking_task(self):
             event.ignore()
             return
+        sequence = next((getattr(getattr(module, "widget", None), "_sequence_window", None)
+                         for module in self.registry.modules() if module.module_id == "xrd"), None)
+        if sequence is not None and (sequence.task or sequence.queue):
+            response = QMessageBox.question(self, "Sequential Le Bail", "Stop the active sequence before closing?",
+                                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+            if response != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            sequence.stop()
         if getattr(self, "_update_shutdown_approved", False) or self._confirm_shutdown():
             self._finish_clean_shutdown()
             event.accept()

@@ -498,6 +498,26 @@ BackgroundはStep 1で適用したarPLS背景を使用し、Step 2で別の背�
 選択配向、異方的広がり、微視的ひずみ、相分率は精密化しません。Pawley および Rietveld
 精密化として結果を報告しないでください。
 
+### 逐次Le Bail精密化
+
+**XRD → Analysis → Sequential Le Bail…** を開くと、角度分散型の回折パターンを
+CIF相に対して連続して精密化できます。**Datasets and conditions…** で解析対象と順序を選び、
+圧力や温度などの条件を設定します。条件は貼り付け、CSVの読込、または
+`scan_10p3GPa.xy` のようなファイル名から抽出できます。抽出値は実行前に確認してください。
+
+相、放射線、初期値の引き継ぎ方法を選び、**Edit Strategy…** で背景、精密化の段階、
+品質の判定基準を設定します。**Preflight check** の後に **Run Sequence** を実行してください。
+要確認のパターンは残差とフィットログを確認し、再精密化、棄却、または残りの解析の再開を選択できます。
+後続の初期値に使用されるのは採用済みの結果です。
+
+![3つの合成回折パターンを用いた逐次Le Bail精密化](screenshots/105_sequential_le_bail.png)
+
+**Trends** では格子定数などの条件依存性、**Results** では精密化した値と品質、
+**Diffraction Map** では共通の回折軸で揃えたパターンを確認できます。
+解析結果はセッションに保存されます。**Export…** または **Send to Graph Editor** から結果を利用できます。
+
+![合成回折パターンの系列から得た格子定数の変化](screenshots/106_sequential_trends.png)
+
 ### 3.6 Phase Search–Match：参照DBから既知相を探す
 
 ![合成NaClの参照CIFと回折パターンを使った相検索](screenshots/90_xrd_phase_search.png)

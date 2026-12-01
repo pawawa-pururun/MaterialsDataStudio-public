@@ -17,7 +17,7 @@ files to Igor requires your own licensed Igor installation.
    reference databases remain separate from application files.
 
 The current installer is unsigned. Verify its hash against
-`SHA256SUMS`; a hash alone is not a verified publisher signature. Do not treat a
+`release-manifest.json`; a hash alone is not a verified publisher signature. Do not treat a
 Windows security prompt as proof of identity. Older portable ZIP folders are not
 removed by Setup. Save your work before switching between installations.
 
@@ -26,7 +26,7 @@ removed by Setup. Save your work before switching between installations.
 Use macOS 15 or later on an Apple Silicon Mac. Releases that include a Mac
 build list `MaterialsDataStudio-v<version>-macos-arm64.dmg`.
 
-1. Download the DMG and `SHA256SUMS` from the [release page](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest). Run `shasum -a 256` followed by the path to the DMG and compare the result with its entry in `SHA256SUMS`.
+1. Download the DMG and `release-manifest.json` from the [release page](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest). Run `shasum -a 256` followed by the path to the DMG and compare the result with its entry in `release-manifest.json`.
 2. Open the DMG and copy **Materials Data Studio.app** to **Applications**.
 3. Try opening the copied app. The Mac build has no Developer ID signature or Apple notarization. If macOS blocks it because it cannot verify the developer, follow Apple's per-app **System Settings → Privacy & Security → Open Anyway** instructions after confirming the source and checksum. Managed Macs may restrict this option. [Apple Support](https://support.apple.com/en-us/102445)
 
@@ -67,11 +67,11 @@ to intentionally launch a separate process.
 | MP database | Not distributed; use only a lawfully obtained local index |
 | `...Manuals.zip` | Optional standalone offline HTML manuals, English and Japanese |
 | `...ApplicationSource.zip` / `...CorrespondingSources.zip` | MDS source and third-party corresponding source |
-| `SHA256SUMS` | SHA-256 checksums for release assets |
+| `release-manifest.json` | SHA-256 checksums for release assets |
 | `...full.nupkg` / `releases.win.json` | Maintainer/updater files; do not run them as installers |
 
 For example, `Get-FileHash -Algorithm SHA256 .\MaterialsDataStudio-v0.16.1-Setup.exe`.
-Compare the result with the matching line in `SHA256SUMS`.
+Compare the result with the matching asset’s `sha256` field in `release-manifest.json`.
 
 ## In-app updates
 

@@ -176,6 +176,9 @@ class XrdWidget(QWidget):
         self._live_cif_previews: dict[str, SimulatedPattern] = {}
         self._peak_fitting_window: XrdPeakFittingWindow | None = None
         self._peak_fitting_state: dict[str, Any] = {}
+        self._sequence_state: dict[str, Any] = {}
+        self._sequence_window: Any = None
+        self._sequence_peak_window: Any = None
         self._phase_search_window: Any = None
         self._phase_search_state: dict[str, Any] = {}
         self._selected_symmetry: SpaceGroupInfo | None = None
@@ -435,6 +438,8 @@ class XrdWidget(QWidget):
         self.open_peak_fitting_button = QPushButton("Open Peak Fitting")
         self.open_peak_fitting_button.setProperty("primary", True)
         self.open_peak_fitting_button.clicked.connect(self._open_peak_fitting)
+        self.open_sequence_button = QPushButton("Sequential Le Bail…")
+        self.open_sequence_button.clicked.connect(self.open_sequence)
         self.peak_fitting_availability = QLabel()
         self.peak_fitting_availability.setWordWrap(True)
         self.open_phase_search_button = QPushButton("Open Phase Search–Match")
@@ -594,6 +599,7 @@ class XrdWidget(QWidget):
         peak_fitting_layout = QVBoxLayout(self.peak_fitting_card)
         peak_fitting_layout.addWidget(self.open_phase_search_button)
         peak_fitting_layout.addWidget(self.open_peak_fitting_button)
+        peak_fitting_layout.addWidget(self.open_sequence_button)
         peak_fitting_layout.addWidget(self.peak_fitting_availability)
         right_layout.addWidget(axis_card)
         right_layout.addWidget(processing_card)
@@ -2368,6 +2374,7 @@ class XrdWidget(QWidget):
         window = XrdPeakFittingWindow(
             self.state,
             apply_callback=self._apply_peak_fit_result,
+            sequence_template=self.open_sequence_template,
             saved_state=self._peak_fitting_state,
             theme=theme,
             parent=self.window(),
@@ -2375,6 +2382,67 @@ class XrdWidget(QWidget):
         window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self._peak_fitting_window = window
         window.show()
+
+    def open_sequence(self):
+        from materials_data_studio.modules.xrd.sequential_window import SequentialLeBailWindow
+
+        if self._sequence_window is None:
+            self._sequence_window = SequentialLeBailWindow(self, self._sequence_state)
+        self._sequence_window.show()
+        self._sequence_window.raise_()
+        self._sequence_window.activateWindow()
+        return self._sequence_window
+
+    def open_sequence_template(self, configuration, result, background):
+        from materials_data_studio.modules.xrd.sequential import PARAMETERS, Stage, Strategy
+
+        parameters = {key: configuration.parameters[key] for key in PARAMETERS if key in configuration.parameters}
+        seeds = result.parameters if result is not None else parameters
+        options = Strategy(
+            preset="Custom", phase_id=configuration.phase_id, radiation=configuration.radiation,
+            wavelength=seeds["wavelength"].value, alpha2_ratio=configuration.alpha2_ratio,
+            peak_grouping=configuration.grouping_factor, fit_range=configuration.fit_range,
+            excluded=configuration.excluded_ranges, weighting=configuration.weighting, loss=configuration.loss,
+            values={name: seeds.get(name, parameter).value for name, parameter in parameters.items()},
+            bounds={name: (parameter.lower, parameter.upper) for name, parameter in parameters.items()},
+            smoothness=background[0], background_ratio=background[1], background_iterations=background[2],
+            stages=[Stage("From Peak Fitting", tuple(name for name, parameter in parameters.items() if parameter.refine),
+                          configuration.le_bail_cycles)],
+        )
+        self.open_sequence().new_from_template(options, configuration.dataset_id)
+
+    def open_sequence_pattern(self, dataset_id, phase_id, options, result, apply):
+        from materials_data_studio.modules.xrd.peak_fitting.fitting_window import (
+            XrdPeakFittingWindow,
+        )
+
+        if self._sequence_peak_window is not None:
+            self._sequence_peak_window.raise_()
+            return
+        window = XrdPeakFittingWindow(self.state, apply_callback=self._apply_peak_fit_result,
+                                      theme=str(self.plot_widget.property("materialsTheme") or "light"),
+                                      parent=self.window())
+        self._sequence_peak_window = window
+        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        window.destroyed.connect(self._sequence_peak_closed)
+        window.open_sequence_input(dataset_id, phase_id, options, result, apply)
+        window.show()
+
+    def _sequence_peak_closed(self, *_args):
+        self._sequence_peak_window = None
+
+    def sequence_state(self) -> dict[str, Any]:
+        return self._sequence_window.serialize() if self._sequence_window is not None else self._sequence_state
+
+    def restore_sequence_state(self, state: dict[str, Any]) -> None:
+        if self._sequence_window is not None:
+            self._sequence_window.stop()
+            self._sequence_window.hide()
+            self._sequence_window.deleteLater()
+            self._sequence_window = None
+        if self._sequence_peak_window is not None:
+            self._sequence_peak_window.close()
+        self._sequence_state = state
 
     def peak_fitting_state(self) -> dict[str, Any]:
         """Return optional fitting-window state for session persistence."""
@@ -2493,6 +2561,10 @@ class XrdWidget(QWidget):
             self._peak_fitting_window.apply_theme(theme)
         if self._phase_search_window is not None:
             self._phase_search_window.apply_theme(theme)
+        if self._sequence_window is not None:
+            self._sequence_window.apply_theme(theme)
+        if self._sequence_peak_window is not None:
+            self._sequence_peak_window.apply_theme(theme)
 
     def refresh(self) -> None:
         """Refresh dataset controls and graph after external state changes."""

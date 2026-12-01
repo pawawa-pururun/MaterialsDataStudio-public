@@ -21,7 +21,7 @@ session format; keep an original copy when continuing to use an older version.
 3. To upgrade an installer-managed copy, run a newer Setup. Saved sessions, settings and external databases are retained. Python and .NET are not required on the target PC.
 
 The prepared installer is currently **unsigned**. Compare its SHA-256 with the
-release's `SHA256SUMS`. GitHub **Source code** archives and `.nupkg` files are not
+release's `release-manifest.json`. GitHub **Source code** archives and `.nupkg` files are not
 the installer. Legacy portable-ZIP users should install once with Setup; the old
 portable folder is not removed automatically. [Installation details](docs/installation.md).
 

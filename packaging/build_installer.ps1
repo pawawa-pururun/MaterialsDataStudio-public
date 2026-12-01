@@ -19,7 +19,7 @@ New-Item -ItemType Directory -Force -Path $InternalOutput, $PublicOutput | Out-N
 $ReleaseNotesPath = Join-Path $InternalOutput "RELEASE_NOTES.md"
 $Publication = Get-Content -LiteralPath (Join-Path $PSScriptRoot "publication.json") -Raw | ConvertFrom-Json
 $ReleaseNotes = Get-Content -LiteralPath (Join-Path $PSScriptRoot "release_notes.md") -Raw -Encoding UTF8
-$ReleaseNotes = $ReleaseNotes.Replace('{{VERSION}}', $Version).Replace('{{REPOSITORY}}', $Publication.repository).Replace('{{CHECKSUMS}}', 'SHA256SUMS')
+$ReleaseNotes = $ReleaseNotes.Replace('{{VERSION}}', $Version).Replace('{{REPOSITORY}}', $Publication.repository).Replace('{{CHECKSUMS}}', 'release-manifest.json')
 $ReleaseNotes = $ReleaseNotes.Replace('{{DESKTOP_EN}}', '').Replace('{{DESKTOP_JA}}', '')
 [IO.File]::WriteAllText($ReleaseNotesPath, $ReleaseNotes, [Text.UTF8Encoding]::new($false))
 $Arguments = @($VpkDll, "--skip-updates", "--yes", "pack", "--packId", $Config.packId,

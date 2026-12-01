@@ -37,6 +37,7 @@ class Task(QObject):
         dataset: Dataset | None = None,
         cancelled: Event | None = None,
         on_error: Callable[[str], None] | None = None,
+        show_progress: bool = True,
     ) -> None:
         super().__init__()
         self.owner, self.state, self.dataset = owner, state, dataset
@@ -55,6 +56,7 @@ class Task(QObject):
         )
         self.cancelled = cancelled or Event()
         self.on_error = on_error
+        self.show_progress = show_progress
         self.accept = accept
         self.dialog = QProgressDialog(title, "Stop", 0, 0, owner)
         self.dialog.setWindowTitle(title)
@@ -82,7 +84,7 @@ class Task(QObject):
 
     @Slot(int, str)
     def _started(self, _value: int, _message: str) -> None:
-        if self.valid() and isValid(self.dialog):
+        if self.show_progress and self.valid() and isValid(self.dialog):
             self.dialog.setValue(0)
 
     def valid(self) -> bool:
@@ -208,6 +210,7 @@ def run_task(
     dataset: Dataset | None = None,
     cancelled: Event | None = None,
     on_error: Callable[[str], None] | None = None,
+    show_progress: bool = True,
 ) -> Task:
     global _POOL
     if _POOL is None:
@@ -222,6 +225,7 @@ def run_task(
         dataset=dataset,
         cancelled=cancelled,
         on_error=on_error,
+        show_progress=show_progress,
     )
     _POOL.start(task.worker)
     return task

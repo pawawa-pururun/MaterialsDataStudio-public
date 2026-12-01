@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -48,9 +49,12 @@ from materials_data_studio.core.models import (
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.core.workers import Worker
 from materials_data_studio.modules.xrd.cif_backend import (
-    CifDocument,
     extract_cif_symmetry,
     extract_cif_tables,
+)
+from materials_data_studio.modules.xrd.peak_fitting.configuration import (
+    initial_parameters,
+    phase_document,
 )
 from materials_data_studio.modules.xrd.peak_fitting.export import (
     export_analysis_log,
@@ -167,6 +171,7 @@ class XrdPeakFittingWindow(QMainWindow):
         *,
         apply_callback: Callable[[str, PeakFitResult, set[str]], None],
         saved_state: dict[str, Any] | None = None,
+        sequence_template: Callable[..., None] | None = None,
         theme: str = "light",
         parent: QWidget | None = None,
     ) -> None:
@@ -174,6 +179,9 @@ class XrdPeakFittingWindow(QMainWindow):
         self.state = state
         self._restoring = True
         self.apply_callback = apply_callback
+        self.sequence_template = sequence_template
+        self.sequence_apply: Callable[[PeakFitResult, FitConfiguration], bool] | None = None
+        self.sequence_background: np.ndarray | None = None
         self._background_ready = False
         self._background_busy = False
         self._background_stop = Event()
@@ -424,7 +432,12 @@ class XrdPeakFittingWindow(QMainWindow):
         toolbar_layout.setContentsMargins(6, 4, 6, 4)
         for button in (self.undo_fit_button, self.reset_button, self.save_button, self.figure_button, self.close_button):
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        left_actions = ActionBar([[self.undo_fit_button, self.reset_button]])
+        left_buttons: list[QWidget] = [self.undo_fit_button, self.reset_button]
+        if self.sequence_template is not None:
+            template = QPushButton("Use as Sequential Template…")
+            template.clicked.connect(self._send_sequence_template)
+            left_buttons.append(template)
+        left_actions = ActionBar([left_buttons])
         right_actions = ActionBar([[self.save_button, self.figure_button], [self.close_button]])
         toolbar_layout.addWidget(left_actions)
         toolbar_layout.addStretch()
@@ -558,10 +571,14 @@ class XrdPeakFittingWindow(QMainWindow):
         cancelled = self._background_stop
         def complete(background):
             from materials_data_studio.core.processing import record_operation
-            dataset.processed_data["background"] = background
-            dataset.metadata.update(background_method="arpls", background_enabled=True, background_preview=False,
-                                    arpls_smoothness=options["smoothness"], arpls_convergence_ratio=options["convergence_ratio"], arpls_max_iterations=options["max_iterations"])
-            record_operation(dataset, "background", options)
+            if self.sequence_apply is not None:
+                self.sequence_background = background
+            else:
+                dataset.processed_data["background"] = background
+                dataset.metadata.update(background_method="arpls", background_enabled=True, background_preview=False,
+                                        arpls_smoothness=options["smoothness"], arpls_convergence_ratio=options["convergence_ratio"], arpls_max_iterations=options["max_iterations"])
+                record_operation(dataset, "background", options)
+                self.state.modified = True
             self._result = None
             self._set_result_actions(False)
             self._background_ready = True
@@ -569,7 +586,6 @@ class XrdPeakFittingWindow(QMainWindow):
             self.steps.setCurrentIndex(1)
             self.run_button.setEnabled(self.phase_combo.count() > 0)
             self.background_status.setText("arPLS background applied. Continue in Step 2.")
-            self.state.modified = True
             self._refresh_plots()
         task = run_task(self, "Apply arPLS Background", lambda: arpls_background(dataset.array("intensity"), **options, cancel_event=cancelled),
                         complete, state=self.state, dataset=dataset, cancelled=cancelled,
@@ -579,7 +595,7 @@ class XrdPeakFittingWindow(QMainWindow):
     def _background_finished(self) -> None:
         self._background_busy = False
         self.background_button.setEnabled(True)
-        self.dataset_combo.setEnabled(True)
+        self.dataset_combo.setEnabled(self.sequence_apply is None)
 
     def _populate_datasets(self) -> None:
         self.dataset_combo.blockSignals(True)
@@ -632,6 +648,8 @@ class XrdPeakFittingWindow(QMainWindow):
             raise ValueError("TOF datasets are not supported by this Bragg-angle fit.")
         x = np.asarray(dataset.array("x"), dtype=float)
         raw = np.asarray(dataset.array("intensity"), dtype=float)
+        if self.sequence_apply is not None:
+            return x, raw
         y = process_intensity(
             x,
             raw,
@@ -756,72 +774,11 @@ class XrdPeakFittingWindow(QMainWindow):
         dataset, phase = self._dataset(), self._phase()
         if dataset is None or phase is None:
             return {}
-        document = self._phase_document(phase)
+        document = phase_document(phase)
         cell, _sites, _warnings = extract_cif_tables(document)
         symmetry = extract_cif_symmetry(document)
-        parameters = {}
-        for name in symmetry.independent_parameters():
-            value = float(getattr(cell, name))
-            if name in {"a", "b", "c"}:
-                lower, upper, unit = value * 0.9, value * 1.1, "Å"
-            else:
-                lower, upper, unit = max(0.1, value - 10), min(179.9, value + 10), "deg"
-            parameters[name] = FitParameter(
-                name, value, lower, upper, unit, False
-            )
-        wavelength = float(dataset.metadata.get("wavelength_a", 1.540598))
-        fwhm_value = phase.metadata.get("fwhm_deg", 0.15)
-        fwhm = 0.15 if fwhm_value is None else float(fwhm_value)
         _x, y = self._experimental_arrays(dataset)
-        phase_scale = max(float(np.nanmax(y) - np.nanmin(y)) * fwhm, 1.0)
-        parameters.update(
-            {
-                "wavelength": FitParameter(
-                    "wavelength",
-                    wavelength,
-                    wavelength * 0.5,
-                    wavelength * 1.5,
-                    "Å",
-                    False,
-                ),
-                "zero_shift": FitParameter(
-                    "zero_shift",
-                    float(phase.metadata.get("simulation_zero_shift_deg", 0.0)),
-                    -1.0,
-                    1.0,
-                    "deg 2θ",
-                    True,
-                ),
-                "displacement": FitParameter(
-                    "displacement", 0.0, -1.0, 1.0, "deg", False
-                ),
-                "fwhm": FitParameter(
-                    "fwhm", fwhm, 0.001, 5.0, "deg", True
-                ),
-                "eta": FitParameter("eta", 0.3, 0.0, 1.0, "", False),
-                "phase_scale": FitParameter(
-                    "phase_scale",
-                    phase_scale,
-                    0.0,
-                    max(phase_scale * 1000, 1.0e6),
-                    "intensity·deg",
-                    True,
-                ),
-            }
-        )
-        return parameters
-
-    def _phase_document(self, phase: Dataset) -> CifDocument:
-        original = (
-            phase.source_bytes.decode("utf-8", errors="replace")
-            if phase.source_bytes is not None
-            else str(phase.metadata.get("edited_cif", ""))
-        )
-        return CifDocument(
-            Path(phase.source_filename or f"{phase.display_name}.cif"),
-            original,
-            str(phase.metadata.get("edited_cif", original)),
-        )
+        return initial_parameters(phase, cell, symmetry, float(dataset.metadata.get("wavelength_a", 1.540598)), y)
 
     def _reflections(self):
         phase = self._phase()
@@ -1017,7 +974,7 @@ class XrdPeakFittingWindow(QMainWindow):
         if dataset is None or phase is None or not self.phase_enabled.isChecked():
             raise ValueError("Select and enable an experimental dataset and CIF phase.")
         x, y = self._experimental_arrays(dataset)
-        document = self._phase_document(phase)
+        document = phase_document(phase)
         cell, _sites, _warnings = extract_cif_tables(document)
         symmetry = extract_cif_symmetry(document)
         current_background = dataset.processed_data.get("background")
@@ -1039,6 +996,8 @@ class XrdPeakFittingWindow(QMainWindow):
                 )
         else:
             current_background = np.zeros_like(y)
+        if self.sequence_apply is not None:
+            current_background = self.sequence_background if self.sequence_background is not None else np.zeros_like(y)
         uncertainty = next(
             (
                 np.asarray(dataset.array(name), dtype=float)
@@ -1236,8 +1195,8 @@ class XrdPeakFittingWindow(QMainWindow):
         self.reset_button.setEnabled(not fitting)
         self.parameter_table.setEnabled(not fitting)
         self.le_bail_cycles.setEnabled(not fitting)
-        self.dataset_combo.setEnabled(not fitting)
-        self.phase_combo.setEnabled(not fitting)
+        self.dataset_combo.setEnabled(not fitting and self.sequence_apply is None)
+        self.phase_combo.setEnabled(not fitting and self.sequence_apply is None)
         self.radiation.setEnabled(not fitting)
         self.alpha2_ratio.setEnabled(not fitting)
         self.background_button.setEnabled(not fitting)
@@ -1594,8 +1553,70 @@ class XrdPeakFittingWindow(QMainWindow):
         self.status.setPlainText("Restored original CIF and dataset starting values.")
         self._refresh_plots()
 
+    def _send_sequence_template(self) -> None:
+        if self.sequence_template is None or self._fit_worker is not None:
+            return
+        try:
+            settings = self._configuration()
+        except ValueError as exc:
+            self.background_status.setText(str(exc))
+            return
+        result = self._result if self._result is not None and self._result.statistics.success else None
+        if result is not None:
+            seed = tr("Use fitted parameters as reference")
+            selected, confirmed = QInputDialog.getItem(self, tr("Use as Sequential Template…"), tr("Reference values"),
+                                                       [seed, tr("Use the current settings")], editable=False)
+            if not confirmed:
+                return
+            if selected != seed:
+                result = None
+        self.sequence_template(settings, result, (self.arpls_smoothness.value(), self.arpls_ratio.value(), self.arpls_iterations.value()))
+
+    def open_sequence_input(self, dataset_id, phase_id, options, result, apply) -> None:
+        self.sequence_apply = apply
+        self.restore_state({
+            "selected_dataset_id": dataset_id, "selected_phase_id": phase_id,
+            "fit_range": list(options.fit_range) if options.fit_range else None, "excluded_ranges": options.excluded,
+            "intensity_mode": "independent", "grouping_factor": options.peak_grouping, "radiation": options.radiation,
+            "alpha2_ratio": options.alpha2_ratio, "weighting": options.weighting, "loss": options.loss,
+            "le_bail_cycles": next((stage.cycles for stage in reversed(options.stages) if stage.enabled), 20),
+            "last_result": result_to_state(result) if result is not None else None,
+        })
+        self.arpls_smoothness.setValue(options.smoothness)
+        self.arpls_ratio.setValue(options.background_ratio)
+        self.arpls_iterations.setValue(options.background_iterations)
+        self.apply_button.setText("Apply to Sequence")
+        self.dataset_combo.setEnabled(False)
+        self.phase_combo.setEnabled(False)
+        if result is not None:
+            self.sequence_background = result.background
+            self._background_ready = True
+            self.steps.setTabEnabled(1, True)
+            self.steps.setCurrentIndex(1)
+            self.run_button.setEnabled(True)
+        else:
+            parameters = self._initial_parameters()
+            for name, parameter in parameters.items():
+                if name in options.values:
+                    parameter.value = options.values[name]
+                if name in options.bounds:
+                    parameter.lower, parameter.upper = options.bounds[name]
+                parameter.refine = any(stage.enabled and name in stage.refine for stage in options.stages)
+            if options.wavelength is not None and "wavelength" in parameters:
+                parameters["wavelength"].value = options.wavelength
+            self._rebuild_parameters(parameters)
+        self._refresh_plots()
+
     def _apply_result(self) -> None:
         if self._result is None:
+            return
+        if self.sequence_apply is not None:
+            try:
+                applied = self.sequence_apply(self._result, self._configuration())
+            except ValueError as exc:
+                self.status.appendPlainText(str(exc))
+                return
+            self.status.appendPlainText("Applied to the sequence." if applied else "The sequence or source changed. Reopen this pattern from the sequence.")
             return
         dialog = ApplyPeakFitDialog(self)
         if dialog.exec() != QDialog.DialogCode.Accepted:

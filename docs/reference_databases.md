@@ -29,26 +29,12 @@ QualX FOM or a phase-presence probability.
 
 ## Materials Project
 
-**MDS does not currently distribute an MP index.** The following import instructions apply only to lawfully obtained compatible indexes.
-
-Place both `MaterialsProject-2026-09-28-part1-of2.zip` and
-`MaterialsProject-2026-09-28-part2-of2.zip` to the same folder without renaming.
-Use **Import MP Index…**, selecting either ZIP. MDS checks both manifests,
-reconstructs the database and verifies its payload hash. Manual extraction or
-concatenation is unnecessary. The two parts belong to one distribution.
-
-Source: [Materials Project AWS Open Data](https://registry.opendata.aws/materials-project/),
-summary Delta transaction 1, snapshot 2026-09-28. The distributed index contains
-154,369 records whose original `builder_meta.license` is BY-C; BY-NC, unknown
-licenses and the GNoME restricted batch are excluded. Data are attributed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). MDS derives diffraction
-peaks and a lossless local index from the selected DFT-relaxed structures; it
-adds no additional restriction to the data license.
-Cite [Jain et al., 2013](https://doi.org/10.1063/1.4812323).
-
-DFT-relaxed structures are not experimental confirmation. Intensities use the
-pymatgen XRD model. See each ZIP's NOTICE and
-[MP Terms of Use](https://materialsproject.org/about/terms). The supplied official Terms were reviewed on 2026-10-30: they allow CC BY 4.0 redistribution and also request contact about acknowledgements before public repackaging/redistribution. That contact is not completed; the MP ZIPs have therefore been withdrawn from MDS Releases. This does not remove the local MP reader or authorize redistribution of restricted data.
+**The reference database available from MDS Releases is COD Inorganic.**
+Materials Project (MP) databases and index ZIPs are not distributed.
+If you already have a lawfully obtained compatible local index, keep its two
+parts together and use **Import MP Index…** on either part. MDS validates the
+manifests and payload before registering it. Follow the source's attribution
+requirements and the [Materials Project terms](https://materialsproject.org/about/terms).
 
 ## User CIF and sharing
 

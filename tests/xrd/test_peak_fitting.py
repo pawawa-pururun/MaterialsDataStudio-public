@@ -62,6 +62,14 @@ def test_pseudo_voigt_limits_and_fwhm() -> None:
     assert profile[2] == pytest.approx(profile[1] / 2)
 
 
+def test_pseudo_voigt_skips_only_unrepresentable_gaussian_tails() -> None:
+    x = np.r_[np.linspace(-50, 50, 2000), np.nan]
+    for eta in (0., .3, 1.):
+        expected = (1. - eta) * gaussian_profile(x, .15, .12) + eta * lorentzian_profile(x, .15, .12)
+        np.testing.assert_array_equal(pseudo_voigt_profile(x, .15, .12, eta), expected)
+        np.testing.assert_array_equal(pseudo_voigt_profile(x[:-1], .15, .12, eta, sorted_axis=True), expected[:-1])
+
+
 def test_reflection_geometry_and_shifts() -> None:
     cubic = UnitCell(4.0, 4.0, 4.0, 90.0, 90.0, 90.0)
     tetragonal = UnitCell(4.0, 4.0, 6.0, 90.0, 90.0, 90.0)
@@ -432,3 +440,53 @@ def test_asymmetric_background_is_not_pulled_up_by_peaks() -> None:
     assert np.sqrt(np.mean((fitted - baseline) ** 2)) < np.sqrt(
         np.mean((ordinary - baseline) ** 2)
     )
+
+
+def test_le_bail_lattice_alignment_recovers_narrow_shifted_peaks(monkeypatch) -> None:
+    from scipy import optimize
+
+    initial = UnitCell(4., 4., 6., 90., 90., 90.)
+    true_cell = UnitCell(3.87, 3.87, 5.69, 90., 90., 90.)
+    wavelength = .55
+    x = np.linspace(4., 30., 2200)
+    background = np.full_like(x, 12.)
+    observed = background.copy()
+    reflections = []
+    expected = {}
+    for hkl, area in (((0, 0, 1), 65.), ((1, 0, 0), 185.), ((0, 0, 2), 132.),
+                      ((1, 0, 2), 245.), ((2, 0, 1), 75.), ((1, 0, 4), 45.)):
+        spacing = d_spacing(hkl, initial)
+        position = shifted_two_theta(spacing, wavelength)
+        reflections.append(PeakReflection("phase", "Synthetic", hkl, (hkl,), position, spacing, area))
+        expected[hkl] = shifted_two_theta(d_spacing(hkl, true_cell), wavelength)
+        observed += area * pseudo_voigt_profile(x, expected[hkl], .12, .3)
+    parameters = _parameters(initial)
+    parameters["wavelength"] = FitParameter("wavelength", wavelength, .5, .6, "Å")
+    parameters["a"].refine = True
+    parameters["c"] = FitParameter("c", initial.c, 5.4, 6.6, "Å", True)
+    parameters["zero_shift"].refine = False
+    parameters["fwhm"].value = .12
+    parameters["fwhm"].refine = False
+    config = FitConfiguration("data", "Synthetic", "phase", "Synthetic", "", x, observed,
+                              tuple(reflections), initial, "tetragonal", parameters, (4., 30.),
+                              current_background=background, le_bail_cycles=15)
+    least_squares = optimize.least_squares
+    attempted = False
+
+    def propose_wrong_cell(fun, start, **options):
+        nonlocal attempted
+        result = least_squares(fun, start, **options)
+        if fun.__name__ == "broad_objective":
+            attempted = True
+            result.x = np.array([4.42, 6.5])
+            result.success = True
+        return result
+
+    monkeypatch.setattr(optimize, "least_squares", propose_wrong_cell)
+    result = fit_pattern(config)
+    assert attempted
+    assert result.parameters["a"].value == pytest.approx(true_cell.a, abs=.002)
+    assert result.parameters["c"].value == pytest.approx(true_cell.c, abs=.003)
+    assert result.statistics.r_wp < .02
+    for group in result.groups:
+        assert group.fitted_two_theta_deg == pytest.approx(expected[group.reflections[0].hkl], abs=.01)

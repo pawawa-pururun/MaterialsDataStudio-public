@@ -22,6 +22,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.version_tag }}
       REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+      APPROVED_BUILDER_ID: ${{ vars.MDS_RELEASE_BUILDER_ID }}
     permissions:
       contents: read
       actions: read
@@ -44,17 +45,37 @@ jobs:
       - name: Resolve and verify the tagged source
         id: check
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $Policy = Get-Content packaging/publication.json -Raw -Encoding utf8 | ConvertFrom-Json
-          if ($env:GITHUB_REPOSITORY -cne $Policy.repository) { throw 'Use the approved publication repository.' }
-          if ($env:GITHUB_REPOSITORY_ID -ne $Policy.repository_id) { throw 'Use the audited repository ID.' }
+          if ($env:GITHUB_REPOSITORY -ceq $Policy.repository) {
+            if ($env:GITHUB_REPOSITORY_ID -ne $Policy.repository_id) { throw 'Use the audited repository ID.' }
+          } elseif ($env:GITHUB_REPOSITORY -cne $Policy.private_builder -or
+                    $env:APPROVED_BUILDER_ID -ne $env:GITHUB_REPOSITORY_ID) {
+            throw 'Use the approved private release builder.'
+          }
           $Version = $Policy.version
           if ($env:RELEASE_TAG -cne "v$Version") { throw 'Version tag mismatch.' }
           $Commit = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the tagged commit.' }
           git merge-base --is-ancestor $Commit $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Version tag must point to a commit on the dispatched main history.' }
+          if ($Commit -ne $env:GITHUB_SHA) { throw 'Dispatch main must point to the exact tagged commit.' }
+          if ($env:GITHUB_REPOSITORY -cne $Policy.repository) {
+            $PublicRepo = gh api "repos/$($Policy.repository)" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $PublicRepo.private -ne $false -or $PublicRepo.id -ne $Policy.repository_id) {
+              throw 'Could not verify the public distribution repository.'
+            }
+            $PublicCommit = gh api "repos/$($Policy.repository)/commits/$env:RELEASE_TAG" --jq .sha
+            if ($LASTEXITCODE -ne 0 -or $PublicCommit -cne $Commit) { throw 'Public tag differs from the private build tag.' }
+            git fetch --no-tags "https://github.com/$($Policy.repository).git" refs/heads/main
+            if ($LASTEXITCODE -ne 0) { throw 'Could not resolve current public main.' }
+            git merge-base --is-ancestor $Commit FETCH_HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Release tag is outside public main.' }
+          }
           "commit=$Commit" >> $env:GITHUB_OUTPUT
+          "source_repository=$($Policy.repository)" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
@@ -63,6 +84,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          MDS_RELEASE_SOURCE_REPOSITORY: ${{ steps.check.outputs.source_repository }}
         run: python -m scripts.ci_test_plan --release-proof >> $env:GITHUB_OUTPUT
   test:
     needs: source
@@ -171,7 +193,9 @@ jobs:
             $Files[$_.Name] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           }
           @{
-            repository_id = [long]$env:GITHUB_REPOSITORY_ID
+            repository_id = [long](Get-Content packaging/publication.json -Raw -Encoding utf8 | ConvertFrom-Json).repository_id
+            build_repository = $env:GITHUB_REPOSITORY
+            build_repository_id = [long]$env:GITHUB_REPOSITORY_ID
             run_id = [long]$env:GITHUB_RUN_ID
             source_commit = (git rev-parse HEAD)
             files = $Files

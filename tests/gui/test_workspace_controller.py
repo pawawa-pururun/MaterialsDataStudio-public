@@ -295,3 +295,37 @@ def test_welcome_drop_and_history_removal_preserve_source(manager, tmp_path, qtb
     assert drop.isAccepted()
     qtbot.waitUntil(lambda: bool(manager.live("analysis")))
     assert manager.live("analysis")[0].state.path == path
+
+
+def test_sequential_transfer_selects_an_open_graph_document(manager, monkeypatch, qtbot):
+    import numpy as np
+    from PySide6.QtWidgets import QDialog
+
+    from materials_data_studio.modules.xrd.sequential_window import SequentialLeBailWindow
+    from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
+    from materials_data_studio.ui.plot_transfer_dialog import PlotTransferDialog
+
+    host: Any = manager.open_workspace("analysis")
+    graph: Any = manager.open_workspace("graph")
+    window = host.active_widget().open_sequence()
+    assert isinstance(window, SequentialLeBailWindow)
+    qtbot.addWidget(window)
+    window.tabs.setCurrentIndex(1)
+    window.trend_spec = PlotSpec("Condition", "Lattice parameter", [
+        CurveSpec(np.array([1., 2.]), np.array([4., 3.]), "Synthetic series")
+    ])
+    invocations = []
+
+    def choose(dialog):
+        assert dialog.parent() is window
+        assert dialog.mode.findData("traces") >= 0
+        dialog.mode.setCurrentIndex(dialog.mode.findData("graph"))
+        invocations.append(dialog.target.currentIndex())
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(PlotTransferDialog, "exec", choose)
+    assert graph.editor is None
+    window.send_graph()
+    assert invocations == [0]
+    assert manager.live("graph") == [graph]
+    assert len(graph.editor.document.current.graphs) == 1

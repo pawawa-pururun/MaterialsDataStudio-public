@@ -166,6 +166,7 @@ def test_reviewed_reference_digest_is_required_before_assembly(tmp_path, monkeyp
     monkeypatch.setattr(releases, "ROOT", tmp_path)
     monkeypatch.setattr(releases, "identity", lambda: ("0.14.7", "synthetic"))
     monkeypatch.setattr(releases, "policy", dict)
+    monkeypatch.setattr("scripts.restore_reference_assets.ROOT", tmp_path)
     monkeypatch.setattr(releases, "validate_feed", lambda *_a: pytest.fail("No assembly after digest mismatch"))
     with pytest.raises(ValueError, match="reviewed source manifest"):
         releases.assemble()
@@ -238,7 +239,7 @@ def test_macos_release_scans_the_private_archive_and_omits_it_from_release_asset
         releases.checked_assets(("macos",), build_files=build_files)
     build_files[audit_name] = reviewed_digest
     result = releases.checked_assets(("macos",), build_files=build_files)
-    assert set(result) == {dmg, "release-manifest.json", "SHA256SUMS"}
+    assert set(result) == {dmg, "release-manifest.json"}
 
 
 def test_private_history_root_is_rejected(monkeypatch):
@@ -433,8 +434,74 @@ def test_release_reuses_only_successful_ci_for_the_exact_tree(monkeypatch):
     assert not ci_test_plan.tag_has_pr_evidence(repository)
     evidence[0] = "tag-tree"
     assert ci_test_plan.tag_has_pr_evidence(repository)
+    run["pull_requests"] = []
+    assert ci_test_plan.tag_has_pr_evidence(repository)
     jobs[-1]["conclusion"] = "failure"
     assert not ci_test_plan.tag_has_pr_evidence(repository)
+
+
+def test_private_builder_requires_an_api_verified_artifact(tmp_path, monkeypatch):
+    builder, repository = "owner/builder", "owner/public"
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "policy", lambda: {"repository_id": 8, "private_builder": builder})
+    monkeypatch.setattr(releases, "desktop_package_names", lambda _: {})
+    folder = tmp_path / "release_assets"
+    folder.mkdir()
+    files = ("signature.json", "releases.win.json", "MaterialsDataStudio-v1.0.0-Setup.exe",
+             "MaterialsDataStudio-v1.0.0-Setup.exe.sha256", "MaterialsDataStudio-1.0.0-full.nupkg",
+             "MaterialsDataStudio-v1.0.0-CorrespondingSources.zip")
+    for name in files:
+        (folder / name).write_text("synthetic", encoding="utf-8")
+    record = {"repository_id": 8, "build_repository": builder, "build_repository_id": 9,
+              "run_id": 12, "source_commit": "test-commit",
+              "files": {name: releases.digest(folder / name) for name in files}}
+    content = json.dumps(record).encode()
+    (folder / "build-record.json").write_bytes(content)
+    artifact = folder / "ci.zip"
+    with zipfile.ZipFile(artifact, "w") as archive:
+        archive.writestr("build-record.json", content)
+    metadata = {"private": True, "id": 9, "full_name": builder}
+    responses = {
+        f"repos/{builder}": metadata,
+        f"repos/{builder}/actions/runs/12/artifacts": {"artifacts": [
+            {"name": "private-release-build", "expired": False, "digest": "sha256:" + releases.digest(artifact)},
+        ]},
+        f"repos/{builder}/actions/runs/12": {"conclusion": "success", "event": "workflow_dispatch",
+                                           "head_branch": "main", "head_sha": "test-commit", "repository": {"id": 9},
+                                           "path": ".github/workflows/release.yml"},
+    }
+    monkeypatch.setattr(releases, "api", lambda route: responses[route])
+    with pytest.raises(ValueError, match="pinned private builder ID"):
+        releases.verify_build_record(repository, "test-commit", "1.0.0", ())
+    assert releases.verify_build_record(repository, "test-commit", "1.0.0", (),
+                                        builder_id=9, build_archive=artifact) == record["files"]
+    metadata["private"] = False
+    with pytest.raises(ValueError, match="visibility changed"):
+        releases.verify_build_record(repository, "test-commit", "1.0.0", (), builder_id=9, build_archive=artifact)
+
+
+def test_public_draft_without_private_builder_stops_before_upload(monkeypatch):
+    monkeypatch.setattr(releases, "policy", dict)
+    monkeypatch.setattr(releases, "release_context", lambda: (
+        {"private": False, "full_name": "owner/public"}, "1.0.0", "test-commit", [], None,
+    ))
+    monkeypatch.setattr(releases, "api", lambda *_args, **_kw: pytest.fail("Unexpected remote mutation"))
+    with pytest.raises(ValueError, match="separate private builder"):
+        releases.draft()
+
+
+def test_builder_push_rejects_an_unpinned_destination(monkeypatch):
+    monkeypatch.setattr(guard, "config", lambda: {
+        "repository": "owner/public", "repository_id": 8, "allow_public_repository": True,
+        "private_builder": "owner/builder", "version": "1.0.0",
+    })
+    monkeypatch.setattr(guard, "git", lambda *args: "" if args[0] == "status" else "test-commit")
+    monkeypatch.delenv("MDS_RELEASE_BUILDER_ID", raising=False)
+    responses = {"repos/owner/public": {"id": 8, "full_name": "owner/public", "private": False},
+                 "repos/owner/builder": {"id": 9, "full_name": "owner/builder", "private": True}}
+    monkeypatch.setattr(guard.subprocess, "check_output", lambda args, **_: json.dumps(responses[args[2]]))
+    with pytest.raises(ValueError, match="pinned private builder"):
+        guard.check_push("builder", "https://github.com/owner/builder.git")
 
 
 @pytest.mark.parametrize("desktop", [(), ("linux",), ("macos",), ("linux", "macos")])

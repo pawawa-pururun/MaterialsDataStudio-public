@@ -14,7 +14,7 @@ Windows 11 x64 / Windows 10 x64。ユーザー単位でインストールしま�
 3. 次の版へは新しいSetupを実行して更新します。パッケージの識別子は維持され、インストーラ導入済みの環境を更新できます。
    設定・セッション・任意の参照DBはアプリ本体と分離して保持します。
 
-現在のインストーラは未署名です。`SHA256SUMS` でファイルのSHA-256を照合できますが、hashだけで発行者の署名を確認できるわけではありません。
+現在のインストーラは未署名です。`release-manifest.json` でファイルのSHA-256を照合できますが、hashだけで発行者の署名を確認できるわけではありません。
 Windowsの警告を発行者の証明として扱わないでください。従来のportable ZIPフォルダはSetupで自動削除しません。
 インストール先を切り替える前に作業を保存してください。
 
@@ -23,7 +23,7 @@ Windowsの警告を発行者の証明として扱わないでください。従�
 対象はmacOS 15以降のApple Silicon搭載Macです。macOS版を含むReleaseには
 `MaterialsDataStudio-v<version>-macos-arm64.dmg` が掲載されます。
 
-1. [Releaseページ](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest)からDMGと `SHA256SUMS` を取得します。ターミナルで `shasum -a 256` に続けてDMGのパスを指定し、表示された値を照合します。
+1. [Releaseページ](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest)からDMGと `release-manifest.json` を取得します。ターミナルで `shasum -a 256` に続けてDMGのパスを指定し、表示された値を照合します。
 2. DMGを開き、**Materials Data Studio.app** を **アプリケーション** にコピーします。
 3. コピーしたアプリを開きます。macOS版はDeveloper ID署名とAppleの公証なしで配布します。開発元を確認できず起動が止まった場合は、入手元とチェックサムを確認したうえで、**システム設定 → プライバシーとセキュリティ → このまま開く** からアプリ単位で許可します。管理下のMacではこの操作が制限される場合があります。 [Appleサポート](https://support.apple.com/ja-jp/102445)
 
@@ -63,11 +63,11 @@ MDSのタスクバーアイコンを右クリックすると、材料解析・Gr
 | MPのDB | 配布は保留中。適法に入手したローカル索引のみ利用 |
 | `...Manuals.zip` | 日英のオフラインHTMLマニュアル |
 | `...ApplicationSource.zip` / `...CorrespondingSources.zip` | MDS本体と外部ライブラリの対応ソース |
-| `SHA256SUMS` | ReleaseファイルのSHA-256一覧 |
+| `release-manifest.json` | ReleaseファイルのSHA-256一覧 |
 | `...full.nupkg` / `releases.win.json` | 開発者・将来のupdater用。通常の導入には使いません |
 
 例：`Get-FileHash -Algorithm SHA256 .\MaterialsDataStudio-v0.16.1-Setup.exe`。
-表示された値を `SHA256SUMS` の該当行と比較します。
+表示された値を `release-manifest.json` 内の該当ファイルの `sha256`と比較します。
 
 ## ソフト内での更新
 

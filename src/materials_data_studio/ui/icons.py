@@ -49,12 +49,13 @@ def toolbar_icon(name: str, theme: str) -> QIcon:
 
 
 class _LineIcon(QIconEngine):
-    def __init__(self, paths: tuple[tuple[tuple[float, float], ...], ...]) -> None:
+    def __init__(self, paths: tuple[tuple[tuple[float, float], ...], ...], tone: str) -> None:
         super().__init__()
         self.paths = paths
+        self.tone = tone
 
     def clone(self):
-        return _LineIcon(self.paths)
+        return _LineIcon(self.paths, self.tone)
 
     def paint(self, painter: QPainter, rect: QRect, mode: QIcon.Mode, state: QIcon.State) -> None:
         from materials_data_studio.ui.theme import DARK, LIGHT, current_theme
@@ -65,7 +66,7 @@ class _LineIcon(QIconEngine):
         painter.translate(rect.topLeft())
         scale = min(rect.width(), rect.height()) / 16
         painter.scale(scale, scale)
-        color = QColor(tokens.text_muted)
+        color = QColor(getattr(tokens, self.tone))
         if mode == QIcon.Mode.Disabled:
             color.setAlphaF(.45)
         pen = QPen(color, 1.35)
@@ -96,6 +97,16 @@ _INTERFACE_ICONS = {
     "palette": (((6, 13), (3.4, 11.8), (2, 9.4), (2, 6.4), (4.2, 3.4), (7.7, 2),
                  (11.5, 2.8), (14, 5.7), (13.8, 8.1), (11.5, 9.1), (9, 9.1), (8, 10.5), (8.4, 12.4), (6, 13)),
                 ((4.6, 7.5), (4.6, 7.8)), ((6.7, 5.2), (6.7, 5.5)), ((10.3, 5.4), (10.3, 5.7))),
+    "status_circle": (((8, 4), (10.8, 5.2), (12, 8), (10.8, 10.8),
+                       (8, 12), (5.2, 10.8), (4, 8), (5.2, 5.2), (8, 4)),),
+    "status_check": (((2.5, 8.5), (6, 12), (13.5, 4.5)),),
+    "status_warning": (((8, 2.5), (14, 13), (2, 13), (8, 2.5)), ((8, 6), (8, 8.5)), ((8, 10.5), (8, 10.8))),
+    "status_cross": (((4, 4), (12, 12)), ((4, 12), (12, 4))),
+    "status_running": (((5, 3), (13, 8), (5, 13), (5, 3)),),
+    "status_cancelled": (((4, 4), (12, 4), (12, 12), (4, 12), (4, 4)),),
+    "status_skipped": (((3, 4), (10, 8), (3, 12), (3, 4)), ((13, 4), (13, 12))),
+    "status_stale": (((12, 5), (10, 3.5), (6, 3.5), (3, 6), (3, 10), (6, 12.5), (10, 12.5), (13, 10)),
+                     ((12, 2), (12, 6), (8, 6))),
     "collapse": (((3, 10), (8, 5), (13, 10)),),
     "expand": (((3, 6), (8, 11), (13, 6)),),
     "document": (((4, 2), (9, 2), (13, 6), (13, 14), (4, 14), (4, 2)), ((9, 2), (9, 6), (13, 6))),
@@ -111,6 +122,6 @@ _INTERFACE_ICONS = {
 
 
 @lru_cache(maxsize=len(_INTERFACE_ICONS))
-def interface_icon(name: str) -> QIcon:
+def interface_icon(name: str, *, tone: str = "text_muted") -> QIcon:
     """Theme-aware line icons for compact interface actions."""
-    return QIcon(_LineIcon(_INTERFACE_ICONS[name]))
+    return QIcon(_LineIcon(_INTERFACE_ICONS[name], tone))

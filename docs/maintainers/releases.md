@@ -36,7 +36,7 @@ that the generic Latest release links open the new version.
 
 A release is assembled and verified as a draft. It includes Setup, the full
 `.nupkg`, `releases.win.json`, corresponding library source, MDS source, standalone
-bilingual HTML manuals, optional COD/MP ZIPs, attribution, manifest and SHA256SUMS.
+bilingual HTML manuals, COD and attribution. Release asset hashes are listed in `release-manifest.json`. Keep the CI checksum files and local SHA256SUMS for verification.
 Do not publish a draft with missing sources or a feed pointing to absent packages.
 
 ### Include Linux and macOS packages
@@ -64,9 +64,26 @@ and build record stay in the private review process.
 3. Run `python -m scripts.publish_release draft --desktop linux`. It includes the macOS DMG by default, adds Linux when requested, and checks the mounted Mac payload with the local privacy policy before upload. It also assembles the sources and manuals and verifies the draft’s asset digests.
 4. After separate authorization for public visibility and distribution, run `python -m scripts.publish_release promote --desktop linux --manifest-sha256` with the approved digest and the same CI build files, including the private audit archive. Recheck the Windows feed anonymously.
 
-This initial-draft workflow requires private visibility. Subsequent builds
-while the distribution repository is public need an approved private build
-location for artifact review before upload.
+### Build after the distribution repository becomes public
+
+Create a dedicated **private** repository named `tanabe0719/MaterialsDataStudio-release-build`.
+Record its numeric repository ID outside Git and set the builder repository's Actions variable
+`MDS_RELEASE_BUILDER_ID` to that ID. Use the clean distribution history as its only input.
+Start from a clean checkout of the approved distribution repository. Fast-forward the builder's
+`main` to the **exact** approved version-tag commit, and copy only that version tag.
+Set `MDS_RELEASE_BUILDER_ID` locally too. The pre-push hook accepts the builder's HTTPS
+remote only for an exact tagged source transfer after it verifies the private repository ID.
+Dispatch **Desktop release build** from the builder's `main`. It checks the ID and visibility
+of both repositories, the tag, and reachability from the public `main`.
+Keep the builder's workflow logs and artifacts private.
+
+Download the original artifact ZIP (the Actions artifact download rather than the extracted
+folder), retain it, and place its verified files in `release_assets` of the canonical tagged checkout.
+Run `python -m scripts.publish_release draft --desktop linux --builder-id ID --build-archive PATH`.
+The tool verifies the ZIP against GitHub, binds the build record to the ZIP and tag,
+scans the selected assets and only creates a draft. Save the audited manifest digest.
+With separate publication approval, use `promote` with the same builder arguments and
+`--manifest-sha256`. Retain the CI artifact until promotion completes.
 
 The full-package HTTPS feed is now used by v0.15.0 installed Windows copies. Startup checks respect opt-out. Download and apply require consent; auto-apply-on-startup stays disabled. A separate process handles bounded network operations; apply is armed in the GUI process only after all document confirmations and idle checks. Downloads are pinned to the exact version tag, rechecked against that feed and validated by the SDK. Embed bilingual NotesMarkdown in every new feed using --releaseNotes. Never embed a PAT. Source/portable copies need Setup, and pre-0.15.0 users must first upgrade manually.
 
@@ -103,7 +120,7 @@ CI利用制限時もローカル検査を行いますが、PRは未マージで�
 公開用検査は日英READMEの版がアプリの版と一致することを確認します。公開後はREADMEの最新版リンクが新しい版を開くことを確認します。
 
 Setup、full `.nupkg`、`releases.win.json`、ライブラリ対応ソース、MDSソース、日英HTMLマニュアル、
-任意のCOD/MP、帰属表示、manifestとSHA256SUMSをdraftで検証してから掲載します。
+CODと帰属表示をドラフトで検証してから掲載します。Releaseに掲載する配布物のSHA-256は `release-manifest.json` に集約し、個別のチェックサムとSHA256SUMSはビルド・監査用に保持します。
 ソース不足や存在しないパッケージを参照したfeedを公開しません。
 
 ### Linux版とmacOS版を含める
@@ -127,7 +144,22 @@ Setup、full `.nupkg`、`releases.win.json`、ライブラリ対応ソース、M
 3. `python -m scripts.publish_release draft --desktop linux` でmacOS版と指定したLinux版、ソース、マニュアルを用意します。DMGの中身を含むローカル検査を通過した配布物をアップロードし、GitHubでもハッシュを照合します。
 4. public化と正式配布の別途承認後、`python -m scripts.publish_release promote --desktop linux --manifest-sha256` に審査済みのハッシュを指定します。監査用アーカイブを含め、審査時と同じCIビルド成果物を使います。公開後はWindows更新フィードを匿名で再確認します。
 
-初回ビルドとドラフト作成にはprivate状態が必要です。配布先がpublicになった後の新しいビルドは、審査前の配布物を扱えるprivateのビルド環境を用意します。
+### 配布先をPublicにした後のビルド
+
+公式ビルド専用の **Private** リポジトリ `tanabe0719/MaterialsDataStudio-release-build` を作ります。
+その数値IDをGitの外で記録し、同じ値をビルド先のActions変数 `MDS_RELEASE_BUILDER_ID` に設定します。
+回収済みの公開用履歴だけを使い、ビルド先の `main` を承認済みの公開用タグと同一のコミットへ
+fast-forwardして、そのバージョンタグだけを送ります。ローカル環境変数にも
+`MDS_RELEASE_BUILDER_ID` を設定します。pre-pushフックは、IDを照合できたPrivateの
+ビルド先HTTPSリモートに限り、公開用タグと同一のソース転送を許可します。ビルド先の `main` から
+**Desktop release build** を実行します。CIは両リポジトリのID・可視性、両方のタグの一致、
+公開用mainから辿れるコミットかを照合します。ビルド先のログ・成果物はPrivateに保ちます。
+
+Actionsから元の成果物ZIPを保管し、正規のタグの作業コピーの `release_assets` に展開します。
+`python -m scripts.publish_release draft --desktop linux --builder-id ID --build-archive PATH` で
+GitHub上のビルド成果物、元ZIP、ビルド記録、タグを照合し、機密情報を検査してドラフトを作成します。
+正式配布が別途承認されたら、同じビルド指定と審査済みの `--manifest-sha256` を付けて
+`promote` を実行します。公開が完了するまでは元のCI成果物を保持してください。
 
 v0.15.0のWindows導入版はHTTPSのfull feedで更新します。起動時確認は無効化設定を尊重し、取得・適用には確認を挟みます。ネットワークは別プロセスで処理し、適用指示は全保存確認・実行中ジョブの確認後にGUIプロセスから行います。取得先は版付きtagへ固定して再検査し、SDKでhashを検証します。--releaseNotesで新しいfeedに日英NotesMarkdownを埋め込みます。PATは埋め込まず、起動時の自動適用は無効のままです。ソース版・portable版および0.15.0より前の版の初回更新はSetupを使います。
 

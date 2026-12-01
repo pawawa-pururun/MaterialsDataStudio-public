@@ -56,6 +56,9 @@ class XrdModule:
             }
             self._state["peak_fitting"] = self.widget.peak_fitting_state()
             self._state["phase_search"] = self.widget.phase_search_state()
+            sequence = self.widget.sequence_state()
+            if sequence:
+                self._state["sequential_le_bail"] = sequence
         return dict(self._state)
 
     def restore_state(self, state: dict[str, Any]) -> None:
@@ -108,6 +111,7 @@ class XrdModule:
                 peak_fitting if isinstance(peak_fitting, dict) else {}
             )
             self.widget.restore_phase_search_state(state.get("phase_search", {}))
+            self.widget.restore_sequence_state(state.get("sequential_le_bail", {}))
             self.widget.refresh()
 
     def supported_extensions(self) -> tuple[str, ...]:

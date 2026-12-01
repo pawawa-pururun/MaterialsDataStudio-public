@@ -87,6 +87,8 @@ class FitConfiguration:
     le_bail_tolerance: float = 1.0e-5
     radiation: str = "Custom"
     alpha2_ratio: float = 0.5
+    max_evaluations: int | None = None
+    group_intensity_seeds: dict[tuple[tuple[int, int, int], ...], float] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -107,6 +109,7 @@ class FitStatistics:
     reduced_chi_square: float | None
     evaluations: int
     cycles: int = 0
+    le_bail_converged: bool | None = None
 
 
 @dataclass(slots=True)

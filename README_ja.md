@@ -19,7 +19,7 @@ v0.17.4ではmacOS 15以降のApple Silicon向けDMGを追加します。Develop
 2. MDSを終了してSetupを実行し、スタートメニューの **Materials Data Studio** を開きます。
 3. インストーラ導入済みの環境では、新しい版のSetupで更新できます。保存済みセッション・設定・外部DBは保持されます。実行PCにPythonや.NETは不要です。
 
-現在のインストーラは**未署名**です。Releaseの `SHA256SUMS` でSHA-256を照合できます。
+現在のインストーラは**未署名**です。Releaseの `release-manifest.json` でSHA-256を照合できます。
 GitHubの **Source code** と `.nupkg` は通常のインストーラではありません。
 従来のportable ZIP利用者は、Setupで一度インストールしてください。古いportableフォルダは自動削除しません。
 [詳しい導入手順](docs/installation_ja.md)。
