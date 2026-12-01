@@ -1,17 +1,24 @@
 name: CI
 on:
   pull_request:
+  schedule:
+    - cron: '30 2 * * 1'
+  workflow_dispatch:
   workflow_call:
     inputs:
       commit:
         description: Exact main commit selected for formal distribution
         required: true
         type: string
+      verified_pr_tree:
+        description: The exact release tree has successful required PR CI evidence
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.commit || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   publication:
     runs-on: ubuntu-24.04
@@ -66,13 +73,32 @@ jobs:
       - run: rustup toolchain install 1.95.0-x86_64-pc-windows-gnu --profile minimal
       - run: uv sync --frozen --extra dev --extra mcp
       - run: uv run python scripts/build_native_xrd.py
-      - run: uv run pytest --cov=materials_data_studio --cov-report=term-missing --cov-fail-under=80 --maxfail=1 -q
+      - id: suite
+        run: uv run --no-sync python -m scripts.ci_test_plan windows "${{ matrix.python }}"
         env:
           QT_QPA_PLATFORM: offscreen
           MDS_REQUIRE_NATIVE_XRD: "1"
+          MDS_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MDS_RELEASE_PR_VERIFIED: ${{ inputs.verified_pr_tree }}
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
       - run: uv run pyright
-        if: matrix.python == '3.12'
+        if: matrix.python == '3.12' && steps.suite.outputs.typing == 'true'
       - run: uv run pyright --project pyright-tests.json
-        if: matrix.python == '3.12'
+        if: matrix.python == '3.12' && steps.suite.outputs.typing == 'true'
       - run: uv run python scripts/check_visual_performance.py
-        if: matrix.python == '3.12'
+        if: matrix.python == '3.12' && steps.suite.outputs.visual == 'true'
+      - name: Record the tested PR tree
+        if: github.event_name == 'pull_request' && matrix.python == '3.12'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .test-tmp/ci-proof | Out-Null
+          git rev-parse "HEAD^{tree}" | Set-Content -Encoding ascii .test-tmp/ci-proof/tree.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the tested tree.' }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: github.event_name == 'pull_request' && matrix.python == '3.12'
+        with:
+          name: tested-pr-tree-${{ github.run_attempt }}
+          path: .test-tmp/ci-proof/tree.txt
+          if-no-files-found: error
+          retention-days: 30

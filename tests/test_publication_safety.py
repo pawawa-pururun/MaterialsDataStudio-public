@@ -7,16 +7,19 @@ import json
 import subprocess
 import tarfile
 import zipfile
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image, UnidentifiedImageError
 from PIL.PngImagePlugin import MAX_TEXT_CHUNK, PngInfo
+from scripts import ci_test_plan
 from scripts import prepare_reference_notices as notices
 from scripts import publication_check as guard
 from scripts import publish_release as releases
 from scripts import validate_publication as validation
 from scripts.ci_package_targets import package_targets
+from scripts.ci_test_plan import plan
 from scripts.collect_licenses import legal_name
 from scripts.publication_privacy import PrivacyAudit, git_scan
 from scripts.verify_local_package import verify_frozen_application
@@ -394,6 +397,44 @@ def test_package_selection_keeps_windows_only_changes_separate():
     assert package_targets(["docs/user_manual.md"]) == set()
     assert package_targets(["packaging/macos_entitlements.plist", "src/materials_data_studio/integrations/linux_files.py"]) == {"linux", "macos"}
     assert package_targets(["src/materials_data_studio/modules/xrd/native_xrd.rs"]) == {"linux", "macos", "windows"}
+    assert package_targets([".github/workflows/ci.yml"]) == set()
+    assert package_targets([".github/workflows/release.yml"]) == {"linux", "macos", "windows"}
+
+
+def test_ci_plan_classifies_only_known_low_impact_changes():
+    assert plan(["README.md", "docs/user_manual.md"]) == ("docs", set())
+    assert plan(["README.md", "src/materials_data_studio/modules/xrd/cache.py"]) == ("focused", {"xrd"})
+    assert plan(["src/materials_data_studio/plotting/backend.py", "tests/ppms/test_session.py"]) == (
+        "focused", {"plotting", "ppms"},
+    )
+    assert plan(["uv.lock", "tests/xrd/test_parser.py"]) == ("full", set())
+    assert plan(["src/materials_data_studio/app.py"]) == ("full", set())
+
+
+def test_release_reuses_only_successful_ci_for_the_exact_tree(monkeypatch):
+    repository = "owner/project"
+    owner = {"full_name": repository}
+    pr = {"number": 12, "merged_at": "synthetic", "merge_commit_sha": "merged", "base": {"ref": "main"},
+          "head": {"sha": "head", "repo": owner}}
+    run = {"id": 34, "run_attempt": 2, "head_sha": "head", "head_repository": owner, "event": "pull_request",
+           "conclusion": "success", "path": ".github/workflows/ci.yml", "pull_requests": [{"number": 12}]}
+    jobs = [{"name": name, "conclusion": "success"} for name in ("publication", "test (3.12)", "test (3.14)")]
+    responses = {"commits/merged/pulls": [pr], "actions/runs/34/attempts/2/jobs": {"jobs": jobs},
+                 "actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=head": {"workflow_runs": [run]}}
+    monkeypatch.setattr(ci_test_plan, "git", lambda *args: "merged" if args[-1] == "HEAD" else "tag-tree")
+    monkeypatch.setattr(ci_test_plan, "api", lambda _repository, route: responses[route])
+    evidence = ["wrong-tree"]
+
+    def download(args, **_kwargs):
+        assert "tested-pr-tree-2" in args
+        (Path(args[-1]) / "tree.txt").write_text(evidence[0], encoding="ascii")
+
+    monkeypatch.setattr(ci_test_plan.subprocess, "run", download)
+    assert not ci_test_plan.tag_has_pr_evidence(repository)
+    evidence[0] = "tag-tree"
+    assert ci_test_plan.tag_has_pr_evidence(repository)
+    jobs[-1]["conclusion"] = "failure"
+    assert not ci_test_plan.tag_has_pr_evidence(repository)
 
 
 @pytest.mark.parametrize("desktop", [(), ("linux",), ("macos",), ("linux", "macos")])

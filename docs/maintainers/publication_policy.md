@@ -84,17 +84,17 @@
     require successful CI on the exact release source, build official Windows
    artifacts in GitHub Actions, and verify the draft assets.
 
-    On pull requests, the Windows CI jobs run the full suites for Python 3.12
-    and 3.14 with the 80% coverage gate and Rust XRD. The shared Linux job
-    runs publication checks, Gitleaks, lint and manual generation once.
-    Windows 3.12 runs typing and visual and performance baselines once.
-    Native CI adds full Linux tests and 80% coverage on Python 3.14, plus Apple
-    Silicon Cocoa and desktop smoke tests. Linux and macOS also check plot
-    reproducibility and Rust XRD. Manual Native CI can run the full suite on
-    any of the three platforms.
+    PRs always run publication and safety checks. Windows 3.12 adds targeted
+    regressions for classified application changes. Windows 3.14 and Linux
+    focus on compatibility. Unclassified changes, CI, and dependency changes
+    run the full suite and require 80% coverage. The full suites are also
+    available on schedule and on demand. Plotting changes and full suites run
+    the visual and performance baselines. macOS retains native Cocoa checks.
 
-    Main-branch pushes run lightweight publication checks. Formal releases run
-    the same Windows CI matrix on the exact commit selected by the version tag.
+    Main-branch pushes run lightweight publication checks. A tagged release
+    can use focused tests only after matching the exact tested PR tree and
+    both successful Windows jobs. Missing or expired evidence requires a full
+    tagged suite. Build verified desktop packages in parallel.
 
 The release audit scans the members of corresponding-source archives. For an
 unreadable image or malformed archive in an upstream test directory, it scans the
@@ -118,12 +118,11 @@ SHA-256. Application images still require their normal image and provenance chec
 13. 「実装して」「pushして」は通常、開発ブランチへの保存またはPR作成までとし、Release公開の許可と解釈しない。「正式配布して」「Releasesを更新して」の明示指示後に公開する。公開用mainはPRと、最新baseに対するGitHub Actionsの `test (3.12)`・`test (3.14)` 成功を必須とする。直接push・保護の回避は認めない。個人開発のため他者のレビュー承認は必須にしない。CIの利用制限時もローカル検査を行うが、PRは未マージで保持し、CI必須条件を緩めない。開発中は安定版Release・更新feedを維持する。正式配布前には配布対象ソースのCI成功を確認し、GitHub ActionsでWindows版をビルドしてdraft配布物を検証する。
 
 
-    PRではWindowsのPython 3.12・3.14で全テストとカバレッジ80%を必須とする。
-    両方のWindowsジョブでRust XRDを検証する。Linuxの共通ジョブでは公開履歴・Gitleaks・Lint・
-    マニュアル生成を1回実行し、型・描画・性能の検査はWindowsのPython 3.12で行う。Native CIではLinuxのPython 3.14で全テストとカバレッジ80%、
-    Apple Silicon macOSでCocoaとデスクトップのスモークテストを実行する。
-    LinuxとmacOSでも作図の再現性とRust XRDを検証する。Native CIの手動実行では
-    3 OSのいずれかで全テストを実行できる。
+    PRでは全プロファイルで機密情報・安全性の検査を行う。分類できるソース変更ではWindowsのPython 3.12で関連する回帰テストを追加し、
+    3.14とLinuxでは互換性を重点的に確認する。分類不能・CI・依存関係などの変更は全件テストとカバレッジ80%を適用する。
+    全件テストは定期実行と手動実行でも利用できる。作図の変更時と全件テスト時に描画・性能の基準を確認する。
+    macOSはCocoaの起動検査を維持する。
 
-    通常のmainマージ後は軽量な公開用検査を行い、正式配布時はタグが指すコミットで
-    WindowsのPython 3.12・3.14のフルCIを実行する。
+    mainマージ後は軽量な公開用検査を行う。正式配布のタグとPRで検証したツリーが一致し、
+    両方のWindows CI成功を確認できるときはタグ側を重点検査にする。証跡がない場合は全件検査を行う。
+    タグの検査が成功してから、対象OSの公式パッケージを並列に作成する。

@@ -4,9 +4,9 @@
 
 XRD・MPMS・PPMSの測定データを読み込み、比較・解析し、独立したGraph Editorで発表・論文用の図を作るデスクトップアプリです。
 
-**現行版：0.17.3 · Windows 11/10 x64・Linux x86_64対応。**
+**現行版：0.17.4 · Windows 11/10 x64・Linux x86_64・macOS 15以降のApple Silicon対応。**
 
-v0.17.3では、監査済みのソースからWindows・Linux版の配布を従来のReleasesのURLで再開します。Windowsのインストーラ導入版では、アプリ内で最新版を確認できます。Graph Editorでは測定ファイルや読み込み済みのWaveからテンプレートで図を作成でき、ソース版からはオプションの [Graph Editor MCPサーバー](docs/graph_mcp/README_ja.md) を利用できます。
+v0.17.4ではmacOS 15以降のApple Silicon向けDMGを追加します。Developer ID署名・Appleの公証なしで配布します。Windowsのインストーラ導入版では、アプリ内で最新版を確認できます。Graph Editorでは測定ファイルや読み込み済みのWaveからテンプレートで図を作成でき、ソース版からはオプションの [Graph Editor MCPサーバー](docs/graph_mcp/README_ja.md) を利用できます。
 
 この版で新しく保存するセッションは、新形式に対応するv0.15.2以降の版で開いてください。
 旧版でも作業を続ける場合は、元ファイルを別に保管してください。

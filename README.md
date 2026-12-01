@@ -5,9 +5,9 @@
 A desktop application for importing, comparing and analyzing XRD, MPMS
 and PPMS measurements, and preparing publication figures in an independent Graph Editor.
 
-**Current version: 0.17.3 · Windows 11/10 x64 and Linux x86_64.**
+**Current version: 0.17.4 · Windows 11/10 x64, Linux x86_64, and macOS 15+ on Apple Silicon.**
 
-Version 0.17.3 resumes Windows and Linux distribution from the audited source history at the existing Releases address. Windows installations can check for the new version in the app. Graph Editor includes templates for creating editable figures from measurements or existing waves, and the source checkout provides an optional [Graph Editor MCP server](docs/graph_mcp/README.md).
+Version 0.17.4 adds an Apple Silicon DMG for macOS 15 and later. The DMG is distributed without a Developer ID signature or Apple notarization. Windows installations can check for the new version in the app. Graph Editor includes templates for creating editable figures from measurements or existing waves, and the source checkout provides an optional [Graph Editor MCP server](docs/graph_mcp/README.md).
 
 Newly saved sessions require v0.15.2 or another version supporting the newer
 session format; keep an original copy when continuing to use an older version.

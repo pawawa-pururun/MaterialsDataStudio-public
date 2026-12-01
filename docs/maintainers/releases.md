@@ -4,17 +4,20 @@
 
 The publication repository uses the existing `MaterialsDataStudio` Velopack
 package id, `win` channel and Windows x64 runtime. This preserves the manual
-installer upgrade path. The first release from the reconstructed history is
-v0.17.3. Subsequent published binary changes need a higher version.
+installer upgrade path. v0.17.3 was staged as a private draft from the
+reconstructed history. v0.17.4 adds the macOS package to release preparation.
+Subsequent published binary changes need a higher version.
 Same-version replacement tools from the private development process are not exported.
 
-PRs run the full source, test and publication checks on Python 3.12 and 3.14.
+PRs require publication and safety checks, with test scope selected from the affected files.
 An ordinary main merge runs lightweight publication checks. For official distribution,
 dispatch Desktop release build from private main with the exact version tag
 (`gh workflow run release.yml --ref main -f version_tag=vX.Y.Z`).
-The workflow resolves the tag to a commit on main, runs the full Python matrix
-on that commit, and builds the Windows installer and update package from the same commit
-after both jobs succeed. Its private build artifact is ready for local review.
+The workflow resolves the tag to a commit on main and checks for a successful
+PR run that tested the exact same Git tree. It uses focused tests when that
+evidence is available and full tests otherwise. The Windows, macOS and selected
+Linux jobs then build in parallel from the tagged commit. The private artifact
+combines the audited build inputs for review.
 If Actions is unavailable, retain the local validation
 results and defer distribution until the hosted build succeeds.
 
@@ -42,11 +45,11 @@ In the approved publication repository, open **Actions → Desktop release build
 workflow**. Select `main` and enter the new `vX.Y.Z` tag matching
 `packaging/publication.json` in `version_tag`.
 The Apple Silicon DMG is built for every new version. Enable `build_linux`
-to also include the Linux x86_64 archive. macOS distribution uses no Developer ID
+to include the Linux x86_64 archive (on by default). macOS distribution uses no Developer ID
 signature or Apple notarization. The app bundle uses the local ad hoc signature
 required to run on Apple Silicon.
 
-After the full tagged Windows suites pass on Python 3.12 and 3.14, Actions builds
+After the tagged Windows checks pass on Python 3.12 and 3.14, Actions builds
 and verifies the desktop packages on their respective platforms. The macOS job
 mounts the finished DMG, verifies the bundle and exercises the packaged app in
 offscreen and Cocoa modes. The private CI artifact also contains an archive of
@@ -80,13 +83,14 @@ No automatic historical cleanup is allowed unless those checks succeed.
 ## 日本語
 
 Velopackの既存package id `MaterialsDataStudio`、channel `win`、Windows x64を維持します。
-再構築した履歴からの初回配布はv0.17.3です。それ以降の配布バイナリ変更では版を上げ、
+再構築した履歴からv0.17.3を非公開ドラフトにし、v0.17.4の配布準備でmacOS版を追加します。配布バイナリを変更する場合は版を上げ、
 私的開発で使っていた同版差替えツールは公開用に移しません。
 
-PRではPython 3.12・3.14でフルCIを実行します。通常のmainマージ後は軽量な公開用検査を実行します。
+PRでは変更範囲に応じてPython 3.12・3.14の検査を実施します。通常のmainマージ後は軽量な公開用検査を実行します。
 正式配布時は `gh workflow run release.yml --ref main -f version_tag=vX.Y.Z` のように、mainからバージョンタグを
 指定して、privateリポジトリで Desktop release build を実行します。ワークフローはタグがmainの履歴上にあることを確認し、
-指しているコミットに対して両方のPythonでフルCIを実行します。両方が成功したコミットからWindowsインストーラと更新パッケージをビルドします。
+同じGitツリーがPRで検証済みならタグ側では重点検査を行い、証跡がなければ全件テストを実行します。
+タグの検査が成功した後、Windows、macOS、選択したLinuxのビルドを並列で行い、配布物を非公開成果物に集約します。
 Actionsを実行できない場合はローカル検査結果を保持し、CIビルドが成功するまで配布を延期します。
 
 「実装して」「pushして」は通常、開発ブランチへの保存またはPR作成までです。
@@ -107,10 +111,10 @@ Setup、full `.nupkg`、`releases.win.json`、ライブラリ対応ソース、M
 配布先に設定されたリポジトリで **Actions → Desktop release build → Run workflow** を開き、
 実行ブランチを `main` にし、`version_tag` に `packaging/publication.json` の版番号と一致する新しい `vX.Y.Z` タグを入力します。
 今後の正式配布用ビルドにはApple Silicon用DMGが含まれます。Linux x86_64版も同梱する場合は
-`build_linux` を有効にします。macOS版はDeveloper ID署名・Appleの公証なしで配布します。
+`build_linux` を有効にします（既定で有効）。macOS版はDeveloper ID署名・Appleの公証なしで配布します。
 アプリ本体にはApple Siliconで動かすためのアドホック署名が入ります。
 
-タグが指すコミットでWindowsのPython 3.12・3.14の全件テストが通過した後、
+タグが指すコミットでWindowsのPython 3.12・3.14の検査が通過した後、
 各OS上でビルド・検証します。macOSでは完成したDMGをマウントし、アプリの署名と
 オフスクリーン・Cocoaでの起動を検査します。マウントした内容はローカルで機密情報検査を
 行うため、CIの非公開成果物にも収録します。ReleaseにはDMGとチェックサム、対応ソース、

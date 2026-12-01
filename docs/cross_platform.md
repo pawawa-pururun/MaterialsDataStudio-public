@@ -147,7 +147,7 @@ uv run python scripts/build_desktop.py --notary-profile your-notarytool-profile
 
 ## CI と配布ビルド
 
-プルリクエストではWindowsのPython 3.12・3.14で全件テストを実行します。Native CIではLinux / Python 3.14の全件テストとApple Silicon macOSの起動・描画テストを実行します。
+プルリクエストではWindowsのPython 3.12・3.14とLinuxで変更範囲に応じたテストを実行します。Apple Silicon macOSでは起動・描画を確認します。共通基盤などの変更時や定期実行では全件テストを行います。
 3 OSともRustライブラリをビルドして検証します。各OSの全件テストは `ci-native.yml` の手動実行でも選択できます。通常のmainマージ後は軽量な公開用検査を行います。
 
 ```sh

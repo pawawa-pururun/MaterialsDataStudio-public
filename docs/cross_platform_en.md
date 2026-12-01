@@ -35,8 +35,7 @@ archive and its checksum are in `release_assets/`.
 
 ## GitHub Actions builds
 
-Native CI (`ci-native.yml`) runs the full Linux suite and Cocoa desktop
-checks on pull requests. For a full suite on any of the three platforms, run
+Native CI (`ci-native.yml`) runs Linux compatibility tests and Cocoa desktop checks on pull requests. The full Linux suite runs for changes with wider impact and on schedule. For a full suite on any of the three platforms, run
 Native CI manually with `platform=linux`, `macos`, or `windows`.
 
 Run **Native desktop packages** (`desktop-packages.yml`) with `platform=linux`
