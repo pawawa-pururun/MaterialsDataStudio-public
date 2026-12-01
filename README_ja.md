@@ -30,7 +30,9 @@ Windowsのインストーラ導入版では、起動時に更新を確認し、�
 
 ## Linux・macOS
 
-[Releases](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest) からLinux x86_64用のアーカイブを取得し、フォルダごと展開して `./MaterialsDataStudio` を起動します。Linux版の更新は、新版のアーカイブを取得して手動で行います。macOS 15以降のApple Siliconでソースから起動する手順は、[ネイティブビルドガイド](docs/cross_platform.md)を参照してください。
+[Releases](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest) からLinux x86_64用のアーカイブを取得し、フォルダごと展開して `./MaterialsDataStudio` を起動します。更新時は新版のアーカイブを取得して展開します。
+
+macOS 15以降のApple Siliconでは、Releasesに掲載された `macos-arm64.dmg` を使います。Developer ID署名・Appleの公証なしで配布します。[macOSの導入・更新手順](docs/installation_ja.md#macos-apple-silicon)を参照してください。
 
 ## 主な作業画面
 

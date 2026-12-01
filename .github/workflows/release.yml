@@ -10,10 +10,6 @@ on:
         description: Include the Linux x86_64 tar.gz
         type: boolean
         default: false
-      build_macos:
-        description: Include the signed and notarized Apple Silicon DMG
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
@@ -69,26 +65,17 @@ jobs:
 
   macos:
     needs: [source, test]
-    if: inputs.build_macos
     uses: ./.github/workflows/desktop-packages.yml
     with:
       platform: macos
       source_ref: ${{ needs.source.outputs.commit }}
-      release_candidate: true
-    secrets:
-      MDS_MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MDS_MAC_CERTIFICATE_P12_BASE64 }}
-      MDS_MAC_CERTIFICATE_PASSWORD: ${{ secrets.MDS_MAC_CERTIFICATE_PASSWORD }}
-      MDS_MAC_SIGN_IDENTITY: ${{ secrets.MDS_MAC_SIGN_IDENTITY }}
-      MDS_MAC_NOTARY_APPLE_ID: ${{ secrets.MDS_MAC_NOTARY_APPLE_ID }}
-      MDS_MAC_NOTARY_TEAM_ID: ${{ secrets.MDS_MAC_NOTARY_TEAM_ID }}
-      MDS_MAC_NOTARY_PASSWORD: ${{ secrets.MDS_MAC_NOTARY_PASSWORD }}
+      release_audit: true
 
   release:
     needs: [source, test, linux, macos]
     if: >-
       !cancelled() && needs.source.result == 'success' && needs.test.result == 'success' &&
-      (!inputs.build_linux || needs.linux.result == 'success') &&
-      (!inputs.build_macos || needs.macos.result == 'success')
+      (!inputs.build_linux || needs.linux.result == 'success') && needs.macos.result == 'success'
     permissions:
       actions: read
       contents: read
@@ -124,12 +111,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-linux-x86_64 --dir release_assets
-      - name: Download the macOS DMG and checksum
-        if: inputs.build_macos
+      - name: Download the macOS DMG, checksum, and private audit archive
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-arm64 --dir release_assets
+        run: |
+          gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-arm64 --dir release_assets
+          if ($LASTEXITCODE -ne 0) { throw 'macOS package download failed.' }
+          gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-audit --dir release_assets
       - name: Record build identity and file digests
         shell: pwsh
         run: |

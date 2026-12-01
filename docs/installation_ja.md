@@ -18,6 +18,18 @@ Windows 11 x64 / Windows 10 x64。ユーザー単位でインストールしま�
 Windowsの警告を発行者の証明として扱わないでください。従来のportable ZIPフォルダはSetupで自動削除しません。
 インストール先を切り替える前に作業を保存してください。
 
+## macOS (Apple Silicon)
+
+対象はmacOS 15以降のApple Silicon搭載Macです。macOS版を含むReleaseには
+`MaterialsDataStudio-v<version>-macos-arm64.dmg` が掲載されます。
+
+1. [Releaseページ](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest)からDMGと `SHA256SUMS` を取得します。ターミナルで `shasum -a 256` に続けてDMGのパスを指定し、表示された値を照合します。
+2. DMGを開き、**Materials Data Studio.app** を **アプリケーション** にコピーします。
+3. コピーしたアプリを開きます。macOS版はDeveloper ID署名とAppleの公証なしで配布します。開発元を確認できず起動が止まった場合は、入手元とチェックサムを確認したうえで、**システム設定 → プライバシーとセキュリティ → このまま開く** からアプリ単位で許可します。管理下のMacではこの操作が制限される場合があります。 [Appleサポート](https://support.apple.com/ja-jp/102445)
+
+更新は手動で行います。作業を保存してMDSを終了し、新しいDMGから
+**アプリケーション** 内のMDSを置き換えてください。
+
 ## MDSの起動
 
 既定ではウェルカム画面が開き、各作業画面と最近使った文書にアクセスできます。
@@ -46,6 +58,7 @@ MDSのタスクバーアイコンを右クリックすると、材料解析・Gr
 | ファイル | 用途 |
 |---|---|
 | `...Setup.exe` | MDSの導入・手動更新 |
+| `...macos-arm64.dmg` | Apple Siliconでの導入・手動更新 |
 | `COD-....zip` | 任意のCOD参照DB |
 | MPのDB | 配布は保留中。適法に入手したローカル索引のみ利用 |
 | `...Manuals.zip` | 日英のオフラインHTMLマニュアル |

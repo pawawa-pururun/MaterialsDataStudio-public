@@ -162,6 +162,7 @@ def test_reviewed_reference_digest_is_required_before_assembly(tmp_path, monkeyp
     (packaging / "reference_assets.json").write_text(json.dumps([{"name": "reference.zip", "size": 7, "digest": "sha256:" + "0" * 64}]))
     monkeypatch.setattr(releases, "ROOT", tmp_path)
     monkeypatch.setattr(releases, "identity", lambda: ("0.14.7", "synthetic"))
+    monkeypatch.setattr(releases, "policy", dict)
     monkeypatch.setattr(releases, "validate_feed", lambda *_a: pytest.fail("No assembly after digest mismatch"))
     with pytest.raises(ValueError, match="reviewed source manifest"):
         releases.assemble()
@@ -175,7 +176,9 @@ def test_release_verifies_selected_native_package_and_checksum(tmp_path, monkeyp
     (tmp_path / "packaging/desktop_targets.json").write_bytes(targets.read_bytes())
     monkeypatch.setattr(releases, "ROOT", tmp_path)
     monkeypatch.setattr(releases, "identity", lambda: (version, "synthetic"))
-    monkeypatch.setattr(releases, "policy", lambda: {"repository": "owner/approved"})
+    monkeypatch.setattr(releases, "policy", lambda: {
+        "repository": "owner/approved", "release_policy": {"required_desktop": ["macos"]},
+    })
     monkeypatch.setattr(releases, "validate_feed", lambda *_args: None)
     folder = tmp_path / "release_assets"
     folder.mkdir()
@@ -194,10 +197,45 @@ def test_release_verifies_selected_native_package_and_checksum(tmp_path, monkeyp
     sums = [f"{item['sha256']}  {item['name']}\n" for item in assets]
     (folder / "SHA256SUMS").write_text("".join(sums) + f"{releases.digest(manifest)}  {manifest.name}\n", encoding="ascii")
     if native_checksum == "valid":
-        assert releases.verify_local(desktop=("linux", "macos"))["assets"] == assets
+        assert releases.verify_local(desktop=("linux",))["assets"] == assets
     else:
         with pytest.raises(ValueError, match=r"checksum pair mismatch: .*macos-arm64\.dmg"):
-            releases.verify_local(desktop=("linux", "macos"))
+            releases.verify_local()
+
+
+def test_macos_release_scans_the_private_archive_and_omits_it_from_release_assets(tmp_path, monkeypatch):
+    version = "0.15.6"
+    dmg = releases.desktop_package_names(version)["macos"]
+    audit_name = dmg + ".audit.tar.gz"
+    folder = tmp_path / "release_assets"
+    folder.mkdir()
+    for name in (dmg, "release-manifest.json", "SHA256SUMS"):
+        (folder / name).write_bytes(b"synthetic")
+    asset = {"name": dmg, "bytes": (folder / dmg).stat().st_size, "sha256": releases.digest(folder / dmg)}
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "desktop_package_names", lambda _version: {"macos": dmg})
+    monkeypatch.setattr(releases, "verify_local", lambda **_: {"assets": [asset], "version": version, "signature": "Valid"})
+    monkeypatch.setattr(releases, "policy", dict)
+    monkeypatch.setattr(PrivacyAudit, "local", lambda _root: PrivacyAudit({"literals": ["synthetic-id-720"]}))
+
+    def write_audit(data):
+        with tarfile.open(folder / audit_name, "w:gz") as archive:
+            member = tarfile.TarInfo("Application/metadata.txt")
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+        return releases.digest(folder / audit_name)
+
+    with pytest.raises(ValueError, match="requires its private audit archive"):
+        releases.checked_assets(("macos",), build_files={dmg: asset["sha256"]})
+    build_files = {dmg: asset["sha256"], audit_name: write_audit(b"synthetic-id-720")}
+    with pytest.raises(ValueError, match="privacy check matched text"):
+        releases.checked_assets(("macos",), build_files=build_files)
+    reviewed_digest = write_audit(b"safe synthetic metadata")
+    with pytest.raises(ValueError, match="differs from the official build"):
+        releases.checked_assets(("macos",), build_files=build_files)
+    build_files[audit_name] = reviewed_digest
+    result = releases.checked_assets(("macos",), build_files=build_files)
+    assert set(result) == {dmg, "release-manifest.json", "SHA256SUMS"}
 
 
 def test_private_history_root_is_rejected(monkeypatch):
@@ -363,6 +401,7 @@ def test_release_notes_link_only_the_selected_platforms(desktop):
     template = "{{DESKTOP_EN}}\n\n{{DESKTOP_JA}}\n\n{{VERSION}}"
     notes = releases.render_release_notes(template, "0.17.1", "owner/project", desktop)
     assert "{{" not in notes
+    assert ("Developer ID signature" in notes and "Appleの公証なし" in notes) == ("macos" in desktop)
     for platform, suffix in (("linux", "linux-x86_64.tar.gz"), ("macos", "macos-arm64.dmg")):
         link = f"https://github.com/owner/project/releases/download/v0.17.1/MaterialsDataStudio-v0.17.1-{suffix}"
         assert notes.count(link) == (2 if platform in desktop else 0)

@@ -47,6 +47,9 @@
    installer contents, library notices/sources, database notices, full `.nupkg`,
    `releases.win.json` and checksums in a draft before publishing. Existing
    published assets and version tags must not be replaced. Use a new higher version.
+   Build the Apple Silicon DMG in the same tagged CI run. Disclose the absence
+   of Developer ID signing and Apple notarization, and scan the mounted contents
+   before any release upload.
 9. **Future updates.** Keep `packId=MaterialsDataStudio`, `channel=win`, Windows
    x64. Publish a complete full package so users can upgrade from old versions
    without a delta chain. Startup checks and user-confirmed downloads/application
@@ -107,7 +110,7 @@ SHA-256. Application images still require their normal image and provenance chec
 5. 実ユーザー名・端末名・私的パス、未公開測定値、研究Procedure、セッション、鍵、token、キャッシュ、DB原本、環境、未確認画像を含めない。合成fixtureだけを明示許可する。画像の変更時はプライバシーを確認する。
 6. 著作権表示・ライセンスとバイナリに対応するソースを保持し、LGPLの差替え・再ビルドの権利を妨げない。COD/MPはMITと別条件。MP再作成時は元licenseを全件確認し、BY-NC・不明・GNoMEを除外する。
 7. README、導入・DB・ソース案内、対応マニュアル、Release説明を日英で揃える。利用者向けは作業順で整理し、開発情報はこの文書群へ分ける。
-8. 正しいtag、ソースとの一致、Setup、告知・対応ソース、DB、fullパッケージ、feed、hashをdraftで検証してから配布する。掲載済みassetとtagは上書きせず、次の版を増加させる。対応ソース内の上流テスト用画像やアーカイブを読み取れない場合は、上流アーカイブのSHA-256を照合した上でそのファイルをバイナリとテキストとして検査する。アプリの画像には従来どおり画像と出所の検査を行う。
+8. 正しいtag、ソースとの一致、Setup、告知・対応ソース、DB、fullパッケージ、feed、hashをdraftで検証してから配布する。掲載済みassetとtagは上書きせず、次の版を増加させる。Apple Silicon用DMGも同じタグのCIでビルドする。Developer ID署名・Appleの公証なしと日英で明記し、配布前にマウントした中身を監査する。対応ソース内の上流テスト用画像やアーカイブを読み取れない場合は、上流アーカイブのSHA-256を照合した上でそのファイルをバイナリとテキストとして検査する。アプリの画像には従来どおり画像と出所の検査を行う。
 9. Velopackのpackage id、channel、x64を維持し、full更新を常に用意する。v0.15.0で起動時確認と確認後の取得・適用が明示許可された。無効化設定を守り、起動時の自動適用は無効のままにする。PATを埋め込まない。通常のsource pushでは不要な配布バイナリをActionsへ置かない。
 10. 最新Releaseだけを残す前に、旧版の対応ソース・MDSソースを新Releaseへ移し、検証する。稼働中feedが参照するファイルや、配布中バイナリの必要なソースを削除しない。適用されるsource offerの保存義務も守る。
 11. public化前にMP現行規約の確認・署名方針・GitHub保護・再監査を終える。根拠なくreadinessを完了にしない。可視性の変更には別の明示指示が必要。

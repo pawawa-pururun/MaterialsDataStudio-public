@@ -31,7 +31,9 @@ Versions before 0.15.0 do not have this feature: install the latest version once
 
 ## Linux and macOS
 
-Download the Linux x86_64 archive from [Releases](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest), extract the full folder and run `./MaterialsDataStudio`. On Linux, update manually by downloading and extracting the new version. For Apple Silicon with macOS 15 or later, see the [native build guide](docs/cross_platform_en.md) for running from source.
+Download the Linux x86_64 archive from [Releases](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest), extract the full folder and run `./MaterialsDataStudio`. Update by downloading and extracting the new version.
+
+For Apple Silicon with macOS 15 or later, use the `macos-arm64.dmg` on releases that include it. The Mac build has no Developer ID signature or Apple notarization. See the [macOS installation and update guide](docs/installation.md#macos-apple-silicon).
 
 ## Workspaces
 

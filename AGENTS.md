@@ -31,7 +31,9 @@ These instructions apply to this tree and its publication checkout.
   require consent for downloads and applying updates; never silently auto-apply.
 - Ordinary main merges run lightweight publication checks. Keep full Python 3.12
   and 3.14 checks on PRs and on the exact tagged source in the official release
-  workflow. Build Windows artifacts only after both release checks pass.
+  workflow. Build the Windows artifacts and the Apple Silicon macOS DMG only
+  after both release checks pass. Disclose that the macOS DMG has no Developer
+  ID signature or Apple notarization and audit its mounted contents.
   A CI quota or runner failure postpones distribution. Keep local validation as required.
 - GitHub CI quota failures do not justify skipping local checks. Record local
   successful checks and report the CI account limitation without changing billing.
@@ -47,6 +49,7 @@ These instructions apply to this tree and its publication checkout.
 公開用mainはPRと最新baseに対するPython 3.12・3.14のCI成功を必須とし、直接push・保護の回避は禁止。
 通常のmainマージ後は軽量な公開用検査を行う。正式配布時はタグで指定したコミットでPython 3.12・3.14の
 フルCIを実行し、両方の成功後に同じコミットからGitHub ActionsでWindows版をビルドする。
+Apple Silicon向けmacOS版も同じコミットでビルドする。Developer ID署名・Appleの公証がないことを日英で明記し、DMGの中身を監査する。
 正式配布のPRでは、アプリの版と日英リリースノートにあわせ、日英READMEの現行版と主な変更点も更新する。
 CIの利用制限時も必須条件を緩めず、PRを未マージのまま保持する。
 

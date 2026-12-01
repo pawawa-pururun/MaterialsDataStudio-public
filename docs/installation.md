@@ -21,6 +21,18 @@ The current installer is unsigned. Verify its hash against
 Windows security prompt as proof of identity. Older portable ZIP folders are not
 removed by Setup. Save your work before switching between installations.
 
+## macOS (Apple Silicon)
+
+Use macOS 15 or later on an Apple Silicon Mac. Releases that include a Mac
+build list `MaterialsDataStudio-v<version>-macos-arm64.dmg`.
+
+1. Download the DMG and `SHA256SUMS` from the [release page](https://github.com/tanabe0719/MaterialsDataStudio-public/releases/latest). Run `shasum -a 256` followed by the path to the DMG and compare the result with its entry in `SHA256SUMS`.
+2. Open the DMG and copy **Materials Data Studio.app** to **Applications**.
+3. Try opening the copied app. The Mac build has no Developer ID signature or Apple notarization. If macOS blocks it because it cannot verify the developer, follow Apple's per-app **System Settings → Privacy & Security → Open Anyway** instructions after confirming the source and checksum. Managed Macs may restrict this option. [Apple Support](https://support.apple.com/en-us/102445)
+
+To update, save your work, quit MDS, and replace the app in **Applications** with
+the copy from the new DMG. This is a manual update.
+
 ## Starting MDS
 
 The default Welcome Screen opens either workspace and lists recent documents.
@@ -50,6 +62,7 @@ to intentionally launch a separate process.
 | Asset | Purpose |
 |---|---|
 | `...Setup.exe` | Install or manually upgrade MDS |
+| `...macos-arm64.dmg` | Install or manually upgrade on Apple Silicon |
 | `COD-....zip` | Optional COD reference database |
 | MP database | Not distributed; use only a lawfully obtained local index |
 | `...Manuals.zip` | Optional standalone offline HTML manuals, English and Japanese |

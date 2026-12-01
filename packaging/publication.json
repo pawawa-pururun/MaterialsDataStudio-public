@@ -11,7 +11,8 @@
     "channel": "win",
     "package_id": "MaterialsDataStudio",
     "full_packages_only": true,
-    "online_acquisition_enabled": true
+    "online_acquisition_enabled": true,
+    "required_desktop": ["macos"]
   },
   "public_readiness": {
     "materials_project_current_terms_reviewed": true,
