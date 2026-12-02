@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import math
 import sys
 from bisect import bisect_left
@@ -14,20 +15,35 @@ import numpy as np
 _POINTER = ctypes.c_void_p
 _COUNT = ctypes.c_size_t
 _FLOAT = ctypes.c_double
+_LOGGER = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
 def library() -> ctypes.CDLL | None:
     name = "mds_xrd.dll" if sys.platform == "win32" else "libmds_xrd.dylib" if sys.platform == "darwin" else "libmds_xrd.so"
-    try:
-        result = ctypes.CDLL(str(Path(__file__).resolve().with_name(name)))
-        result.mds_diffraction.argtypes = [_COUNT, _POINTER, _POINTER, _COUNT, _COUNT, _POINTER, _FLOAT, _POINTER, _POINTER]
-        result.mds_diffraction.restype = None
-        result.mds_peak_score.argtypes = [_COUNT, _POINTER, _POINTER, _COUNT, _POINTER, _POINTER, *([_FLOAT] * 7)]
-        result.mds_peak_score.restype = _FLOAT
-    except (OSError, AttributeError):
-        return None
-    return result
+    frozen_mac = sys.platform == "darwin" and getattr(sys, "frozen", False)
+    paths = [Path(__file__).resolve().with_name(name)]
+    if frozen_mac:
+        # The SwiftUI launcher runs the PyInstaller executable as an auxiliary
+        # process. Locate the physical Mach-O even if its virtual module path
+        # differs from the bundle's Frameworks directory.
+        contents = Path(sys.executable).resolve().parent.parent
+        bundled = contents / "Frameworks" / "materials_data_studio" / "modules" / "xrd" / name
+        if bundled not in paths:
+            paths.append(bundled)
+    for path in paths:
+        try:
+            result = ctypes.CDLL(str(path))
+            result.mds_diffraction.argtypes = [_COUNT, _POINTER, _POINTER, _COUNT, _COUNT, _POINTER, _FLOAT, _POINTER, _POINTER]
+            result.mds_diffraction.restype = None
+            result.mds_peak_score.argtypes = [_COUNT, _POINTER, _POINTER, _COUNT, _POINTER, _POINTER, *([_FLOAT] * 7)]
+            result.mds_peak_score.restype = _FLOAT
+        except (OSError, AttributeError) as error:
+            if frozen_mac:
+                _LOGGER.warning("Could not load the bundled Rust XRD library from %s: %s", path, error.__cause__ or error)
+        else:
+            return result
+    return None
 
 
 @lru_cache(maxsize=1)
