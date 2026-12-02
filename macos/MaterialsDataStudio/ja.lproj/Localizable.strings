@@ -446,3 +446,16 @@
 "Number" = "数値";
 "Text" = "テキスト";
 "Color" = "カラー";
+"Append Trace…" = "トレースを追加…";
+"Append Image…" = "画像を追加…";
+"Append Trace" = "トレースを追加";
+"Append Image" = "画像を追加";
+"Add Annotation…" = "注釈を追加…";
+"Add Annotation" = "注釈を追加";
+"Show Legend" = "凡例を表示";
+"Hide Legend" = "凡例を非表示";
+"Fit Axes to Data" = "データに合わせて軸を調整";
+"Edit Graph" = "グラフを編集";
+"Annotation Text" = "注釈のテキスト";
+"Y Axis" = "Y軸";
+"Add" = "追加";

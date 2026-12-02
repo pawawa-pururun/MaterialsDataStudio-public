@@ -545,6 +545,9 @@ struct WorkspaceView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else if isGraph {
+                    if state.selected?.isEmpty == false {
+                        GraphEditingControls(model: model).id(state.selected)
+                    }
                     if let axes = state.axes, !axes.isEmpty {
                         if let traces = state.traces, !traces.isEmpty {
                             TraceAppearanceEditor(traces: traces, model: model).id(state.selected)

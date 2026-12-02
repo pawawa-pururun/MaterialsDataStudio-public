@@ -95,7 +95,9 @@ curves, depending on the format. Choose **Restore Previous Workspace** to open t
 last active saved document on startup, or use Recovery Center for autosaved work.
 In Graph Editor, use **Add to Graph Document → Load Waves** to preview text
 columns and choose wave names and number/text types, or load an ITX file
-directly. **Export Graph** can save figures with the graph's original or custom
+directly. In the Inspector, **Edit Graph** adds traces, images, and annotations,
+shows or hides the legend, or resets the axes to fit the data. **Export Graph**
+can save figures with the graph's original or custom
 size and write selected traces and images as CSV or TSV. Use **Send to Igor Pro**
 to create and open an editable experiment.
 

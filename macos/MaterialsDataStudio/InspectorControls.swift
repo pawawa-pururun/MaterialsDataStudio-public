@@ -422,9 +422,7 @@ struct GraphCreationEditor: View {
     // The shared command grammar accepts single-quoted object references.
     // Offer only names that can be represented without changing their value.
     private var waves: [WorkspaceItem] {
-        (model.workspace.waves ?? []).filter {
-            !$0.id.contains("'") && !$0.id.contains("\\") && !$0.id.contains(where: \.isNewline)
-        }
+        (model.workspace.waves ?? []).filter(\.canUseInGraphCommand)
     }
 
     private var validName: Bool {
@@ -434,16 +432,14 @@ struct GraphCreationEditor: View {
     }
 
     private var xWaves: [WorkspaceItem] {
-        waves.filter { dimensions($0) == 1 }
+        waves.filter { $0.waveRank == 1 }
     }
 
     private var yWaves: [WorkspaceItem] {
         waves.filter { wave in
-            let rank = dimensions(wave)
+            let rank = wave.waveRank
             switch kind {
-            case "image":
-                let channels = wave.detail?.components(separatedBy: " × ").last.flatMap(Int.init)
-                return rank == 2 || (rank == 3 && (channels == 3 || channels == 4))
+            case "image": return wave.canDisplayAsImage
             case "box", "violin", "table": return rank == 1 || rank == 2
             default: return rank == 1
             }
@@ -496,10 +492,6 @@ struct GraphCreationEditor: View {
         .alert("Create Graph or Table", isPresented: Binding(
             get: { model.error != nil }, set: { if !$0 { model.error = nil } }
         )) { Button("OK", role: .cancel) { model.error = nil } } message: { Text(model.error ?? "") }
-    }
-
-    private func dimensions(_ wave: WorkspaceItem) -> Int {
-        wave.detail?.components(separatedBy: " × ").count ?? 0
     }
 
     private func waveChoices(_ waves: [WorkspaceItem]) -> some View {
