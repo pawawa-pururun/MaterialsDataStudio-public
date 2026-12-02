@@ -18,12 +18,15 @@ final class WorkspaceModel: ObservableObject {
         return workspace.kind == "graph" ? (workspace.title ?? "Untitled Graph") : "Untitled Analysis"
     }
 
-    func run(_ command: String, _ values: [String: Any] = [:]) {
+    func run(_ command: String, _ values: [String: Any] = [:],
+             completion: ((Bool) -> Void)? = nil) {
         guard !busy else { return }
         busy = true
         Task {
+            var succeeded = false
             defer {
                 busy = false
+                completion?(succeeded)
                 if let url = queuedOpen {
                     queuedOpen = nil
                     open(url)
@@ -35,6 +38,7 @@ final class WorkspaceModel: ObservableObject {
                     preview = result.preview.flatMap { NSImage(data: $0) }
                 }
                 workspace = result
+                succeeded = true
             } catch {
                 self.error = error.localizedDescription
             }

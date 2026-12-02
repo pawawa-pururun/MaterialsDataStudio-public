@@ -132,10 +132,13 @@ final class WorkspaceEngine: @unchecked Sendable {
                 buffer.removeSubrange(...delimiter)
                 return result
             }
-            guard let data = try output.read(upToCount: 65_536), !data.isEmpty else {
+            // This pipe stays open between requests. A fixed-length read can
+            // wait for bytes belonging to a request that has not been sent.
+            let chunk = output.availableData
+            guard !chunk.isEmpty else {
                 throw WorkspaceError(message: "The analysis service closed unexpectedly.")
             }
-            buffer.append(data)
+            buffer.append(chunk)
         }
     }
 

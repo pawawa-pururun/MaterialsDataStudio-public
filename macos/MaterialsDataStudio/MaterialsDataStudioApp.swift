@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 
 @MainActor
@@ -19,24 +20,39 @@ struct MaterialsDataStudioApp: App {
     @StateObject private var model = WorkspaceModel()
 
     #if DEBUG
-    private func captureTestWindow() {
-        guard let output = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_CAPTURE"],
-              model.workspace.kind != "welcome", model.preview != nil else { return }
+    private func captureTestWindow(success: Bool) {
+        guard let output = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_CAPTURE"] else { return }
+        guard success, model.workspace.kind != "welcome", model.preview != nil else {
+            failTestCapture(model.error ?? "The workspace did not render a scientific preview.")
+        }
         Task { @MainActor in
+            NSApp.activate()
             try? await Task.sleep(for: .milliseconds(650))
-            guard let content = NSApp.windows.first(where: { $0.isVisible })?.contentView else { return }
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }),
+                  let content = window.contentView else {
+                failTestCapture("The SwiftUI workspace window is unavailable.")
+            }
             let view = content.superview ?? content
             view.displayIfNeeded()
-            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                failTestCapture("AppKit could not capture the workspace window.")
+            }
             view.cacheDisplay(in: view.bounds, to: bitmap)
-            guard let data = bitmap.representation(using: .png, properties: [:]) else { return }
+            guard let data = bitmap.representation(using: .png, properties: [:]) else {
+                failTestCapture("AppKit could not encode the workspace capture.")
+            }
             do {
                 try data.write(to: URL(fileURLWithPath: output), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
-                print(error)
+                failTestCapture(error.localizedDescription)
             }
         }
+    }
+
+    private func failTestCapture(_ reason: String) -> Never {
+        FileHandle.standardError.write(Data((reason + "\n").utf8))
+        exit(EXIT_FAILURE)
     }
     #endif
 
@@ -46,11 +62,6 @@ struct MaterialsDataStudioApp: App {
                 .frame(minWidth: 820, minHeight: 520)
                 .tint(.teal)
                 .onOpenURL { model.open($0) }
-                #if DEBUG
-                .onChange(of: model.busy) { _, busy in
-                    if !busy { captureTestWindow() }
-                }
-                #endif
                 .task {
                     delegate.model = model
                     #if DEBUG
@@ -58,7 +69,7 @@ struct MaterialsDataStudioApp: App {
                         NSApp.appearance = NSAppearance(named: .darkAqua)
                     }
                     if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DOCUMENT"] {
-                        model.open(URL(fileURLWithPath: path))
+                        model.run("open", ["path": path], completion: captureTestWindow(success:))
                     } else {
                         model.run("refresh")
                     }
