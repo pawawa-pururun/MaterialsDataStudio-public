@@ -428,7 +428,26 @@ struct GraphCreationEditor: View {
     }
 
     private var validName: Bool {
-        name.range(of: "^[A-Za-z_][A-Za-z_0-9]*$", options: .regularExpression) != nil
+        let existing = kind == "table" ? model.workspace.tables : model.workspace.items
+        return name.range(of: "^[A-Za-z_][A-Za-z_0-9]*$", options: .regularExpression) != nil
+            && existing?.contains(where: { $0.id == name }) != true
+    }
+
+    private var xWaves: [WorkspaceItem] {
+        waves.filter { dimensions($0) == 1 }
+    }
+
+    private var yWaves: [WorkspaceItem] {
+        waves.filter { wave in
+            let rank = dimensions(wave)
+            switch kind {
+            case "image":
+                let channels = wave.detail?.components(separatedBy: " × ").last.flatMap(Int.init)
+                return rank == 2 || (rank == 3 && (channels == 3 || channels == 4))
+            case "box", "violin", "table": return rank == 1 || rank == 2
+            default: return rank == 1
+            }
+        }
     }
 
     var body: some View {
@@ -437,32 +456,27 @@ struct GraphCreationEditor: View {
             Form {
                 Picker("Document item", selection: $kind) {
                     Text("XY Graph").tag("graph")
+                    Text("Image Plot").tag("image")
+                    Text("Box Plot").tag("box")
+                    Text("Violin Plot").tag("violin")
                     Text("Data Table").tag("table")
                 }
-                .pickerStyle(.segmented)
                 TextField("Name", text: $name)
-                if kind == "graph" {
+                if kind == "graph" || kind == "box" || kind == "violin" {
                     Picker("X Wave", selection: $x) {
                         Text("Sample Index").tag("")
-                        waveChoices
+                        waveChoices(xWaves)
                     }
                 }
                 Picker(kind == "graph" ? "Y Wave" : "Data Wave", selection: $y) {
-                    waveChoices
+                    if yWaves.isEmpty { Text("None").tag("") }
+                    waveChoices(yWaves)
                 }
             }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Create") {
-                    let command = if kind == "graph" {
-                        "Display/N=\(name) '\(y)'" + (x.isEmpty ? "" : " vs '\(x)'")
-                    } else {
-                        "Edit/N=\(name) '\(y)'"
-                    }
-                    model.run("graph_command", ["source": command])
-                    dismiss()
-                }
+                Button("Create", action: create)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!validName || y.isEmpty || model.busy)
             }
@@ -470,17 +484,46 @@ struct GraphCreationEditor: View {
         .padding(22)
         .frame(width: 420)
         .onAppear {
-            y = waves.first?.id ?? ""
+            y = yWaves.first?.id ?? ""
             let existing = Set((model.workspace.items ?? []).map(\.id))
                 .union((model.workspace.tables ?? []).map(\.id))
             let number = (1...existing.count + 1).first { !existing.contains("Figure\($0)") } ?? 1
             name = "Figure\(number)"
         }
+        .onChange(of: kind) { _, _ in
+            if !yWaves.contains(where: { $0.id == y }) { y = yWaves.first?.id ?? "" }
+        }
+        .alert("Create Graph or Table", isPresented: Binding(
+            get: { model.error != nil }, set: { if !$0 { model.error = nil } }
+        )) { Button("OK", role: .cancel) { model.error = nil } } message: { Text(model.error ?? "") }
     }
 
-    private var waveChoices: some View {
+    private func dimensions(_ wave: WorkspaceItem) -> Int {
+        wave.detail?.components(separatedBy: " × ").count ?? 0
+    }
+
+    private func waveChoices(_ waves: [WorkspaceItem]) -> some View {
         ForEach(waves) { wave in
             Text(wave.id).tag(wave.id)
+        }
+    }
+
+    private func create() {
+        let window = "Display/N=\(name)"
+        let xReference = x.isEmpty ? "" : " vs '\(x)'"
+        let command: String
+        switch kind {
+        case "image": command = "\(window)\nAppendImage '\(y)'"
+        case "box": command = "\(window)\nAppendBoxPlot '\(y)'\(xReference)"
+        case "violin": command = "\(window)\nAppendViolinPlot '\(y)'\(xReference)"
+        case "table": command = "Edit/N=\(name) '\(y)'"
+        default: command = "\(window) '\(y)'\(xReference)"
+        }
+        model.run("graph_command", ["source": command]) { success in
+            guard success else { return }
+            if kind == "table" { model.run("table", ["value": name, "wave": false]) }
+            else { model.run("select", ["value": name]) }
+            dismiss()
         }
     }
 }

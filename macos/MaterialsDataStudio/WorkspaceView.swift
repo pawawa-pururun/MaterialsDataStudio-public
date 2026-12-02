@@ -453,7 +453,7 @@ struct WorkspaceView: View {
         .padding(.horizontal, 13).padding(.vertical, 6)
         return Group {
             if #available(macOS 26.0, *) {
-                controls.glassEffect(.regular, in: .capsule)
+                controls.glassEffect(.regular.interactive(), in: .capsule)
             } else {
                 controls.background(.regularMaterial, in: Capsule())
             }

@@ -336,3 +336,6 @@
 "Save Registry" = "試料一覧を保存";
 "Link Selected Sample" = "選択した試料を関連付ける";
 "Apply sample defaults to selected datasets" = "選択したデータセットに試料の既定値を適用する";
+"Image Plot" = "画像プロット";
+"Box Plot" = "箱ひげ図";
+"Violin Plot" = "バイオリンプロット";
