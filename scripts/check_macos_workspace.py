@@ -41,14 +41,17 @@ def check(work: Path) -> None:
     if len(replies) != len(actions) or any("error" in reply for reply in replies):
         raise RuntimeError(f"Failed to build synthetic documents: {[r.get('error') for r in replies]}")
     executable = build_macos_workspace(work / "Materials Data Studio.app", debug=True)
-    for name, doc in (("analysis", session), ("graph", graph)):
+    for name, doc, dark in (
+        ("analysis-light", session, False), ("analysis-dark", session, True),
+        ("graph-light", graph, False), ("graph-dark", graph, True),
+    ):
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)
         start = time.monotonic()
         subprocess.run(
             [str(executable)], check=True, timeout=90, cwd=ROOT,
             env={**env, "MDS_SWIFTUI_TEST_DOCUMENT": str(doc),
-                 "MDS_SWIFTUI_TEST_CAPTURE": str(capture)},
+                 "MDS_SWIFTUI_TEST_CAPTURE": str(capture), "MDS_SWIFTUI_TEST_DARK": str(int(dark))},
         )
         with Image.open(capture) as image:
             if image.width < 820 or image.height < 520 or len(image.convert("RGB").getcolors(128) or []) == 1:

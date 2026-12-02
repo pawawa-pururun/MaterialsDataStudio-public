@@ -71,10 +71,10 @@ final class WorkspaceModel: ObservableObject {
     func mayReplace() -> Bool {
         guard workspace.hasUnsaved else { return true }
         let alert = NSAlert()
-        alert.messageText = "Discard unsaved changes?"
-        alert.informativeText = "Save the working documents before opening a replacement or closing the window."
-        alert.addButton(withTitle: "Keep Working")
-        alert.addButton(withTitle: "Continue")
+        alert.messageText = NSLocalizedString("Discard unsaved changes?", comment: "Unsaved document confirmation")
+        alert.informativeText = NSLocalizedString("Save the working documents before opening a replacement or closing the window.", comment: "Unsaved document confirmation")
+        alert.addButton(withTitle: NSLocalizedString("Keep Working", comment: "Unsaved document confirmation"))
+        alert.addButton(withTitle: NSLocalizedString("Continue", comment: "Unsaved document confirmation"))
         return alert.runModal() == .alertSecondButtonReturn
     }
 

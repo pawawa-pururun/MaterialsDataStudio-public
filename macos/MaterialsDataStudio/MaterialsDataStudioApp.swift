@@ -54,6 +54,9 @@ struct MaterialsDataStudioApp: App {
                 .task {
                     delegate.model = model
                     #if DEBUG
+                    if ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DARK"] == "1" {
+                        NSApp.appearance = NSAppearance(named: .darkAqua)
+                    }
                     if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DOCUMENT"] {
                         model.open(URL(fileURLWithPath: path))
                     } else {

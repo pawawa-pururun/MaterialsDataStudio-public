@@ -1,9 +1,11 @@
+import Foundation
 import SwiftUI
 
 struct AnalysisOptionEditor: View {
     let option: AnalysisOption
     let apply: (Any) -> Void
     @State private var number = ""
+    @State private var dragStart: Double?
 
     var body: some View {
         if let choices = option.choices, let index = option.index {
@@ -16,8 +18,8 @@ struct AnalysisOptionEditor: View {
         } else if let enabled = option.enabled {
             Toggle(option.label, isOn: Binding(get: { enabled }, set: { apply($0) }))
         } else if let value = option.number {
-            LabeledContent(option.label) {
-                TextField(option.label, text: $number)
+            LabeledContent {
+                TextField(LocalizedStringKey(option.label), text: $number)
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
@@ -30,8 +32,38 @@ struct AnalysisOptionEditor: View {
                             number = String(value)
                         }
                     }
+            } label: {
+                Label(LocalizedStringKey(option.label), systemImage: "arrow.left.and.right")
+                    .labelStyle(.titleAndIcon)
+                    .contentShape(Rectangle())
+                    .help("Drag to adjust")
+                    .gesture(DragGesture(minimumDistance: 3)
+                        .onChanged { gesture in
+                            if dragStart == nil { dragStart = value }
+                            let initial = dragStart ?? value
+                            let step = max(abs(initial) / 200, 0.0001)
+                            let updated = initial + Double(gesture.translation.width) * step
+                            number = String(format: "%.6f", clamp(updated))
+                        }
+                        .onEnded { _ in
+                            dragStart = nil
+                            if let next = Double(number) { apply(next) }
+                        }
+                    )
+                    .accessibilityAdjustableAction { direction in
+                        let step = max(abs(value) / 200, 0.0001)
+                        switch direction {
+                        case .increment: apply(clamp(value + step))
+                        case .decrement: apply(clamp(value - step))
+                        @unknown default: break
+                        }
+                    }
             }
         }
+    }
+
+    private func clamp(_ number: Double) -> Double {
+        min(option.maximum ?? number, max(option.minimum ?? number, number))
     }
 }
 

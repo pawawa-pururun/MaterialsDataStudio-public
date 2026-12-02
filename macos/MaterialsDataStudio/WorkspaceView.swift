@@ -118,8 +118,8 @@ struct WorkspaceView: View {
     }
 
     private func toolButton(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(title, systemImage: icon) }
-            .help(title)
+        Button(action: action) { Label(LocalizedStringKey(title), systemImage: icon) }
+            .help(Text(LocalizedStringKey(title)))
             .disabled(model.busy)
     }
 
@@ -184,7 +184,7 @@ struct WorkspaceView: View {
         Button(action: action) {
             HStack(spacing: 11) {
                 Image(systemName: icon).foregroundStyle(.teal).frame(width: 20)
-                Text(title).fontWeight(.medium)
+                Text(LocalizedStringKey(title)).fontWeight(.medium)
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
@@ -299,7 +299,7 @@ struct WorkspaceView: View {
                     }
                 }
             } label: {
-                Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(LocalizedStringKey(title)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 8)
             .padding(.top, 9)
@@ -307,7 +307,7 @@ struct WorkspaceView: View {
     }
 
     private func sectionLabel(_ title: String) -> some View {
-        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        Text(LocalizedStringKey(title)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             .padding(.horizontal, 8).padding(.vertical, 5)
     }
 
@@ -482,7 +482,7 @@ struct WorkspaceView: View {
     @ViewBuilder
     private func tabSelector(_ title: String, group: String) -> some View {
         if let tabs = state.tabs?[group], !tabs.labels.isEmpty {
-            Picker(title, selection: Binding(get: { tabs.index }, set: {
+            Picker(LocalizedStringKey(title), selection: Binding(get: { tabs.index }, set: {
                 model.run("tab", ["group": group, "index": $0])
             })) {
                 ForEach(Array(tabs.labels.enumerated()), id: \.offset) { index, label in

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +30,8 @@ def build_macos_workspace(bundle: Path, *, debug: bool = False, identity: str = 
         ],
         check=True,
     )
+    for localization in (ROOT / "macos" / "MaterialsDataStudio").glob("*.lproj"):
+        shutil.copytree(localization, contents / "Resources" / localization.name, dirs_exist_ok=True)
     plist = contents / "Info.plist"
     info = plistlib.loads(plist.read_bytes()) if plist.is_file() else {
         "CFBundleIdentifier": "org.kageyamalab.MaterialsDataStudio.Workspace",
@@ -37,6 +40,7 @@ def build_macos_workspace(bundle: Path, *, debug: bool = False, identity: str = 
         "NSHighResolutionCapable": True,
     }
     info["CFBundleExecutable"] = NATIVE_EXECUTABLE
+    info["CFBundleDevelopmentRegion"] = "en"
     plist.write_bytes(plistlib.dumps(info))
     # PyInstaller has already signed its nested libraries and worker. Seal
     # the updated bundle after signing the newly compiled Swift executable.
