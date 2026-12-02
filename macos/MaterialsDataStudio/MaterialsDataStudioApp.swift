@@ -19,6 +19,13 @@ struct MaterialsDataStudioApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
     @StateObject private var model = WorkspaceModel()
 
+    private func openManual(_ name: String) {
+        let repository = "https://github.com/pawawa-pururun/MaterialsDataStudio-public"
+        if let url = URL(string: repository + "/blob/main/docs/" + name) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     #if DEBUG
     private func captureTestWindow(success: Bool) {
         guard let output = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_CAPTURE"] else { return }
@@ -29,13 +36,14 @@ struct MaterialsDataStudioApp: App {
             NSApp.activate()
             try? await Task.sleep(for: .milliseconds(650))
             let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
-            let expectsSheet = tool?.isEmpty == false
+            let expectsSettings = tool == "preferences"
+            let expectsSheet = tool?.isEmpty == false && !expectsSettings
             var sheet = NSApp.windows.compactMap(\.attachedSheet).first(where: \.isVisible)
             for _ in 0..<8 where expectsSheet && sheet == nil {
                 try? await Task.sleep(for: .milliseconds(250))
                 sheet = NSApp.windows.compactMap(\.attachedSheet).first(where: \.isVisible)
             }
-            let active = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey })
+            let active = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey })
             guard let window = expectsSheet ? sheet : active,
                   let content = window.contentView else {
                 failTestCapture("The SwiftUI workspace window is unavailable.")
@@ -66,6 +74,7 @@ struct MaterialsDataStudioApp: App {
     private func openTestDocument(_ path: String) {
         model.run("open", ["path": path]) { success in
             let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
+            if success && tool == "preferences" { return }
             if success, let tool, !tool.isEmpty {
                 model.run(tool) { opened in
                     let ready = model.phasePreview != nil || model.fitPreview != nil
@@ -94,6 +103,8 @@ struct MaterialsDataStudioApp: App {
             WorkspaceView(model: model)
                 .frame(minWidth: 820, minHeight: 520)
                 .tint(.teal)
+                .controlSize(model.interfaceSize)
+                .preferredColorScheme(model.colorScheme)
                 .onOpenURL { model.open($0) }
                 .task(id: model.workspace.hasUnsaved) { await autosaveWhileDirty() }
                 .task {
@@ -105,10 +116,10 @@ struct MaterialsDataStudioApp: App {
                     if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DOCUMENT"] {
                         openTestDocument(path)
                     } else {
-                        model.run("refresh")
+                        model.run("startup")
                     }
                     #else
-                    model.run("refresh")
+                    model.run("startup")
                     #endif
                 }
         }
@@ -135,6 +146,26 @@ struct MaterialsDataStudioApp: App {
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(model.workspace.canRedo != true || model.busy)
             }
+            CommandGroup(replacing: .help) {
+                Button("User Manual (English)") { openManual("user_manual_en.md") }
+                Button("User Manual (Japanese)") { openManual("user_manual.md") }
+                Divider()
+                Button("Graph Editor Manual (English)") { openManual("graph_viewer_manual_en.md") }
+                Button("Graph Editor Manual (Japanese)") { openManual("graph_viewer_manual.md") }
+            }
         }
+        Settings { settings }
+    }
+
+    private var settings: some View {
+        WorkspacePreferences(model: model)
+            .preferredColorScheme(model.colorScheme)
+            #if DEBUG
+            .onChange(of: model.workspace.preferences != nil) { _, ready in
+                if ready && ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"] == "preferences" {
+                    captureTestWindow(success: true)
+                }
+            }
+            #endif
     }
 }

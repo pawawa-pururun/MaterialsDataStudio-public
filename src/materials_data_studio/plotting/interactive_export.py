@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import csv
 import json
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -27,6 +29,23 @@ from PySide6.QtWidgets import (
 from materials_data_studio.core.export import sanitize_column_name
 from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.ui.numeric_inputs import FlexibleDoubleSpinBox
+
+
+def figure_export_spec(
+    spec: PlotSpec, width: float, height: float, dpi: int, transparent: bool,
+    *, view_range: list[list[float]] | None = None,
+) -> PlotSpec:
+    """Apply export dimensions and an optional interactive range to the shared plot."""
+    x_range, y_range = spec.x_range, spec.y_range
+    if view_range is not None:
+        ranges = []
+        for values, logarithmic in zip(view_range, (spec.x_log_scale, spec.y_log_scale), strict=True):
+            if logarithmic:
+                values = [float(np.power(10.0, np.clip(value, -300.0, 300.0))) for value in values]
+            ranges.append((float(values[0]), float(values[1])))
+        x_range, y_range = ranges
+    return replace(spec, x_range=x_range, y_range=y_range, figure_width_cm=width,
+                   figure_height_cm=height, dpi=dpi, transparent=transparent)
 
 
 def _unique_curve_names(curves: list[CurveSpec]) -> list[str]:

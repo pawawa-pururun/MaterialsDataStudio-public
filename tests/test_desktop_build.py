@@ -112,7 +112,8 @@ def test_development_build_rejected_on_linux(monkeypatch, tmp_path):
     ("tanabe0719", "tanabe0719"),
     ("private-build", "tanabe0719"),
 ])
-def test_macos_development_version_reaches_bundle_and_dmg(monkeypatch, tmp_path, build_repository, expected_owner):
+@pytest.mark.parametrize("swiftui", [False, True])
+def test_macos_development_version_reaches_bundle_and_dmg(monkeypatch, tmp_path, build_repository, expected_owner, swiftui):
     monkeypatch.setattr(build_desktop.sys, "platform", "darwin")
     monkeypatch.setattr(build_desktop.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(build_desktop, "check_qt_runtime", lambda: None)
@@ -131,16 +132,18 @@ def test_macos_development_version_reaches_bundle_and_dmg(monkeypatch, tmp_path,
         if arguments[:2] == ["hdiutil", "create"]:
             Path(arguments[-1]).write_bytes(b"synthetic dmg")
 
-    def verify(artifact, app_name, build_work, *, audit, version, repository):
-        verified.append((artifact, app_name, build_work, audit, version, repository))
+    def verify(artifact, app_name, build_work, *, audit, version, repository, swiftui):
+        verified.append((artifact, app_name, build_work, audit, version, repository, swiftui))
 
     monkeypatch.setattr(build_desktop, "run", run)
     monkeypatch.setattr(build_desktop, "verify_macos_image", verify)
-    artifact = build_desktop.build(output, work, macos_dev_version=version, warm_user_cache=False)
-    expected = output / f"MaterialsDataStudio-v{version}-macos-arm64.dmg"
+    artifact = build_desktop.build(output, work, macos_dev_version=version, warm_user_cache=False, swiftui=swiftui)
+    marker = "-swiftui" if swiftui else ""
+    expected = output / f"MaterialsDataStudio-v{version}{marker}-macos-arm64.dmg"
     assert artifact == expected
     assert built == [version]
-    assert verified == [(expected, "Materials Data Studio.app", work, False, version, expected_owner + "/MaterialsDataStudio-public")]
+    assert verified == [(expected, "Materials Data Studio.app", work, False, version,
+                         expected_owner + "/MaterialsDataStudio-public", swiftui)]
     assert expected.with_name(expected.name + ".sha256").read_text().split() == [
         build_desktop.digest(expected), expected.name,
     ]

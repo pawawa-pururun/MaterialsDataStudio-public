@@ -69,13 +69,16 @@ def check_swiftui_worker(executable: Path, work: Path) -> None:
     env = {**os.environ, "MDS_SETTINGS_DIRECTORY": str(private / "settings"),
            "MDS_RECOVERY_DIRECTORY": str(private / "recovery"), "MPLCONFIGDIR": str(private / "matplotlib"),
            "MDS_MATPLOTLIB_CACHE_DIRECTORY": str(private / "matplotlib")}
-    commands = ({"command": "refresh"}, {"command": "analysis"}, {"command": "graph"})
+    commands = ({"command": "refresh"}, {"command": "analysis"},
+                {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "xrd_observed.xy")},
+                {"command": "transfer"})
     result = subprocess.run([str(executable), "--mds-macos-workspace"], cwd=ROOT, env=env, text=True,
                             input="".join(json.dumps(command) + "\n" for command in commands),
                             stdout=subprocess.PIPE, check=True, timeout=120)
-    states = [json.loads(line).get("workspace", {}).get("kind") for line in result.stdout.splitlines()]
-    if states != ["welcome", "analysis", "graph"]:
-        raise RuntimeError("The bundled SwiftUI scientific worker could not initialize both workspaces.")
+    states = [json.loads(line).get("workspace", {}) for line in result.stdout.splitlines()]
+    if ([state.get("kind") for state in states] != ["welcome", "analysis", "analysis", "graph"]
+            or any(not state.get("preview") for state in states[2:])):
+        raise RuntimeError("The bundled SwiftUI scientific worker could not render both workspaces.")
 
 
 def prepare_user_cache(executable: Path, work: Path) -> bool:
@@ -98,7 +101,7 @@ def prepare_user_cache(executable: Path, work: Path) -> bool:
 
 
 def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool, version: str,
-                       repository: str | None = None) -> None:
+                       repository: str | None = None, swiftui: bool = False) -> None:
     """Exercise the final image and capture its mounted contents for local review."""
     from materials_data_studio.integrations.macos_release import (
         EXECUTABLE,
@@ -120,6 +123,12 @@ def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool
                 raise ValueError("The macOS disk image contains a different release")
             if repository is not None and bundle_info(app).get(UPDATE_REPOSITORY_KEY) != repository:
                 raise ValueError("The macOS disk image contains a different update repository")
+            if swiftui:
+                from scripts.build_macos_workspace import NATIVE_EXECUTABLE
+
+                if bundle_info(app).get("CFBundleExecutable") != NATIVE_EXECUTABLE:
+                    raise ValueError("The disk image does not launch the native SwiftUI workspace")
+                check_swiftui_worker(app / EXECUTABLE, work)
             run_smoke_tests(app / EXECUTABLE, work)
             worker = subprocess.run([str(app / EXECUTABLE), "--mds-update-worker", "check"],
                                     capture_output=True, text=True, check=True, timeout=30)
@@ -196,7 +205,6 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
             raise ValueError("Notarization requires MDS_MAC_SIGN_IDENTITY")
         if swiftui:
             run([sys.executable, "-m", "scripts.build_macos_workspace", str(folder)])
-            check_swiftui_worker(executable, work)
         if identity:
             run(["codesign", "--verify", "--deep", "--strict", str(folder)])
         notary_options = ["--keychain-profile", notary_profile, "--wait"]
@@ -219,7 +227,8 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
             run(["xcrun", "notarytool", "submit", str(artifact), *notary_options], timeout=1800)
             run(["xcrun", "stapler", "staple", str(artifact)])
             run(["xcrun", "stapler", "validate", str(artifact)])
-        verify_macos_image(artifact, folder.name, work, audit=macos_audit, version=version, repository=repository)
+        verify_macos_image(artifact, folder.name, work, audit=macos_audit, version=version,
+                           repository=repository, swiftui=swiftui)
     else:
         run_smoke_tests(executable, work)
         (folder / "INSTALL.txt").write_text(

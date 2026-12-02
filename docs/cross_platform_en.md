@@ -87,6 +87,12 @@ the RASX converter. Select multiple RASX files to export them as XY or DAT.
 Open **Analysis Workbench** from the same menu to compare and export results,
 preview and apply recipes, link registered samples, and inspect processing history.
 Use **Recovery Center** to open a retained session or graph as an unsaved copy.
+Choose **Materials Data Studio → Settings** (⌘,) to set the appearance, control
+density, startup workspace, and Igor Pro location. The plot tabs control the
+analysis preview's labels, ticks, typography, and colors. **Export Analysis Plot**
+uses the same appearance and accepts dimensions, resolution, or a selection of
+curves, depending on the format. Choose **Restore Previous Workspace** to open the
+last active saved document on startup, or use Recovery Center for autosaved work.
 
 The SwiftUI review build uses the existing Python session and graph codecs,
 analysis routines and figure exports. Apple Silicon with macOS 15 or later is

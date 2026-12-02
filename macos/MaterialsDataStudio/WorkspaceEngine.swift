@@ -30,6 +30,13 @@ struct AnalysisTabs: Decodable {
     let index: Int
 }
 
+struct AnalysisExportOptions: Decodable {
+    var width: Double
+    var height: Double
+    var dpi: Int
+    var transparent: Bool
+}
+
 struct AnalysisOption: Decodable, Identifiable {
     let id: String
     let label: String
@@ -309,6 +316,9 @@ struct WorkspaceState: Decodable {
     var utility: UtilityResult?
     var workbench: WorkbenchState?
     var recovery: [RecoveryEntry]?
+    var preferences: WorkspacePreferencesData?
+    var appearance: String?
+    var density: String?
     var dirty: Bool?
     var canUndo: Bool?
     var canRedo: Bool?
@@ -323,6 +333,7 @@ struct WorkspaceState: Decodable {
     var cifStructure: CifStructure?
     var options: [AnalysisOption]?
     var analysisControls: [AnalysisControlSection]?
+    var exportOptions: AnalysisExportOptions?
     var analysisJobBusy: Bool?
     var analysisFeedback: String?
     var analysisSelected: String?

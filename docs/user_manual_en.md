@@ -140,6 +140,8 @@ On Apple Silicon, copy the app from the DMG to Applications.
 Both platforms support analysis, editing and exports, as well as viewing, editing
 and converting Procedure source. Python Procedure execution uses Windows isolation.
 See [native build requirements](cross_platform_en.md).
+For the SwiftUI review build, see [the Mac workspace guide](cross_platform_en.md#swiftui-review-build-for-apple-silicon)
+for the workspace layout and Settings (⌘,).
 
 ### 1.2 Starting from a development checkout
 

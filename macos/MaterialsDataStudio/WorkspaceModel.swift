@@ -17,6 +17,22 @@ final class WorkspaceModel: ObservableObject {
     var toolIsOpen: Bool { workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil || workspace.workbench != nil || workspace.recovery != nil }
     var toolIsBusy: Bool { workspace.phase?.busy == true || workspace.fit?.busy == true || workspace.analysisJobBusy == true || workspace.workbench?.busy == true }
 
+    var colorScheme: ColorScheme? {
+        switch workspace.appearance {
+        case "light": .light
+        case "dark": .dark
+        default: nil
+        }
+    }
+
+    var interfaceSize: ControlSize {
+        switch workspace.density {
+        case "compact": .small
+        case "comfortable": .large
+        default: .regular
+        }
+    }
+
     var name: String {
         if let path = workspace.path {
             return URL(fileURLWithPath: path).lastPathComponent
@@ -33,6 +49,9 @@ final class WorkspaceModel: ObservableObject {
         guard workspace.cifStructure == nil || command.hasPrefix("cif_edit_") else { return }
         guard workspace.workbench == nil || command.hasPrefix("workbench_") else { return }
         guard workspace.recovery == nil || command.hasPrefix("recovery_") else { return }
+        var request = values
+        let appearance = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+        request["systemTheme"] = appearance == .darkAqua ? "dark" : "light"
         busy = true
         Task {
             var succeeded = false
@@ -45,7 +64,7 @@ final class WorkspaceModel: ObservableObject {
                 }
             }
             do {
-                var result = try await engine.send(command, values: values)
+                var result = try await engine.send(command, values: request)
                 if result.previewUnchanged {
                     result.preview = workspace.preview
                 } else if result.preview != workspace.preview {

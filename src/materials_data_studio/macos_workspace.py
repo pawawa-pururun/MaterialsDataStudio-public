@@ -33,6 +33,8 @@ from materials_data_studio.core.recovery import (
     recovery_directory,
 )
 from materials_data_studio.core.session import load_session, save_session
+from materials_data_studio.core.settings import create_settings
+from materials_data_studio.core.startup_routing import LAST_SETTING, WORKSPACES, workspace_for
 from materials_data_studio.macos_analysis_controls import (
     REPORT_ERRORS,
     describe,
@@ -42,11 +44,21 @@ from materials_data_studio.macos_analysis_controls import (
 from materials_data_studio.macos_cif_workspace import CifWorkspace
 from materials_data_studio.macos_fit_workspace import FitWorkspace
 from materials_data_studio.macos_phase_workspace import PhaseWorkspace
+from materials_data_studio.macos_preferences import (
+    read_preferences,
+    reset_preferences,
+    save_preferences,
+)
 from materials_data_studio.macos_utilities import run_utility
 from materials_data_studio.macos_workbench import Workbench
 from materials_data_studio.modules.xrd.peak_fitting.export import build_fit_figure
 from materials_data_studio.modules.xrd.peak_fitting.models import PeakFitResult
 from materials_data_studio.modules.xrd.widget import XrdWidget
+from materials_data_studio.plotting.appearance import (
+    active_plot_appearance,
+    load_plot_appearance,
+    set_active_plot_appearance,
+)
 from materials_data_studio.plotting.matplotlib_backend import build_figure, export_figure
 from materials_data_studio.plotting.plot_spec import PlotSpec
 from materials_data_studio.tools.command_engine import CommandEngine, execute_document_command
@@ -62,6 +74,8 @@ from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
 from materials_data_studio.ui.main_window import MainWindow
 from materials_data_studio.ui.recovery_center import recovery_summary
 from materials_data_studio.ui.tasks import Task
+
+PREVIOUS_NATIVE_DOCUMENT = "workspaces/macos_previous_document"
 
 
 def render_preview(figure: Figure) -> str:
@@ -96,6 +110,47 @@ class Workspace:
         self.graph_recovered = False
         self.graph_recovery_path: Path | None = None
         self.graph_recovery_state = None
+        self.system_theme = "light"
+        self.refresh_preferences()
+
+    def refresh_preferences(self) -> None:
+        preferences = read_preferences()
+        self.theme = preferences["theme"]
+        self.density = preferences["density"]
+        self.plot_theme = preferences["plotTheme"]
+        self.startup_mode = preferences["startup"]
+        set_active_plot_appearance(load_plot_appearance())
+        application = QApplication.instance()
+        if application is not None:
+            application.setProperty("materialsPlotTheme", self.plot_theme)
+            application.setProperty("materialsDensity", self.density)
+        if self.analysis is not None:
+            self.analysis.apply_theme(self.effective_theme, persist=False)
+
+    @property
+    def effective_theme(self) -> str:
+        return self.system_theme if self.theme == "system" else self.theme
+
+    @property
+    def analysis_plot_theme(self) -> str:
+        return self.effective_theme if self.plot_theme == "application" else self.plot_theme
+
+    def open_startup_workspace(self) -> None:
+        settings = create_settings()
+        previous = str(settings.value(LAST_SETTING, "welcome"))
+        mode = self.startup_mode
+        if mode == "restore":
+            raw_path = str(settings.value(PREVIOUS_NATIVE_DOCUMENT, ""))
+            path = Path(raw_path)
+            if path.is_absolute() and path.is_file() and workspace_for(path) == previous:
+                self.open(path)
+                return
+        if mode in {"last", "restore"}:
+            mode = previous
+        if mode == "analysis":
+            self.start_analysis()
+        elif mode == "graph":
+            self.start_graph()
 
     def phase_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -178,7 +233,7 @@ class Workspace:
         # round trips without opening their Qt windows inside the helper.
         views, state.pxp_documents = state.pxp_documents, {}
         try:
-            window = MainWindow(state, defer_initial_module=True)
+            window = MainWindow(state, defer_initial_module=True, workspace_theme=self.effective_theme)
         finally:
             state.pxp_documents = views
         for module in window.registry.modules():
@@ -328,11 +383,14 @@ class Workspace:
             raise ValueError("Unknown CIF structure action.")
 
     def analysis_plot(self) -> PlotSpec | None:
+        return getattr(self.analysis_plot_widget(), "_materials_plot_spec", None)
+
+    def analysis_plot_widget(self) -> Any:
         assert self.analysis is not None
         _, widget, plot = self.analysis._active_interactive_plot()
-        if self.analysis_view == "residual" and (residual := self.residual_plot(widget)) is not None:
-            return residual
-        return getattr(plot, "_materials_plot_spec", None)
+        if self.analysis_view == "residual" and self.residual_plot(widget) is not None:
+            return getattr(widget, "residual_widget", None) or getattr(widget, "residual_plot", None)
+        return plot
 
     @staticmethod
     def residual_plot(widget: Any) -> PlotSpec | None:
@@ -743,33 +801,87 @@ class Workspace:
             raise ValueError("Choose .mdss for an analysis session or .mdsg for a graph document.")
         remember_document(path)
 
-    def export(self, path: Path) -> None:
+    def export(self, path: Path, options: dict[str, Any]) -> None:
         if self.kind == "analysis":
-            from materials_data_studio.plotting.interactive_export import export_plot_curves
-
-            spec = self.analysis_plot()
-            if spec is None or not spec.curves:
-                raise ValueError("There is no analysis plot to export.")
-            if path.suffix.lower() in {".csv", ".tsv"}:
-                export_plot_curves(path, spec, list(range(len(spec.curves))))
-            else:
-                export_figure(path, spec)
+            self.export_analysis(path, options)
         elif self.kind == "graph" and self.selection:
             assert self.editor is not None
-            save_graphics(path, self.editor.document, self.selection,
-                          GraphicsSettings(format=path.suffix.lower().removeprefix(".")))
+            if path.suffix.lower() == ".h5xp":
+                from materials_data_studio.tools.graph_h5xp import save_h5xp
+
+                save_h5xp(path, self.editor.document)
+            else:
+                save_graphics(path, self.editor.document, self.selection,
+                              GraphicsSettings(format=path.suffix.lower().removeprefix(".")))
         else:
             raise ValueError("Select a graph to export.")
+
+    def export_analysis(self, path: Path, options: dict[str, Any]) -> None:
+        from materials_data_studio.plotting.interactive_export import (
+            export_plot_curves,
+            figure_export_spec,
+        )
+
+        spec = self.analysis_plot()
+        if spec is None or not spec.curves:
+            raise ValueError("There is no analysis plot to export.")
+        suffix = path.suffix.lower()
+        if suffix in {".csv", ".tsv"}:
+            indices = options.get("curves", list(range(len(spec.curves))))
+            if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(spec.curves) for i in indices):
+                raise ValueError("Select valid curves to export.")
+            export_plot_curves(path, spec, indices)
+        elif suffix == ".h5xp":
+            from materials_data_studio.plotting.igor_export import graph_export_state_from_plot_spec
+            from materials_data_studio.plotting.igor_h5xp import IgorH5xpExporter
+
+            module = str(self.analysis_plot_widget().property("materialsIgorModule") or "Graph")
+            state = graph_export_state_from_plot_spec(spec, module)
+            IgorH5xpExporter().export_graph(state, path)
+        else:
+            width = float(options.get("width", spec.figure_width_cm))
+            height = float(options.get("height", spec.figure_height_cm))
+            dpi = int(options.get("dpi", spec.dpi))
+            transparent = bool(options.get("transparent", spec.transparent)) and suffix not in {".jpg", ".jpeg"}
+            if not (2.0 <= width <= 100.0 and 2.0 <= height <= 100.0 and 50 <= dpi <= 2400):
+                raise ValueError("Choose dimensions from 2 to 100 cm and a resolution from 50 to 2400 DPI.")
+            figure = figure_export_spec(spec, width, height, dpi, transparent,
+                                        view_range=self.analysis_plot_widget().getViewBox().viewRange())
+            export_figure(path, figure, appearance=active_plot_appearance(), theme=self.analysis_plot_theme)
+
+    def send_to_igor(self) -> None:
+        from materials_data_studio.integrations.igor import (
+            IGOR_EXECUTABLE_SETTING,
+            IgorLaunchError,
+            IgorTransferService,
+        )
+
+        executable = str(create_settings().value(IGOR_EXECUTABLE_SETTING, ""))
+        service = IgorTransferService()
+        try:
+            if self.kind == "analysis" and self.analysis is not None:
+                widget, workspace, _ = self.analysis._active_interactive_plot()
+                state = self.analysis.igor_transfer_state(widget, workspace, self.analysis_plot_widget())
+                service.send(state, executable)
+            elif self.kind == "graph" and self.editor is not None:
+                service.send_document(self.editor.document, executable)
+            else:
+                raise ValueError("Open a plot or graph document first.")
+        except IgorLaunchError as error:
+            raise ValueError(f"{error}\n\nThe generated experiment was retained at:\n{error.experiment_path}") from error
 
     def preview(self) -> str | None:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
 
         if self.kind == "analysis":
+            from materials_data_studio.plotting.interactive_export import figure_export_spec
+
             spec = self.analysis_plot()
             if spec is None or not spec.curves:
                 return None
-            figure = build_figure(spec)
-            figure.set_dpi(145)
+            visible = figure_export_spec(spec, spec.figure_width_cm, spec.figure_height_cm, 145, False,
+                                         view_range=self.analysis_plot_widget().getViewBox().viewRange())
+            figure = build_figure(visible, appearance=active_plot_appearance(), theme=self.analysis_plot_theme)
             FigureCanvasAgg(figure)
         elif self.kind == "graph" and self.selection:
             assert self.editor is not None
@@ -794,6 +906,8 @@ class Workspace:
             "hasGraph": self.editor is not None,
             "hasUnsaved": bool((self.analysis and self.analysis.state.modified)
                                or self.graph_has_changes),
+            "appearance": self.theme,
+            "density": self.density,
             "previewUnchanged": not include_preview,
             "preview": self.preview() if include_preview and not (self.kind == "graph" and self.table_name) else None,
         }
@@ -823,6 +937,8 @@ class Workspace:
                        for d in visible_datasets if d.module_type == state.active_module
                        and not d.metadata.get("measurement_container")],
                 series=[curve.label for curve in spec.curves] if spec else [],
+                exportOptions={"width": spec.figure_width_cm, "height": spec.figure_height_cm,
+                               "dpi": spec.dpi, "transparent": spec.transparent} if spec and spec.curves else None,
             )
         if self.kind == "graph":
             from materials_data_studio.tools.graph_fit import MODELS
@@ -860,6 +976,9 @@ class Workspace:
 
     def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request["command"]
+        system_theme = request.get("systemTheme")
+        if system_theme in ("light", "dark"):
+            self.system_theme = system_theme
         if self.analysis_job is not None and action not in {"analysis_poll", "analysis_stop"}:
             raise ValueError("Wait for the analysis or stop it before editing the workspace.")
         if action in {"analysis_setting", "analysis_run", "analysis_poll", "analysis_stop"} and self.kind == "analysis":
@@ -880,6 +999,15 @@ class Workspace:
             return self.fit_action(action.removeprefix("peak_fit_"), request)
         if action == "open":
             self.open(Path(request["path"]))
+        elif action == "startup":
+            self.open_startup_workspace()
+        elif action == "preferences":
+            return {**self.snapshot(include_preview=False), "preferences": read_preferences()}
+        elif action in {"preferences_save", "preferences_reset"}:
+            preferences = (save_preferences(request["preferences"]) if action == "preferences_save"
+                           else reset_preferences())
+            self.refresh_preferences()
+            return {**self.snapshot(), "preferences": preferences}
         elif action == "welcome":
             self.kind = "welcome"
         elif action == "analysis":
@@ -932,7 +1060,10 @@ class Workspace:
         elif action == "save":
             self.save(Path(request["path"]))
         elif action == "export":
-            self.export(Path(request["path"]))
+            self.export(Path(request["path"]), request.get("options", {}))
+        elif action == "send_to_igor":
+            self.send_to_igor()
+            return self.snapshot(include_preview=False)
         elif action in {"undo", "redo"} and self.kind in {"analysis", "graph"}:
             if self.kind == "graph":
                 assert self.editor is not None
@@ -946,6 +1077,14 @@ class Workspace:
         elif action != "refresh":
             raise ValueError("That action is unavailable in this workspace.")
         QCoreApplication.processEvents()
+        if (action in {"startup", "open", "analysis", "graph", "transfer", "resume", "save"}
+                and self.kind in WORKSPACES):
+            settings = create_settings()
+            path = self.analysis.state.path if self.kind == "analysis" and self.analysis else (
+                self.editor.path if self.editor else None
+            )
+            settings.setValue(LAST_SETTING, self.kind)
+            settings.setValue(PREVIOUS_NATIVE_DOCUMENT, str(path) if path else "")
         return self.snapshot()
 
 

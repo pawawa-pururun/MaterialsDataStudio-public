@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image, ImageChops
 from pymatgen.core import Element
 
@@ -24,6 +25,8 @@ from materials_data_studio.modules.xrd.phase_detection import (
 )
 from materials_data_studio.modules.xrd.phase_search import experimental_data
 from materials_data_studio.modules.xrd.simulation import display_pattern_data, simulate_cif
+from materials_data_studio.plotting.appearance import load_plot_appearance
+from materials_data_studio.plotting.interactive_export import export_plot_curves, figure_export_spec
 from materials_data_studio.plotting.matplotlib_backend import export_figure
 from materials_data_studio.tools.graph_document import load_graph_document
 from materials_data_studio.tools.graph_export import GraphicsSettings, save_graphics
@@ -37,6 +40,56 @@ def assert_same_pixels(actual: Path, expected: Path) -> None:
     with Image.open(actual) as first, Image.open(expected) as second:
         assert first.size == second.size
         assert ImageChops.difference(first.convert("RGB"), second.convert("RGB")).getbbox() is None
+
+
+def test_native_preferences_and_export_reuse_shared_appearance(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    before = workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+
+    preferences = workspace.dispatch({"command": "preferences"})["preferences"]
+    assert preferences["theme"] == "system"
+    preferences.update(theme="dark", density="compact", startup="restore")
+    preferences["plot"]["light"]["grid"] = "#A1B2C3"
+    preferences["plot"]["show_axis_labels"] = False
+    after = workspace.dispatch({"command": "preferences_save", "preferences": preferences})
+    assert after["preferences"] == preferences
+    assert after["preview"] != before["preview"]
+    assert load_plot_appearance().light.grid == "#A1B2C3"
+    assert load_plot_appearance().show_axis_labels is False
+    output_after = tmp_path / "after.png"
+    workspace.dispatch({"command": "export", "path": str(output_after),
+                        "options": {"width": 10.0, "height": 8.0, "dpi": 200, "transparent": False}})
+    spec = workspace.analysis_plot()
+    assert spec is not None
+    expected = tmp_path / "expected.png"
+    view_range = workspace.analysis_plot_widget().getViewBox().viewRange()
+    export_figure(expected, figure_export_spec(spec, 10.0, 8.0, 200, False, view_range=view_range),
+                  appearance=load_plot_appearance(), theme="dark")
+    assert_same_pixels(expected, output_after)
+    expected_data = tmp_path / "expected.csv"
+    output_data = tmp_path / "actual.csv"
+    export_plot_curves(expected_data, spec, [0])
+    workspace.dispatch({"command": "export", "path": str(output_data), "options": {"curves": [0]}})
+    assert expected_data.read_bytes() == output_data.read_bytes()
+
+    preferences["plot"]["grid_width"] = -1
+    with pytest.raises(ValueError, match="valid values"):
+        workspace.dispatch({"command": "preferences_save", "preferences": preferences})
+    assert load_plot_appearance().grid_width == after["preferences"]["plot"]["grid_width"]
+
+    session = tmp_path / "Synthetic session.mdss"
+    workspace.dispatch({"command": "save", "path": str(session)})
+    reopened = Workspace()
+    restored = reopened.dispatch({"command": "startup"})
+    assert restored["path"] == str(session)
+    assert restored["density"] == "compact"
+    reset = reopened.dispatch({"command": "preferences_reset"})
+    assert reset["appearance"] == "system"
+    assert reset["preferences"]["startup"] == "welcome"
+    assert load_plot_appearance().show_axis_labels is True
 
 
 def test_analysis_workspace_saves_and_exports_same_figure(qapp, tmp_path, monkeypatch):
@@ -58,7 +111,10 @@ def test_analysis_workspace_saves_and_exports_same_figure(qapp, tmp_path, monkey
     assert spec is not None and spec.curves
     expected = tmp_path / "qt.png"
     actual = tmp_path / "swift.png"
-    export_figure(expected, spec)
+    view_range = workspace.analysis_plot_widget().getViewBox().viewRange()
+    export_figure(expected, figure_export_spec(spec, spec.figure_width_cm, spec.figure_height_cm,
+                                              spec.dpi, spec.transparent, view_range=view_range),
+                  appearance=load_plot_appearance())
     workspace.dispatch({"command": "export", "path": str(actual)})
     assert_same_pixels(actual, expected)
 

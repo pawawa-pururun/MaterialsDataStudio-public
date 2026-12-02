@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,6 +19,7 @@ from materials_data_studio.plotting.igor_export import graph_export_state_from_p
 from materials_data_studio.plotting.interactive_export import (
     InteractiveExportDialog,
     export_plot_curves,
+    figure_export_spec,
 )
 from materials_data_studio.plotting.interactive_options import ScientificPlotItem
 from materials_data_studio.plotting.marker_symbols import qt_symbol
@@ -275,21 +275,7 @@ def _complete_interactive_export(widget: pg.PlotWidget, spec: PlotSpec, dialog: 
             QMessageBox.critical(widget, "Export Interactive Plot", str(exc))
             return None
         return path
-    x_range, y_range = widget.getViewBox().viewRange()
-    if spec.x_log_scale:
-        x_range = [float(np.power(10.0, np.clip(float(value), -300.0, 300.0))) for value in x_range]
-    if spec.y_log_scale:
-        y_range = [float(np.power(10.0, np.clip(float(value), -300.0, 300.0))) for value in y_range]
-    width, height, dpi, transparent = dialog.image_options()
-    visible_spec = replace(
-        spec,
-        x_range=(float(x_range[0]), float(x_range[1])),
-        y_range=(float(y_range[0]), float(y_range[1])),
-        figure_width_cm=width,
-        figure_height_cm=height,
-        dpi=dpi,
-        transparent=transparent,
-    )
+    visible_spec = figure_export_spec(spec, *dialog.image_options(), view_range=widget.getViewBox().viewRange())
     try:
         from materials_data_studio.ui.tasks import blocking_task
         appearance = getattr(dialog, "appearance_override", None) or active_plot_appearance()

@@ -3,11 +3,15 @@ import SwiftUI
 
 struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
+    #if DEBUG
+    @Environment(\.openSettings) private var openSettings
+    #endif
     @State private var showNavigator = true
     @State private var showInspector = true
     @State private var filter = ""
     @State private var showCommands = false
     @State private var showCreateGraph = false
+    @State private var showAnalysisExport = false
     @State private var showPhaseSearch = false
     @State private var showPeakFit = false
     @State private var showCif = false
@@ -30,6 +34,13 @@ struct WorkspaceView: View {
             } message: {
                 Text(model.error ?? "")
             }
+            #if DEBUG
+            .onChange(of: model.preview != nil) { _, ready in
+                if ready && ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"] == "preferences" {
+                    openSettings()
+                }
+            }
+            #endif
     }
 
     private var shouldPollAnalysis: Bool { state.analysisJobBusy == true && model.error == nil }
@@ -83,6 +94,11 @@ struct WorkspaceView: View {
             }
             .sheet(isPresented: $showCreateGraph) { GraphCreationEditor(model: model) }
             .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
+            .sheet(isPresented: $showAnalysisExport) {
+                if let options = state.exportOptions {
+                    AnalysisExportEditor(model: model, options: options, curves: state.series ?? [])
+                }
+            }
     }
 
     private var analysisSheets: some View {
@@ -166,10 +182,17 @@ struct WorkspaceView: View {
                     Button("Save Document") { model.save() }
                     Button("Save Document As…") { model.save(asNew: true) }
                     Divider()
-                    ForEach(isGraph ? ["pdf", "svg", "png", "tiff"] : ["pdf", "svg", "png", "tiff", "csv", "tsv"], id: \.self) { format in
-                        Button("Export \(format.uppercased())…") { model.export(format: format) }
-                            .disabled(model.preview == nil)
+                    if isGraph {
+                        ForEach(["pdf", "svg", "png", "tiff", "h5xp"], id: \.self) { format in
+                            Button("Export \(format.uppercased())…") { model.export(format: format) }
+                                .disabled(model.preview == nil)
+                        }
+                    } else {
+                        Button("Export Analysis Plot…") { showAnalysisExport = true }
+                            .disabled(state.exportOptions == nil)
                     }
+                    Button("Send to Igor Pro…") { model.run("send_to_igor") }
+                        .disabled(model.preview == nil)
                 } label: {
                     Label("Save and Export", systemImage: "square.and.arrow.up")
                 }
