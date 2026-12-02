@@ -149,6 +149,45 @@ def test_contributor_fork_is_not_an_upstream_push_destination(monkeypatch):
         guard.check_push("origin", "https://github.com/contributor/fork.git")
 
 
+def test_swiftui_review_is_bound_to_branch_and_every_outgoing_commit(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    monkeypatch.setattr(guard, "ROOT", checkout)
+    guard.git("init")
+    guard.git("config", "user.email", "review@example.invalid")
+    guard.git("config", "user.name", "Review Test")
+    guard.git("commit", "--allow-empty", "-m", "Baseline")
+    previous = guard.git("rev-parse", "HEAD")
+    source = checkout / "Workspace.swift"
+    source.write_text("struct Workspace {}\n", encoding="utf-8")
+    guard.git("add", "Workspace.swift")
+    guard.git("commit", "-m", "Workspace")
+    head = guard.git("rev-parse", "HEAD")
+    review = tmp_path / "review.json"
+    refs = [(guard.SWIFTUI_REVIEW_REF, previous)]
+    record = {
+        "repository": "owner/review", "ref": refs[0][0], "previous": previous, "head": head,
+        "compound_compositions_absent": True, "measured_data_absent": True,
+    }
+    review.write_text(json.dumps(record), encoding="utf-8")
+    guard.check_swiftui_review(review, "owner/review", head, refs)
+    with pytest.raises(ValueError, match="existing development branch"):
+        guard.check_swiftui_review(review, "owner/review", head, [("refs/heads/main", previous)])
+    with pytest.raises(ValueError, match="every outgoing commit"):
+        guard.check_swiftui_review(review, "other/review", head, refs)
+
+    data = checkout / "placeholder.csv"
+    data.write_text("header\n", encoding="utf-8")
+    guard.git("add", "placeholder.csv")
+    guard.git("commit", "-m", "Add temporary file")
+    guard.git("rm", "placeholder.csv")
+    guard.git("commit", "-m", "Remove temporary file")
+    record["head"] = guard.git("rev-parse", "HEAD")
+    review.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="only text source"):
+        guard.check_swiftui_review(review, "owner/review", str(record["head"]), refs)
+
+
 def test_publisher_rejects_development_tree_before_git_or_network(tmp_path, monkeypatch):
     monkeypatch.setattr(releases, "ROOT", tmp_path)
     monkeypatch.setattr(releases.subprocess, "check_output", lambda *_a, **_kw: pytest.fail("No Git or network allowed"))

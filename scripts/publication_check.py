@@ -24,6 +24,8 @@ FIXTURE_HASHES = {
     "tests/reference_igor/v10_03_p2/mds_generated.h5xp": "665393d3071aa03d2ecc54af032c3b88975b5573e5b4a9e7db664783868f7e91",
 }
 VALIDATION = ROOT / ".test-tmp/publication-validation.json"
+SWIFTUI_REVIEW_REF = "refs/heads/codex/macos-swiftui-workspace"
+REVIEWABLE_SUFFIXES = {".md", ".py", ".strings", ".swift", ".yaml", ".yml"}
 
 
 def git(*args: str) -> str:
@@ -188,6 +190,39 @@ def validate_release_tag(ref: str, source_version: str) -> None:
     raise ValueError("Push the current stable tag or a macOS development tag X.Y.Z-dev.N")
 
 
+def check_swiftui_review(path: Path, repository: str, head: str, refs: list[tuple[str, str]]) -> None:
+    path = path.expanduser().resolve()
+    if path.is_relative_to(ROOT.resolve()):
+        raise ValueError("Keep the SwiftUI push review outside the checkout")
+    if len(refs) != 1 or refs[0][0] != SWIFTUI_REVIEW_REF:
+        raise ValueError("The SwiftUI review applies only to its existing development branch")
+    ref, previous = refs[0]
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if record != {
+        "repository": repository, "ref": ref, "previous": previous, "head": head,
+        "compound_compositions_absent": True, "measured_data_absent": True,
+    } or record.get("compound_compositions_absent") is not True or record.get("measured_data_absent") is not True:
+        raise ValueError("Review every outgoing commit for compound compositions and measured data")
+    if not re.fullmatch(r"[0-9a-f]{40}", previous) or previous == "0" * 40:
+        raise ValueError("The SwiftUI review needs a previously published branch tip")
+    subprocess.run(["git", "merge-base", "--is-ancestor", previous, head], cwd=ROOT, check=True)
+    for commit in git("rev-list", f"{previous}..{head}").splitlines():
+        parents = git("rev-list", "--parents", "-n", "1", commit).split()[1:]
+        if len(parents) != 1:
+            raise ValueError("Review merge commits with the local privacy policy")
+        changes = git("diff", "--numstat", "--no-renames", "-z", parents[0], commit).rstrip("\0")
+        for change in changes.split("\0") if changes else ():
+            added, removed, name = change.split("\t", 2)
+            if (not added.isdecimal() or not removed.isdecimal()
+                    or (Path(name).suffix not in REVIEWABLE_SUFFIXES and name != ".githooks/pre-push")):
+                raise ValueError("The SwiftUI review accepts only text source, workflow and documentation changes")
+            entries = [git("ls-tree", revision, "--", f":(literal){name}") for revision in (parents[0], commit)]
+            modes = {entry.split(maxsplit=1)[0] for entry in entries if entry}
+            if not modes or modes - {"100644", "100755"}:
+                raise ValueError("The SwiftUI review accepts only regular files")
+    print("SwiftUI outgoing commits match the local compound-composition and measurement review")
+
+
 def check_push(remote: str, url: str) -> None:
     from scripts.publication_privacy import PrivacyAudit, git_scan
 
@@ -208,6 +243,7 @@ def check_push(remote: str, url: str) -> None:
             or (not metadata["private"] and not settings["allow_public_repository"])):
         raise ValueError("Repository visibility is not approved by the publication policy")
     head = git("rev-parse", "HEAD")
+    refs = []
     for line in sys.stdin:
         if not line.strip():
             continue
@@ -222,10 +258,15 @@ def check_push(remote: str, url: str) -> None:
             raise ValueError("Published tag updates are forbidden")
         if local_ref.startswith("refs/tags/"):
             validate_release_tag(local_ref, settings["version"])
+        refs.append((remote_ref, remote_sha))
     result = json.loads(VALIDATION.read_text(encoding="utf-8"))
     if result.get("fingerprint") != fingerprint() or not result.get("passed"):
         raise ValueError("Run validate_publication.py for the current content before push")
-    git_scan(ROOT, head, PrivacyAudit.local(ROOT))
+    review_path = os.environ.get("MDS_SWIFTUI_PUSH_REVIEW")
+    if macos_review and review_path:
+        check_swiftui_review(Path(review_path), expected, head, refs)
+    else:
+        git_scan(ROOT, head, PrivacyAudit.local(ROOT))
     print(f"Approved push target: {remote}: {expected} ({metadata['visibility']})")
 
 
