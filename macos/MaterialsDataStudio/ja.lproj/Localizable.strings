@@ -339,3 +339,12 @@
 "Image Plot" = "画像プロット";
 "Box Plot" = "箱ひげ図";
 "Violin Plot" = "バイオリンプロット";
+"Recovery Center" = "復元センター";
+"Recovery Center…" = "復元センター…";
+"No Recovery Copies" = "復元コピーはありません";
+"Modified" = "更新日時";
+"Contents" = "内容";
+"Delete Copy…" = "コピーを削除…";
+"Recover Copy" = "コピーを復元";
+"Delete Recovery Copy?" = "復元コピーを削除しますか？";
+"Delete Copy" = "コピーを削除";

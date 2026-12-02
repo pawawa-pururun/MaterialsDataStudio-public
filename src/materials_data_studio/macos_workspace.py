@@ -9,12 +9,15 @@ from __future__ import annotations
 import base64
 import json
 import math
+import os
 import re
 import sys
+import tempfile
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from matplotlib.figure import Figure
 from PySide6.QtCore import QCoreApplication, Qt
@@ -23,6 +26,12 @@ from PySide6.QtWidgets import QApplication
 from materials_data_studio.config import APP_NAME, ORGANIZATION_NAME
 from materials_data_studio.core.models import ModuleType
 from materials_data_studio.core.recent_documents import recent_documents, remember_document
+from materials_data_studio.core.recovery import (
+    discard_recovery,
+    find_graph_recovery_paths,
+    find_recovery_candidates,
+    recovery_directory,
+)
 from materials_data_studio.core.session import load_session, save_session
 from materials_data_studio.macos_analysis_controls import (
     REPORT_ERRORS,
@@ -42,11 +51,16 @@ from materials_data_studio.plotting.matplotlib_backend import build_figure, expo
 from materials_data_studio.plotting.plot_spec import PlotSpec
 from materials_data_studio.tools.command_engine import CommandEngine, execute_document_command
 from materials_data_studio.tools.command_services import DocumentServices
-from materials_data_studio.tools.graph_document import EditableGraphDocument, load_graph_document
+from materials_data_studio.tools.graph_document import (
+    EditableGraphDocument,
+    load_graph_document,
+    save_graph_document,
+)
 from materials_data_studio.tools.graph_export import GraphicsSettings, save_graphics
 from materials_data_studio.tools.graph_history import GraphEditorController
 from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
 from materials_data_studio.ui.main_window import MainWindow
+from materials_data_studio.ui.recovery_center import recovery_summary
 from materials_data_studio.ui.tasks import Task
 
 
@@ -79,6 +93,9 @@ class Workspace:
         self.graph_fit_summary: str | None = None
         self.workbench: Workbench | None = None
         self.workbench_preview: PlotSpec | None = None
+        self.graph_recovered = False
+        self.graph_recovery_path: Path | None = None
+        self.graph_recovery_state = None
 
     def phase_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -199,6 +216,9 @@ class Workspace:
 
     def open_graph_document(self, document: EditableGraphDocument, path: Path | None = None) -> None:
         self.table_name = ""
+        self.graph_recovered = False
+        self.graph_recovery_path = None
+        self.graph_recovery_state = None
         self.editor = GraphEditorController(document, saved=path is not None)
         self.editor.path = path
         self.selection = document.current.graphs[0].name if document.current.graphs else ""
@@ -647,6 +667,63 @@ class Workspace:
                      if axis.name == name else axis for axis in graph.axes)
         self.editor.edit_graph(replace(graph, axes=axes), "Edit Axis")
 
+    def autosave(self) -> None:
+        if self.analysis is not None:
+            self.analysis._save_recovery_copy()
+        editor = self.editor
+        if editor is None or not self.graph_has_changes:
+            return
+        state = editor.document.current
+        if self.graph_recovery_state is state and self.graph_recovery_path and self.graph_recovery_path.exists():
+            return
+        if self.graph_recovery_path is None:
+            self.graph_recovery_path = recovery_directory() / f"graph-recovery-{os.getpid()}-{uuid4().hex}.mdsg"
+        self.graph_recovery_path.parent.mkdir(parents=True, exist_ok=True)
+        save_graph_document(self.graph_recovery_path, editor.document)
+        self.graph_recovery_state = state
+
+    @property
+    def graph_has_changes(self) -> bool:
+        return bool(self.editor and self.editor.dirty and (self.editor.history.count() or self.graph_recovered))
+
+    def recovery_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        if action == "close":
+            return self.snapshot(include_preview=False)
+        paths = [*(entry.path for entry in find_recovery_candidates()), *find_graph_recovery_paths()]
+        if action == "restore" or action == "delete":
+            path = next((item for item in paths if str(item) == request["id"]), None)
+            if path is None:
+                raise ValueError("The selected recovery file is no longer available.")
+            if action == "restore":
+                if path.suffix.lower() == ".mdss":
+                    self.start_analysis(path)
+                    assert self.analysis is not None
+                    self.analysis.state.path = None
+                    self.analysis.state.recovery_source = path
+                    self.analysis.state.modified = True
+                    self.analysis.undo_history.reset(clean=False)
+                else:
+                    self.open_graph_document(load_graph_document(path))
+                    self.graph_recovered = True
+                return self.snapshot()
+            allowed = {recovery_directory().resolve(), (Path(tempfile.gettempdir()) / "MaterialsDataStudio-graph-recovery").resolve()}
+            if request.get("confirmed") is not True or path.resolve().parent not in allowed:
+                raise ValueError("Confirm deletion of an application-owned recovery file.")
+            path.unlink(missing_ok=True)
+            paths.remove(path)
+        elif action != "list":
+            raise ValueError("Unknown recovery operation.")
+        entries = []
+        for path in paths:
+            try:
+                info = path.stat()
+            except FileNotFoundError:
+                continue
+            entries.append({"id": str(path), "kind": "analysis" if path.suffix.lower() == ".mdss" else "graph",
+                            "name": path.name, "summary": recovery_summary(path), "bytes": info.st_size,
+                            "modified": info.st_mtime})
+        return {**self.snapshot(include_preview=False), "recovery": entries}
+
     def save(self, path: Path) -> None:
         if self.kind == "analysis" and path.suffix.lower() == ".mdss":
             assert self.analysis is not None
@@ -655,9 +732,13 @@ class Workspace:
                                           for module in window.registry.modules()}
             save_session(window.state, path)
             window.undo_history.mark_clean()
+            window._discard_recovery_copy()
         elif self.kind == "graph" and path.suffix.lower() == ".mdsg":
             assert self.editor is not None
             self.editor.save(path)
+            self.graph_recovered = False
+            discard_recovery(self.graph_recovery_path)
+            self.graph_recovery_state = None
         else:
             raise ValueError("Choose .mdss for an analysis session or .mdsg for a graph document.")
         remember_document(path)
@@ -712,7 +793,7 @@ class Workspace:
             "hasAnalysis": self.analysis is not None,
             "hasGraph": self.editor is not None,
             "hasUnsaved": bool((self.analysis and self.analysis.state.modified)
-                               or (self.editor and self.editor.dirty and self.editor.history.count())),
+                               or self.graph_has_changes),
             "previewUnchanged": not include_preview,
             "preview": self.preview() if include_preview and not (self.kind == "graph" and self.table_name) else None,
         }
@@ -787,6 +868,12 @@ class Workspace:
             return {**self.snapshot(include_preview=False), "utility": run_utility(action, request)}
         if action.startswith("workbench_") and self.kind == "analysis":
             return self.workbench_action(action.removeprefix("workbench_"), request)
+        if action == "autosave":
+            self.autosave()
+            QCoreApplication.processEvents()
+            return self.snapshot(include_preview=False)
+        if action.startswith("recovery_"):
+            return self.recovery_action(action.removeprefix("recovery_"), request)
         if action.startswith("phase_") and self.kind == "analysis":
             return self.phase_action(action.removeprefix("phase_"), request)
         if action.startswith("peak_fit_") and self.kind == "analysis":

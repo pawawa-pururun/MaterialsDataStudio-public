@@ -14,7 +14,7 @@ final class WorkspaceModel: ObservableObject {
     private let engine = WorkspaceEngine()
     private var queuedOpen: URL?
 
-    var toolIsOpen: Bool { workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil || workspace.workbench != nil }
+    var toolIsOpen: Bool { workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil || workspace.workbench != nil || workspace.recovery != nil }
     var toolIsBusy: Bool { workspace.phase?.busy == true || workspace.fit?.busy == true || workspace.analysisJobBusy == true || workspace.workbench?.busy == true }
 
     var name: String {
@@ -32,6 +32,7 @@ final class WorkspaceModel: ObservableObject {
         guard workspace.fit == nil || command.hasPrefix("peak_fit_") else { return }
         guard workspace.cifStructure == nil || command.hasPrefix("cif_edit_") else { return }
         guard workspace.workbench == nil || command.hasPrefix("workbench_") else { return }
+        guard workspace.recovery == nil || command.hasPrefix("recovery_") else { return }
         busy = true
         Task {
             var succeeded = false

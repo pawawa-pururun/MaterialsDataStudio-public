@@ -84,6 +84,14 @@ struct MaterialsDataStudioApp: App {
                 .frame(minWidth: 820, minHeight: 520)
                 .tint(.teal)
                 .onOpenURL { model.open($0) }
+                .task(id: model.workspace.hasUnsaved) {
+                    while !Task.isCancelled && model.workspace.hasUnsaved {
+                        try? await Task.sleep(for: .seconds(60))
+                        if !Task.isCancelled && !model.toolIsOpen && !model.toolIsBusy {
+                            model.run("autosave")
+                        }
+                    }
+                }
                 .task {
                     delegate.model = model
                     #if DEBUG

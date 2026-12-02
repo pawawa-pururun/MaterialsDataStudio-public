@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageChops
 from pymatgen.core import Element
 
+from materials_data_studio.core.recovery import create_recovery_path, save_recovery_snapshot
 from materials_data_studio.core.session import load_session
 from materials_data_studio.macos_workspace import Workspace
 from materials_data_studio.modules.mpms.formula import calculate_molar_mass
@@ -341,3 +342,26 @@ def test_native_workbench_previews_and_applies_the_same_recipe(qapp, qtbot, tmp_
     workspace.dispatch({"command": "workbench_save_samples", "samples": [sample], "sample": sample["id"]})
     assert dataset.metadata["sample_id"] == sample["id"] and dataset.metadata["scale"] == expected.metadata["scale"]
     assert workspace.dispatch({"command": "workbench_close"})["preview"]
+
+
+def test_native_recovery_keeps_source_and_reopens_an_unsaved_copy(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    assert workspace.analysis is not None
+    recovery = create_recovery_path(process_id=2**31 - 1)
+    save_recovery_snapshot(workspace.analysis.state, recovery)
+    workspace.dispatch({"command": "welcome"})
+    candidates = workspace.dispatch({"command": "recovery_list"})["recovery"]
+    assert [entry["id"] for entry in candidates] == [str(recovery)]
+    recovered = workspace.dispatch({"command": "recovery_restore", "id": str(recovery)})
+    assert recovered["kind"] == "analysis" and recovered["path"] is None
+    assert recovered["hasUnsaved"] and recovery.is_file()
+    workspace.dispatch({"command": "transfer"})
+    workspace.dispatch({"command": "graph_command", "source": "Make /D /N=3 ScratchWave"})
+    workspace.dispatch({"command": "autosave"})
+    graph_copy = workspace.graph_recovery_path
+    assert graph_copy is not None and graph_copy.is_file()
+    assert load_graph_document(graph_copy).render_source().wave("root:ScratchWave") is not None

@@ -86,6 +86,7 @@ The **More** menu opens the molecular weight calculator, Shannon radii, and
 the RASX converter. Select multiple RASX files to export them as XY or DAT.
 Open **Analysis Workbench** from the same menu to compare and export results,
 preview and apply recipes, link registered samples, and inspect processing history.
+Use **Recovery Center** to open a retained session or graph as an unsaved copy.
 
 The SwiftUI review build uses the existing Python session and graph codecs,
 analysis routines and figure exports. Apple Silicon with macOS 15 or later is

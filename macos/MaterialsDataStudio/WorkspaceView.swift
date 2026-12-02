@@ -13,6 +13,7 @@ struct WorkspaceView: View {
     @State private var showCif = false
     @State private var utility: UtilityKind?
     @State private var showWorkbench = false
+    @State private var showRecovery = false
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
 
@@ -57,6 +58,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: $showPeakFit) { PeakFitEditor(model: model).interactiveDismissDisabled() }
         .sheet(item: $utility) { kind in UtilityEditor(kind: kind, model: model) }
         .sheet(isPresented: $showWorkbench) { WorkbenchEditor(model: model).interactiveDismissDisabled() }
+        .sheet(isPresented: $showRecovery) { RecoveryEditor(model: model).interactiveDismissDisabled() }
         .navigationSubtitle(isWelcome ? "" : (isGraph ? "Graph Editor" : "Materials Analysis"))
         .onChange(of: state.path) { _, _ in resetSelection() }
         .onChange(of: state.kind) { _, _ in resetSelection() }
@@ -67,6 +69,7 @@ struct WorkspaceView: View {
         .onChange(of: state.fit != nil) { _, opened in showPeakFit = opened }
         .onChange(of: state.cifStructure != nil) { _, opened in showCif = opened }
         .onChange(of: state.workbench != nil) { _, opened in showWorkbench = opened }
+        .onChange(of: state.recovery != nil) { _, opened in showRecovery = opened }
         .task(id: state.analysisJobBusy == true && model.error == nil) {
             while !Task.isCancelled && model.workspace.analysisJobBusy == true && model.error == nil {
                 try? await Task.sleep(for: .milliseconds(350))
@@ -161,6 +164,8 @@ struct WorkspaceView: View {
                         .disabled(model.busy || model.toolIsBusy)
                 }
                 Divider()
+                Button("Recovery Center…") { model.run("recovery_list") }
+                    .disabled(model.busy || model.toolIsBusy)
                 Button("Open Existing Desktop Tools") { model.openDesktopTools() }
             } label: {
                 Label("More", systemImage: "ellipsis.circle")

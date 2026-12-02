@@ -284,6 +284,15 @@ struct WorkbenchSample: Decodable {
     }
 }
 
+struct RecoveryEntry: Decodable, Identifiable {
+    let id: String
+    let kind: String
+    let name: String
+    let summary: String
+    let bytes: Int64
+    let modified: Double
+}
+
 struct WorkspaceState: Decodable {
     var kind = "welcome"
     var recents: [String] = []
@@ -299,6 +308,7 @@ struct WorkspaceState: Decodable {
     var fit: FitState?
     var utility: UtilityResult?
     var workbench: WorkbenchState?
+    var recovery: [RecoveryEntry]?
     var dirty: Bool?
     var canUndo: Bool?
     var canRedo: Bool?
