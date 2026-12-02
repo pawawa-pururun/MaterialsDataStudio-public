@@ -82,9 +82,15 @@ def prepare_user_cache(executable: Path, work: Path) -> bool:
     return True
 
 
-def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool, version: str) -> None:
+def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool, version: str,
+                       repository: str | None = None) -> None:
     """Exercise the final image and capture its mounted contents for local review."""
-    from materials_data_studio.integrations.macos_release import EXECUTABLE, bundle_version
+    from materials_data_studio.integrations.macos_release import (
+        EXECUTABLE,
+        UPDATE_REPOSITORY_KEY,
+        bundle_info,
+        bundle_version,
+    )
 
     with tempfile.TemporaryDirectory(prefix="mds-mount-", dir=work) as folder:
         mount = Path(folder)
@@ -97,6 +103,8 @@ def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool
             run(["codesign", "--verify", "--deep", "--strict", str(app)])
             if bundle_version(app) != version:
                 raise ValueError("The macOS disk image contains a different release")
+            if repository is not None and bundle_info(app).get(UPDATE_REPOSITORY_KEY) != repository:
+                raise ValueError("The macOS disk image contains a different update repository")
             run_smoke_tests(app / EXECUTABLE, work)
             worker = subprocess.run([str(app / EXECUTABLE), "--mds-update-worker", "check"],
                                     capture_output=True, text=True, check=True, timeout=30)
@@ -136,6 +144,11 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
             if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
                 raise ValueError("Build a release candidate from a clean checkout")
             commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    repository = None
+    if sys.platform == "darwin":
+        from materials_data_studio.integrations.macos_release import build_update_repository
+
+        repository = build_update_repository()
     check_qt_runtime()
     output, work = output.resolve(), work.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -183,7 +196,7 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
             run(["xcrun", "notarytool", "submit", str(artifact), *notary_options], timeout=1800)
             run(["xcrun", "stapler", "staple", str(artifact)])
             run(["xcrun", "stapler", "validate", str(artifact)])
-        verify_macos_image(artifact, folder.name, work, audit=macos_audit, version=version)
+        verify_macos_image(artifact, folder.name, work, audit=macos_audit, version=version, repository=repository)
     else:
         run_smoke_tests(executable, work)
         (folder / "INSTALL.txt").write_text(

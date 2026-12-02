@@ -29,8 +29,10 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from materials_data_studio.core.settings import create_settings
-from materials_data_studio.integrations import updates
+from materials_data_studio.integrations import macos_release, updates
 from materials_data_studio.ui.localization import StatusLabel, tr, translate_tree
+
+MACOS_REPOSITORY_SETTING = "updates/macos_repository"
 
 
 def startup_enabled() -> bool:
@@ -42,6 +44,11 @@ def set_startup_enabled(enabled: bool) -> None:
     current = getattr(QApplication.instance(), "_mds_update_controller", None)
     if current is not None and current.dialog is not None and isValid(current.dialog):
         current.dialog.sync_startup()
+
+
+def macos_repository_override() -> str | None:
+    value = create_settings().value(MACOS_REPOSITORY_SETTING)
+    return value if isinstance(value, str) and value in macos_release.UPDATE_REPOSITORIES else None
 
 
 class NotesBrowser(QTextBrowser):
@@ -63,8 +70,21 @@ class UpdateDialog(QDialog):
         self.version_label = QLabel()
         self.version_label.setProperty("mdsLiteralData", True)
         layout.addWidget(self.version_label)
+        self.sources: QComboBox | None = None
         self.versions: QComboBox | None = None
         if controller.macos:
+            self.sources = QComboBox()
+            self.sources.setAccessibleName("Update source")
+            self.sources.addItem("")
+            for repository in macos_release.UPDATE_REPOSITORIES:
+                self.sources.addItem(repository.split("/", 1)[0], repository)
+            source_label = QLabel("Update source")
+            source_label.setBuddy(self.sources)
+            source_row = QHBoxLayout()
+            source_row.addWidget(source_label)
+            source_row.addWidget(self.sources, 1)
+            layout.addLayout(source_row)
+            self.sources.currentIndexChanged.connect(controller.select_macos_source)
             self.versions = QComboBox()
             self.versions.setAccessibleName("Version to install")
             self.versions.setPlaceholderText(tr("Select a version"))
@@ -106,6 +126,16 @@ class UpdateDialog(QDialog):
         self.disable_startup.setChecked(not startup_enabled())
         self.disable_startup.blockSignals(previous)
 
+    def sync_sources(self) -> None:
+        if self.sources is None:
+            return
+        override = self.controller.mac_source_override
+        default_owner = self.controller.mac_default_repository.split("/", 1)[0]
+        with QSignalBlocker(self.sources):
+            self.sources.setItemText(0, tr("App default ({owner})").format(owner=default_owner))
+            self.sources.setCurrentIndex(self.sources.findData(override) if override else 0)
+        self.sources.setEnabled(self.controller.process is None)
+
     @staticmethod
     def open_link(url: QUrl) -> None:
         if url.scheme() == "https" and not url.userInfo():
@@ -129,6 +159,8 @@ class UpdateController(QObject):
         self.owner: QWidget | None = None
         self.plan: dict[str, Any] | None = None
         self.macos = sys.platform == "darwin"
+        self.mac_default_repository = macos_release.application_update_repository()
+        self.mac_source_override = macos_repository_override() if self.macos else None
         self.mac_plans: list[dict[str, Any]] = []
         self.mac_download: Path | None = None
         self.ready = False
@@ -140,11 +172,16 @@ class UpdateController(QObject):
         self.manual_used = False
         application.aboutToQuit.connect(self.cancel)
 
+    @property
+    def mac_repository(self) -> str:
+        return self.mac_source_override or self.mac_default_repository
+
     def release_url(self) -> str:
-        if self.plan:
-            tag = self.plan["release_tag"] if self.macos else "v" + self.plan["version"]
-            return updates.REPOSITORY + "/releases/tag/" + tag
-        return updates.RELEASES
+        if self.macos:
+            repository = self.plan["repository"] if self.plan else self.mac_repository
+            url = f"https://github.com/{repository}/releases"
+            return url + "/tag/" + self.plan["release_tag"] if self.plan else url
+        return updates.REPOSITORY + "/releases/tag/v" + self.plan["version"] if self.plan else updates.RELEASES
 
     def show(self, parent: QWidget | None = None) -> UpdateDialog:
         self.remember_owner(parent)
@@ -155,6 +192,7 @@ class UpdateController(QObject):
             self.dialog = dialog
             dialog.destroyed.connect(lambda: self.dialog_destroyed(dialog))
         self.dialog.sync_startup()
+        self.dialog.sync_sources()
         self.dialog.show()
         self.dialog.raise_()
         self.dialog.activateWindow()
@@ -193,7 +231,10 @@ class UpdateController(QObject):
             return
         if automatic and not startup_enabled():
             return
-        if not automatic and self.ready and self.plan and not force:
+        if self.macos:
+            self.mac_source_override = macos_repository_override()
+        if (not automatic and self.ready and self.plan and not force
+                and (not self.macos or self.plan["repository"] == self.mac_repository)):
             dialog = self.show(parent)
             dialog.status.setText("Update downloaded. Save your work and restart to install it.")
             dialog.notes.setMarkdown(self.plan.get("notes") or tr("Read the release notes on GitHub before updating."))
@@ -230,6 +271,8 @@ class UpdateController(QObject):
             arguments = ["--mds-update-worker", operation]
         else:
             arguments = ["-m", "materials_data_studio", "--mds-update-worker", operation]
+        if self.macos and operation == "check":
+            arguments.append(self.mac_repository)
         process.setProgram(sys.executable)
         process.setArguments(arguments)
         process.readyReadStandardOutput.connect(self.read_output)
@@ -238,6 +281,8 @@ class UpdateController(QObject):
         process.errorOccurred.connect(lambda error: self.failed_start(process, error))
         process.started.connect(lambda: self.write_request(process, operation))
         if self.dialog:
+            if self.dialog.sources is not None:
+                self.dialog.sources.setEnabled(False)
             if self.dialog.versions is not None:
                 self.dialog.versions.setEnabled(False)
                 if operation == "check":
@@ -351,12 +396,17 @@ class UpdateController(QObject):
         from materials_data_studio.integrations.macos_updates import validate_plan
 
         try:
-            self.mac_plans = [validate_plan(plan) for plan in result["plans"]]
+            plans = [validate_plan(plan) for plan in result["plans"]]
+            if any(plan["repository"] != self.mac_repository for plan in plans):
+                raise ValueError("macOS release list is from a different repository")
         except (ValueError, TypeError, AttributeError, KeyError):
+            self.mac_plans = []
+            self.plan = None
             if not self.automatic:
                 self.show().status.setText("The update information is invalid. Please try again later.")
                 self.reset_controls()
             return
+        self.mac_plans = plans
         self.plan = next((plan for plan in self.mac_plans if "-dev." not in plan["version"]), None)
         if self.automatic:
             if self.plan is None or not startup_enabled():
@@ -385,6 +435,17 @@ class UpdateController(QObject):
             dialog.notes.setPlainText(tr("Read the release notes on GitHub before updating."))
         self.reset_controls()
 
+    def select_macos_source(self, index: int) -> None:
+        if self.process is not None or self.dialog is None or self.dialog.sources is None or index < 0:
+            return
+        settings = create_settings()
+        if index == 0:
+            settings.remove(MACOS_REPOSITORY_SETTING)
+        else:
+            repository = macos_release.update_repository(self.dialog.sources.itemData(index))
+            settings.setValue(MACOS_REPOSITORY_SETTING, repository)
+        self.check(force=True)
+
     def select_macos_version(self, index: int) -> None:
         if self.process is not None or self.automatic or self.dialog is None:
             return
@@ -408,7 +469,9 @@ class UpdateController(QObject):
         self.dialog.notes.setMarkdown(notes or tr("Read the release notes on GitHub before updating."))
 
     def can_install_mac_version(self) -> bool:
-        return self.plan is not None and self.plan["version"] != updates.__version__
+        return self.plan is not None and (
+            self.plan["version"] != updates.__version__ or self.plan["repository"] != self.mac_default_repository
+        )
 
     def discard_mac_download(self) -> None:
         if self.mac_download is not None:
@@ -421,6 +484,7 @@ class UpdateController(QObject):
             self.dialog.version_label.setText(self.plan["version"] if self.plan else "")
             self.dialog.version_label.setVisible(self.plan is not None)
             if self.macos:
+                self.dialog.sync_sources()
                 version = tr("Installed version: {version}").format(version=updates.__version__)
                 if self.automatic and self.plan is not None:
                     version += "   ·   " + tr("Latest stable: {version}").format(version=self.plan["version"])

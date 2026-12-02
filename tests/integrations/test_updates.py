@@ -110,3 +110,19 @@ def test_restart_arms_graceful_exit_not_immediate_termination(plan, monkeypatch)
     monkeypatch.setattr(updates, "installed_manager", lambda *_a, **_k: manager)
     updates.arm_restart(plan, [])
     assert calls == [(pending, False, True, [])]
+
+
+def test_worker_passes_explicit_repository_only_to_macos_check(monkeypatch, capsys):
+    from materials_data_studio.integrations import macos_release, macos_updates
+
+    fork = macos_release.FORK_REPOSITORY
+    selected = []
+    monkeypatch.setattr(macos_updates, "check", lambda repository: selected.append(repository) or {"plans": []})
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert updates.worker_main(["check", fork]) == 0
+    assert selected == [fork]
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert updates.worker_main(["check", fork]) == 1
+    assert selected == [fork]
+    assert '"event": "error"' in capsys.readouterr().out

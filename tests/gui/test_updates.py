@@ -241,10 +241,10 @@ def test_synchronous_windows_start_failure_restores_retry_controls(qapp, qtbot, 
     c.deleteLater()
 
 
-def mac_plans():
+def mac_plans(repository=updates.macos_release.OFFICIAL_REPOSITORY):
     versions = ["0.21.1-dev.2", "0.21.0", "0.20.0", "0.19.0-dev.1"]
     return [{
-        "version": v, "release_tag": "v" + v, "filename": f"MaterialsDataStudio-v{v}-macos-arm64.dmg",
+        "repository": repository, "version": v, "release_tag": "v" + v, "filename": f"MaterialsDataStudio-v{v}-macos-arm64.dmg",
         "size": 100, "sha256": "a" * 64, "notes": f"Notes for {v}",
     } for v in versions]
 
@@ -296,5 +296,48 @@ def test_macos_startup_offer_ignores_dev_builds_when_latest_stable_is_installed(
     c = updates.UpdateController(qapp)
     c.macos = c.automatic = True
     c.offer_macos({"supported": True, "plans": mac_plans()})
+    assert c.dialog is None
+    c.deleteLater()
+
+
+def test_macos_source_setting_switches_catalog_clears_download_and_restores_default(qapp, qtbot, monkeypatch, tmp_path):
+    official = updates.macos_release.OFFICIAL_REPOSITORY
+    fork = updates.macos_release.FORK_REPOSITORY
+    monkeypatch.setattr(updates.macos_release, "application_update_repository", lambda: fork)
+    c = make_controller(qapp, qtbot, macos=True)
+    checked = []
+    monkeypatch.setattr(c, "start", lambda operation: checked.append((operation, c.mac_repository)))
+    sources = c.dialog.sources
+    assert sources is not None
+    assert sources.currentText() == "App default (pawawa-pururun)"
+    c.check()
+    assert checked == [("check", fork)]
+    c.offer_macos({"supported": True, "plans": mac_plans(fork)})
+    c.mac_download = tmp_path / "staged"
+    c.mac_download.mkdir()
+    c.ready = True
+
+    sources.setCurrentIndex(sources.findData(official))
+    assert checked[-1] == ("check", official)
+    assert updates.macos_repository_override() == official
+    assert c.plan is None and not c.ready and not (tmp_path / "staged").exists()
+    assert c.release_url() == f"https://github.com/{official}/releases"
+    c.offer_macos({"supported": True, "plans": mac_plans(fork)})
+    assert c.plan is None
+    c.offer_macos({"supported": True, "plans": mac_plans(official)})
+    assert c.release_url() == f"https://github.com/{official}/releases/tag/v0.21.0"
+
+    sources.setCurrentIndex(0)
+    assert updates.macos_repository_override() is None
+    assert checked[-1] == ("check", fork)
+    c.deleteLater()
+
+
+def test_macos_fork_without_stable_leaves_startup_silent(qapp, qtbot, monkeypatch):
+    fork = updates.macos_release.FORK_REPOSITORY
+    monkeypatch.setattr(updates.macos_release, "application_update_repository", lambda: fork)
+    c = updates.UpdateController(qapp)
+    c.macos = c.automatic = True
+    c.offer_macos({"supported": True, "plans": [mac_plans(fork)[0]]})
     assert c.dialog is None
     c.deleteLater()

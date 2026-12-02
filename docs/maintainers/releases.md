@@ -164,6 +164,12 @@ verified files as a GitHub prerelease. The mounted-image audit stays on the
 build runner. For a successful build-only run from `main`, enter its numeric
 Actions run ID in `existing_run` to verify and publish that same DMG.
 
+The macOS app records the update repository at build time. Actions uses the
+repository that runs the build when it is an approved update source.
+Local or private build repositories default to `tanabe0719/MaterialsDataStudio-public`.
+Set `MDS_MAC_UPDATE_REPOSITORY` to the intended approved repository when building
+in a separate checkout for distribution.
+
 Set `publish` to false for a build-only run. To keep private review inputs
 for manual publication, also enable `release_candidate` in a private build
 repository. Apple Silicon maintainers can prepare equivalent inputs locally.
@@ -196,6 +202,12 @@ and their assets while offering those versions.
 GitHubプレリリースに掲載します。マウントした中身の監査ファイルはビルドランナー上
 で扱います。すでに `main` でビルドに成功したDMGを再利用する場合は
 `existing_run` にそのActions実行IDを指定します。
+
+macOSアプリはビルド時に更新元を記録します。Actionsでは、ビルドを実行する
+リポジトリが対応する更新元なら、そのリポジトリを使います。ローカルや非公開リポジトリで
+実行する場合の既定値は `tanabe0719/MaterialsDataStudio-public` です。別の作業コピーで
+配布用ビルドを作る場合は、`MDS_MAC_UPDATE_REPOSITORY` に配布先として使う対応リポジトリを
+指定します。
 
 ビルドだけを行う場合は `publish` を無効にします。手動公開用の監査成果物も
 残す場合は、非公開ビルド用リポジトリで `release_candidate` を有効にします。
