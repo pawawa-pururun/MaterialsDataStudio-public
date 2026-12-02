@@ -11,6 +11,10 @@ on:
         description: Commit checked by the release workflow
         type: string
         default: ''
+      macos_dev_version:
+        description: Explicit macOS development version (X.Y.Z-dev.N)
+        type: string
+        default: ''
       release_audit:
         description: Upload the mounted macOS DMG payload for private release review
         type: boolean
@@ -41,6 +45,8 @@ jobs:
       OMP_NUM_THREADS: "1"
       MACOSX_DEPLOYMENT_TARGET: "15.0"
       DESKTOP_TARGET: ${{ inputs.platform == 'macos' && 'macos-arm64' || 'linux-x86_64' }}
+      MACOS_DEV_VERSION: ${{ inputs.macos_dev_version }}
+      RELEASE_AUDIT: ${{ inputs.release_audit }}
       PACKAGE_EXTENSION: ${{ inputs.platform == 'macos' && 'dmg' || 'tar.gz' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,11 +68,21 @@ jobs:
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: uv sync --frozen --extra dev
       - run: uv run --no-sync python -m scripts.publication_check
+      - name: Test the native updater
+        if: runner.os == 'macOS'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --no-sync pytest -q tests/integrations/test_macos_updates.py tests/gui/test_updates.py
       - name: Build native application and run frozen smoke checks
         shell: bash
         run: |
           build_args=()
-          if [ "$RUNNER_OS" = macOS ]; then build_args+=(--macos-audit); fi
+          if [ "$RUNNER_OS" = macOS ] && { [ -z "$MACOS_DEV_VERSION" ] || [ "$RELEASE_AUDIT" = true ]; }; then
+            build_args+=(--macos-audit)
+          fi
+          if [ -n "$MACOS_DEV_VERSION" ]; then
+            build_args+=(--macos-dev-version "$MACOS_DEV_VERSION")
+          fi
           uv run --no-sync python scripts/build_desktop.py --output "$RUNNER_TEMP/mds-native-assets" "${build_args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -91,6 +107,16 @@ jobs:
         with:
           name: MaterialsDataStudio-macos-audit
           path: ${{ runner.temp }}/mds-native-assets/MaterialsDataStudio-v*-macos-arm64.dmg.audit.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: runner.os == 'macOS' && inputs.macos_dev_version != '' && inputs.release_audit && github.event.repository.private
+        with:
+          name: MaterialsDataStudio-macos-development-sources
+          path: |
+            ${{ runner.temp }}/mds-native-assets/*-CorrespondingSources.zip
+            ${{ runner.temp }}/mds-native-assets/macos-development-build.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

@@ -44,7 +44,8 @@ def test_source_worker_exits_without_qt_or_network():
             "assert 'PySide6.QtWidgets' not in sys.modules; raise SystemExit(result)")
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["value"] == {"supported": False, "plan": None}
+    empty = {"plans": []} if sys.platform == "darwin" else {"plan": None}
+    assert json.loads(result.stdout)["value"] == {"supported": False, **empty}
 
 
 def test_installed_manager_uses_only_public_full_windows_feed(monkeypatch):

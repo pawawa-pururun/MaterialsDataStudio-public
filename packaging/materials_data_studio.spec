@@ -152,6 +152,8 @@ coll = COLLECT(
 if sys.platform == "darwin":
     with open(os.path.join(source_root, "materials_data_studio", "version.py"), encoding="utf-8") as stream:
         app_version = re.search(r'__version__\s*=\s*"([^"]+)"', stream.read()).group(1)
+    release_version = os.environ.get("MDS_MAC_RELEASE_VERSION", app_version)
+    app_version = release_version.split("-", 1)[0]
     bundle = BUNDLE(
         coll,
         name="Materials Data Studio.app",
@@ -162,6 +164,7 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleShortVersionString": app_version,
             "CFBundleVersion": app_version,
+            "MDSReleaseVersion": release_version,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": os.environ.get("MACOSX_DEPLOYMENT_TARGET", "13.0"),
             "CFBundleDocumentTypes": [

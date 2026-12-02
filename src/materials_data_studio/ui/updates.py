@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
+import tempfile
+from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, QProcess, QTimer, QUrl
+from packaging.version import Version
+from PySide6.QtCore import QObject, QProcess, QSignalBlocker, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -58,6 +63,14 @@ class UpdateDialog(QDialog):
         self.version_label = QLabel()
         self.version_label.setProperty("mdsLiteralData", True)
         layout.addWidget(self.version_label)
+        self.versions: QComboBox | None = None
+        if controller.macos:
+            self.versions = QComboBox()
+            self.versions.setAccessibleName("Version to install")
+            self.versions.setPlaceholderText(tr("Select a version"))
+            self.versions.currentIndexChanged.connect(controller.select_macos_version)
+            self.versions.hide()
+            layout.addWidget(self.versions)
         self.notes = NotesBrowser()
         self.notes.setOpenLinks(False)
         self.notes.anchorClicked.connect(self.open_link)
@@ -74,7 +87,7 @@ class UpdateDialog(QDialog):
         self.release_notes.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(controller.release_url())))
         row.addWidget(self.release_notes)
         self.recheck = QPushButton("Check again")
-        self.recheck.clicked.connect(lambda: controller.check(force=True))
+        self.recheck.clicked.connect(controller.recheck)
         self.recheck.hide()
         row.addWidget(self.recheck)
         row.addStretch(1)
@@ -115,6 +128,9 @@ class UpdateController(QObject):
         self.dialog: UpdateDialog | None = None
         self.owner: QWidget | None = None
         self.plan: dict[str, Any] | None = None
+        self.macos = sys.platform == "darwin"
+        self.mac_plans: list[dict[str, Any]] = []
+        self.mac_download: Path | None = None
         self.ready = False
         self.automatic = False
         self.operation = ""
@@ -125,7 +141,10 @@ class UpdateController(QObject):
         application.aboutToQuit.connect(self.cancel)
 
     def release_url(self) -> str:
-        return updates.REPOSITORY + "/releases/tag/v" + self.plan["version"] if self.plan else updates.RELEASES
+        if self.plan:
+            tag = self.plan["release_tag"] if self.macos else "v" + self.plan["version"]
+            return updates.REPOSITORY + "/releases/tag/" + tag
+        return updates.RELEASES
 
     def show(self, parent: QWidget | None = None) -> UpdateDialog:
         self.remember_owner(parent)
@@ -167,9 +186,9 @@ class UpdateController(QObject):
             self.manual_used = True
         if self.process is not None:
             if not automatic:
-                self.automatic = False
                 dialog = self.show(parent)
                 if self.operation == "check":
+                    self.automatic = False
                     dialog.status.setText("Checking for updates…")
             return
         if automatic and not startup_enabled():
@@ -181,6 +200,8 @@ class UpdateController(QObject):
             self.reset_controls()
             return
         self.automatic = automatic
+        self.discard_mac_download()
+        self.mac_plans = []
         self.plan = None
         self.ready = False
         if not automatic:
@@ -188,6 +209,15 @@ class UpdateController(QObject):
             dialog.status.setText("Checking for updates…")
             dialog.notes.clear()
         self.start("check")
+
+    def recheck(self) -> None:
+        if self.macos and self.automatic and self.mac_plans:
+            self.automatic = False
+            self.manual_used = True
+            self.discard_mac_download()
+            self.offer_macos({"supported": True, "plans": self.mac_plans})
+        else:
+            self.check(force=True)
 
     def start(self, operation: str) -> None:
         self.operation = operation
@@ -208,6 +238,10 @@ class UpdateController(QObject):
         process.errorOccurred.connect(lambda error: self.failed_start(process, error))
         process.started.connect(lambda: self.write_request(process, operation))
         if self.dialog:
+            if self.dialog.versions is not None:
+                self.dialog.versions.setEnabled(False)
+                if operation == "check":
+                    self.dialog.versions.hide()
             self.dialog.version_label.setVisible(self.plan is not None)
             self.dialog.action.setEnabled(False)
             self.dialog.recheck.setEnabled(False)
@@ -221,7 +255,10 @@ class UpdateController(QObject):
 
     def write_request(self, process: QProcess, operation: str) -> None:
         if operation == "download":
-            process.write(json.dumps(self.plan).encode("utf-8"))
+            request = self.plan
+            if self.mac_download is not None and request is not None:
+                request = {**request, "folder": str(self.mac_download)}
+            process.write(json.dumps(request).encode("utf-8"))
         process.closeWriteChannel()
 
     def failed_start(self, process: QProcess, error: QProcess.ProcessError) -> None:
@@ -259,11 +296,16 @@ class UpdateController(QObject):
         process.deleteLater()
         result = self.received
         if code or self.protocol_error or self.buffer.strip() or result is None:
-            if not self.automatic:
+            if self.operation == "download":
+                self.discard_mac_download()
+            if not self.automatic or self.operation == "download":
                 self.show().status.setText("Update operation failed. Please check your connection and try again.")
                 self.reset_controls()
             return
         if self.operation == "check":
+            if self.macos:
+                self.offer_macos(result)
+                return
             candidate = result.get("plan")
             try:
                 self.plan = updates.validate_plan(candidate) if candidate is not None else None
@@ -278,10 +320,12 @@ class UpdateController(QObject):
             self.offer(bool(result.get("supported")))
         elif result.get("ready") is True:
             self.ready = True
-            self.automatic = False
+            if not self.macos:
+                self.automatic = False
             self.show().status.setText("Update downloaded. Save your work and restart to install it.")
             self.reset_controls()
         else:
+            self.discard_mac_download()
             self.show().status.setText("Update operation failed. Please check your connection and try again.")
             self.reset_controls()
 
@@ -303,15 +347,104 @@ class UpdateController(QObject):
             dialog.notes.setPlainText(tr("Read the release notes on GitHub before updating."))
         self.reset_controls()
 
+    def offer_macos(self, result: dict[str, Any]) -> None:
+        from materials_data_studio.integrations.macos_updates import validate_plan
+
+        try:
+            self.mac_plans = [validate_plan(plan) for plan in result["plans"]]
+        except (ValueError, TypeError, AttributeError, KeyError):
+            if not self.automatic:
+                self.show().status.setText("The update information is invalid. Please try again later.")
+                self.reset_controls()
+            return
+        self.plan = next((plan for plan in self.mac_plans if "-dev." not in plan["version"]), None)
+        if self.automatic:
+            if self.plan is None or not startup_enabled():
+                return
+            installed = Version(updates.__version__)
+            target = Version(self.plan["version"])
+            if installed == target or (not installed.is_devrelease and target < installed):
+                return
+            if QApplication.activeModalWidget() is not None:
+                QTimer.singleShot(500, lambda: self.offer_macos(result) if self.automatic and self.process is None else None)
+                return
+        dialog = self.show()
+        versions = dialog.versions
+        if versions is not None:
+            with QSignalBlocker(versions):
+                versions.clear()
+                if not self.automatic:
+                    for plan in self.mac_plans:
+                        versions.addItem(plan["version"])
+                    versions.setCurrentIndex(self.mac_plans.index(self.plan) if self.plan is not None else -1)
+            versions.setVisible(not self.automatic and bool(self.mac_plans))
+        if result.get("supported"):
+            self.describe_mac_version()
+        else:
+            dialog.status.setText("Open MDS from a writable Applications folder to use in-app updates.")
+            dialog.notes.setPlainText(tr("Read the release notes on GitHub before updating."))
+        self.reset_controls()
+
+    def select_macos_version(self, index: int) -> None:
+        if self.process is not None or self.automatic or self.dialog is None:
+            return
+        self.discard_mac_download()
+        self.plan = self.mac_plans[index] if 0 <= index < len(self.mac_plans) else None
+        self.describe_mac_version()
+        self.reset_controls()
+
+    def describe_mac_version(self) -> None:
+        if self.dialog is None:
+            return
+        if self.plan is None:
+            self.dialog.status.setText("Choose a version to install." if self.mac_plans else "No macOS releases are available.")
+        elif not self.can_install_mac_version():
+            self.dialog.status.setText("The selected version is already installed.")
+        elif self.automatic:
+            self.dialog.status.setText("The latest stable version is available to install.")
+        else:
+            self.dialog.status.setText("Review the selected version before downloading.")
+        notes = self.plan.get("notes") if self.plan else None
+        self.dialog.notes.setMarkdown(notes or tr("Read the release notes on GitHub before updating."))
+
+    def can_install_mac_version(self) -> bool:
+        return self.plan is not None and self.plan["version"] != updates.__version__
+
+    def discard_mac_download(self) -> None:
+        if self.mac_download is not None:
+            shutil.rmtree(self.mac_download, ignore_errors=True)
+            self.mac_download = None
+            self.ready = False
+
     def reset_controls(self) -> None:
         if self.dialog:
             self.dialog.version_label.setText(self.plan["version"] if self.plan else "")
             self.dialog.version_label.setVisible(self.plan is not None)
+            if self.macos:
+                version = tr("Installed version: {version}").format(version=updates.__version__)
+                if self.automatic and self.plan is not None:
+                    version += "   ·   " + tr("Latest stable: {version}").format(version=self.plan["version"])
+                self.dialog.version_label.setText(version)
+                self.dialog.version_label.show()
+                if self.dialog.versions is not None:
+                    self.dialog.versions.setEnabled(True)
             self.dialog.progress.hide()
             self.dialog.action.setEnabled(True)
             self.dialog.recheck.setVisible(self.plan is not None)
             self.dialog.recheck.setEnabled(True)
             text = "Restart and update" if self.ready else "Download update" if self.plan else "Check again"
+            if self.macos:
+                self.dialog.recheck.setVisible(self.plan is not None or bool(self.mac_plans))
+                if self.automatic:
+                    self.dialog.recheck.setText("Choose version…")
+                else:
+                    self.dialog.recheck.setText("Check again")
+                if not self.can_install_mac_version() and self.mac_plans:
+                    self.dialog.action.setEnabled(False)
+                    text = "Download update"
+                elif self.can_install_mac_version() and self.plan is not None:
+                    if Version(self.plan["version"]) < Version(updates.__version__):
+                        text = "Restart and downgrade" if self.ready else "Download older version"
             self.dialog.action.setText(text)
             self.dialog.close_button.setText("Later")
             translate_tree(self.dialog)
@@ -322,7 +455,18 @@ class UpdateController(QObject):
         if self.ready and self.plan:
             self.restart()
         elif self.plan:
-            self.automatic = False
+            if self.macos:
+                if not self.can_install_mac_version():
+                    return
+                from materials_data_studio.integrations.macos_updates import DOWNLOAD_PREFIX
+
+                try:
+                    self.mac_download = Path(tempfile.mkdtemp(prefix=DOWNLOAD_PREFIX))
+                except OSError:
+                    self.show().status.setText("Could not prepare the update download. Please try again.")
+                    return
+            else:
+                self.automatic = False
             self.show().status.setText("Downloading update… You can cancel and retry later.")
             self.start("download")
         else:
@@ -334,6 +478,9 @@ class UpdateController(QObject):
             process.kill()
             process.waitForFinished(1500)
             process.deleteLater()
+        self.discard_mac_download()
+        if process and self.macos and self.operation == "download":
+            self.describe_mac_version()
         if reset and self.dialog is not None and isValid(self.dialog):
             self.reset_controls()
 
@@ -361,11 +508,21 @@ class UpdateController(QObject):
         if busy():
             QMessageBox.information(self.dialog, tr("Software updates"), tr("Wait for running analyses or procedures to finish, then retry."))
             return
+        from materials_data_studio.integrations import macos_updates
+
         try:
-            if updates.other_instances_running():
+            backend = macos_updates if self.macos else updates
+            if backend.other_instances_running():
                 QMessageBox.information(self.dialog, tr("Software updates"), tr("Close other running MDS instances before updating."))
                 return
-            updates.arm_restart(self.plan, manager.prepare_restart() if manager is not None else [])
+            args = manager.prepare_restart() if manager is not None else []
+            if self.macos:
+                if self.mac_download is None:
+                    raise ValueError("The macOS update is missing")
+                macos_updates.arm_restart(self.plan, args, self.mac_download)
+                self.mac_download = None
+            else:
+                updates.arm_restart(self.plan, args)
             if manager is not None:
                 manager.finish_restart()
         except Exception:

@@ -1,4 +1,4 @@
-"""Consent-driven, installed-Windows updates from the public full-package feed."""
+"""Installed-Windows updates and the shared update worker protocol."""
 from __future__ import annotations
 
 import json
@@ -149,9 +149,14 @@ def worker_main(arguments: list[str]) -> int:
     """Bounded JSON protocol; no URLs, paths, credentials or code from the caller."""
     def emit(event: str, value: Any) -> None:
         print(json.dumps({"event": event, "value": value}, ensure_ascii=True), flush=True)
+    find_update, download_update = check, download
+    if sys.platform == "darwin":
+        from materials_data_studio.integrations import macos_updates
+
+        find_update, download_update = macos_updates.check, macos_updates.download
     try:
         if arguments == ["check"]:
-            result = check()
+            result = find_update()
         elif arguments == ["download"]:
             raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
             if len(raw) > MAX_MESSAGE:
@@ -159,7 +164,7 @@ def worker_main(arguments: list[str]) -> int:
             plan = json.loads(raw)
             if not isinstance(plan, dict):
                 raise ValueError("Invalid request")
-            result = download(plan, lambda value: emit("progress", max(0, min(100, int(value)))))
+            result = download_update(plan, lambda value: emit("progress", max(0, min(100, int(value)))))
         else:
             raise ValueError("Unknown operation")
         emit("result", result)

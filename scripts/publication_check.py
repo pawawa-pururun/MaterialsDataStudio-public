@@ -173,6 +173,21 @@ def gitleaks() -> None:
                     "--report-format=json", "--report-path=" + str(output / "gitleaks-publication.json")], cwd=ROOT, check=True)
 
 
+def validate_release_tag(ref: str, source_version: str) -> None:
+    from packaging.version import Version
+
+    from materials_data_studio.integrations.macos_release import release_version
+
+    prefix = "refs/tags/v"
+    if ref == prefix + source_version:
+        return
+    if ref.startswith(prefix):
+        base, marker, _ = release_version(ref.removeprefix(prefix)).partition("-dev.")
+        if marker and Version(base) >= Version(source_version):
+            return
+    raise ValueError("Push the current stable tag or a macOS development tag X.Y.Z-dev.N")
+
+
 def check_push(remote: str, url: str) -> None:
     from scripts.publication_privacy import PrivacyAudit, git_scan
 
@@ -198,8 +213,8 @@ def check_push(remote: str, url: str) -> None:
             raise ValueError("Push only the currently validated checkout and its version tag.")
         if remote_ref.startswith("refs/tags/") and set(remote_sha) != {"0"} and local_sha != remote_sha:
             raise ValueError("Published tag updates are forbidden")
-        if local_ref.startswith("refs/tags/") and local_ref != "refs/tags/v" + config()["version"]:
-            raise ValueError("Only the current version tag may be pushed")
+        if local_ref.startswith("refs/tags/"):
+            validate_release_tag(local_ref, settings["version"])
     result = json.loads(VALIDATION.read_text(encoding="utf-8"))
     if result.get("fingerprint") != fingerprint() or not result.get("passed"):
         raise ValueError("Run validate_publication.py for the current content before push")

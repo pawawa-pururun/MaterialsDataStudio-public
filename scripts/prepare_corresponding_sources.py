@@ -48,14 +48,14 @@ def fetch(record: dict) -> Path:
     return path
 
 
-def prepare(*, bundle: bool = False) -> Path | None:
+def prepare(*, bundle: bool = False, bundle_output: Path | None = None) -> Path | None:
     records = source_manifest()
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         paths = list(pool.map(fetch, records))
-    if not bundle:
+    if not bundle and bundle_output is None:
         return None
     version = json.loads((ROOT / "packaging/publication.json").read_text(encoding="utf-8"))["version"]
-    destination = ROOT / f"release_assets/MaterialsDataStudio-v{version}-CorrespondingSources.zip"
+    destination = bundle_output or ROOT / f"release_assets/MaterialsDataStudio-v{version}-CorrespondingSources.zip"
     temporary = destination.with_suffix(".zip.partial")
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
         for path in paths:
@@ -73,4 +73,6 @@ def prepare(*, bundle: bool = False) -> Path | None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", action="store_true")
-    prepare(bundle=parser.parse_args().bundle)
+    parser.add_argument("--bundle-output", type=Path)
+    args = parser.parse_args()
+    prepare(bundle=args.bundle, bundle_output=args.bundle_output)

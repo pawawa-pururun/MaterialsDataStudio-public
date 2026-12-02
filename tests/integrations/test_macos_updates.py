@@ -1,0 +1,168 @@
+"""Release identity, pinned downloads, and the native macOS bundle replacement."""
+from __future__ import annotations
+
+import hashlib
+import io
+import plistlib
+import sys
+from pathlib import Path
+
+import pytest
+
+from materials_data_studio.integrations import macos_release, macos_updates
+
+
+def published(version, *assets, draft=False, prerelease=False):
+    return {
+        "tag_name": "v" + version, "draft": draft, "prerelease": prerelease,
+        "body": "## English\nTest\n## 日本語\n合成データ", "assets": list(assets),
+    }
+
+
+def image_asset(version, payload=b"test dmg"):
+    return {
+        "name": macos_release.dmg_name(version), "state": "uploaded", "size": len(payload),
+        "digest": "sha256:" + hashlib.sha256(payload).hexdigest(),
+    }
+
+
+def test_catalog_offers_development_and_retained_stable_versions(monkeypatch):
+    monkeypatch.setattr(macos_updates, "installed_bundle", lambda: Path("/Applications/Test.app"))
+    monkeypatch.setattr(macos_updates, "get_release_json", lambda _url: [
+        published("0.20.0", image_asset("0.20.0"), image_asset("0.19.0")),
+        published("0.21.0-dev.2", image_asset("0.21.0-dev.2"), prerelease=True),
+        published("0.21.0-dev.10", image_asset("0.21.0-dev.10"), prerelease=True),
+        published("0.22.0", image_asset("0.22.0"), draft=True),
+        published("0.23.0", {"name": "MaterialsDataStudio-v0.23.0-Setup.exe"}),
+        published("0.24.0", image_asset("0.24.0"), prerelease=True),
+        published("0.25.0-dev.1", image_asset("0.25.0-dev.1")),
+        published("0.26.0", {**image_asset("0.26.0"), "digest": None}),
+    ])
+    result = macos_updates.check()
+    assert result["supported"]
+    assert [p["version"] for p in result["plans"]] == ["0.21.0-dev.10", "0.21.0-dev.2", "0.20.0", "0.19.0"]
+    assert result["plans"][-1]["release_tag"] == "v0.20.0"
+    assert result["plans"][-1]["notes"] == ""
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("filename", "../app.dmg"),
+    ("version", "0.18.1-beta"),
+    ("release_tag", "../release"),
+    ("release_tag", "v99.0.0-dev.1"),
+    ("sha256", ""),
+    ("size", True),
+])
+def test_reject_invalid_bundle_download_identity(key, value):
+    plan = next(macos_updates.release_plans(published("0.18.1", image_asset("0.18.1"))))
+    plan[key] = value
+    with pytest.raises(ValueError):
+        macos_updates.validate_plan(plan)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX staging permissions")
+def test_downloads_a_downgrade_by_pinned_release_and_verifies_bytes(monkeypatch, tmp_path):
+    payload = b"test dmg"
+    release = published("0.20.0", image_asset("0.19.0", payload))
+    plan = next(macos_updates.release_plans(release))
+    monkeypatch.setattr(macos_updates, "__version__", "0.21.0-dev.1")
+    monkeypatch.setattr(macos_updates, "installed_bundle", lambda: Path("/Applications/Test.app"))
+    monkeypatch.setattr(macos_updates.tempfile, "gettempdir", lambda: str(tmp_path))
+    folder = tmp_path / (macos_updates.DOWNLOAD_PREFIX + "test_dmg")
+    folder.mkdir(mode=0o700)
+    calls, progress = [], []
+
+    def metadata(url):
+        calls.append(url)
+        return release
+
+    def data(url):
+        calls.append(url)
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr(macos_updates, "get_release_json", metadata)
+    monkeypatch.setattr(macos_updates, "github_open", data)
+    assert macos_updates.download({**plan, "folder": str(folder)}, progress.append) == {"ready": True}
+    assert calls == [
+        macos_updates.RELEASE_API + "/tags/v0.20.0",
+        macos_updates.REPOSITORY + "/releases/download/v0.20.0/" + macos_release.dmg_name("0.19.0"),
+    ]
+    assert (folder / plan["filename"]).read_bytes() == payload
+    assert macos_updates.downloaded_plan(folder)["version"] == "0.19.0"
+    assert progress == [100]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX staging permissions")
+@pytest.mark.parametrize("changed_metadata", [False, True])
+def test_download_refuses_modified_package(monkeypatch, tmp_path, changed_metadata):
+    release = published("0.19.0", image_asset("0.19.0"))
+    plan = next(macos_updates.release_plans(release))
+    monkeypatch.setattr(macos_updates, "installed_bundle", lambda: Path("/Applications/Test.app"))
+    monkeypatch.setattr(macos_updates.tempfile, "gettempdir", lambda: str(tmp_path))
+    folder = tmp_path / (macos_updates.DOWNLOAD_PREFIX + "test_dmg")
+    folder.mkdir(mode=0o700)
+    response = published("0.19.0", image_asset("0.19.0", b"test bad")) if changed_metadata else release
+    monkeypatch.setattr(macos_updates, "get_release_json", lambda _url: response)
+    monkeypatch.setattr(macos_updates, "github_open", lambda _url: io.BytesIO(b"test bad"))
+    with pytest.raises(ValueError, match=r"changed|checksum"):
+        macos_updates.download({**plan, "folder": str(folder)}, lambda _percent: None)
+    assert not (folder / "release.json").exists()
+
+
+def fake_bundle(bundle, version):
+    executable = bundle / macos_release.EXECUTABLE
+    executable.parent.mkdir(parents=True)
+    with (bundle / "Contents/Info.plist").open("wb") as stream:
+        plistlib.dump({
+            "CFBundleIdentifier": macos_release.BUNDLE_ID, "CFBundleExecutable": executable.name,
+            "CFBundleShortVersionString": version.split("-")[0], "CFBundleVersion": "1",
+            "CFBundlePackageType": "APPL", macos_release.VERSION_KEY: version,
+        }, stream)
+    return executable
+
+
+def test_bundle_identity_falls_back_to_legacy_stable(tmp_path):
+    app = tmp_path / macos_release.BUNDLE_NAME
+    fake_bundle(app, "0.17.4")
+    plist = app / "Contents/Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    del info[macos_release.VERSION_KEY]
+    plist.write_bytes(plistlib.dumps(info))
+    assert macos_release.bundle_version(app) == "0.17.4"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Native macOS disk image and atomic swap")
+@pytest.mark.parametrize("launch_fails", [False, True])
+def test_native_mount_verify_swap_and_restore(monkeypatch, tmp_path, launch_fails):
+    old_version = "0.21.1-dev.2"
+    target_version = "0.20.0"
+    bundle = tmp_path / "Installed Materials Data Studio.app"
+    source = tmp_path / "payload"
+    incoming = source / macos_release.BUNDLE_NAME
+    for app, version in ((bundle, old_version), (incoming, target_version)):
+        executable = fake_bundle(app, version)
+        code = tmp_path / "test.c"
+        code.write_text("int main(void) { return 0; }\n", encoding="ascii")
+        macos_updates.native(["/usr/bin/clang", str(code), "-o", str(executable)])
+        macos_updates.native(["/usr/bin/codesign", "--force", "--sign", "-", str(app)])
+    folder = tmp_path / "download"
+    folder.mkdir()
+    dmg = folder / macos_release.dmg_name(target_version)
+    macos_updates.native(["/usr/bin/hdiutil", "create", "-format", "UDZO", "-srcfolder", str(source), str(dmg)])
+    plan = next(macos_updates.release_plans(published(target_version, image_asset(target_version, dmg.read_bytes()))))
+
+    def relaunch(app, args):
+        assert args == ["--welcome"]
+        assert macos_release.bundle_version(app) == target_version
+        if launch_fails:
+            raise OSError("simulated relaunch failure")
+
+    monkeypatch.setattr(macos_updates, "relaunch", relaunch)
+    monkeypatch.setattr(macos_updates, "other_instances_running", lambda: False)
+    if launch_fails:
+        with pytest.raises(OSError, match="relaunch"):
+            macos_updates.install(bundle, folder, plan, ["--welcome"])
+    else:
+        macos_updates.install(bundle, folder, plan, ["--welcome"])
+    assert macos_release.bundle_version(bundle) == (old_version if launch_fails else target_version)
+    assert not list(tmp_path.glob(".mds-replacement-*"))

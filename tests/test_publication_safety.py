@@ -446,3 +446,68 @@ def test_release_notes_link_only_the_selected_platforms(desktop):
     for platform, suffix in (("linux", "linux-x86_64.tar.gz"), ("macos", "macos-arm64.dmg")):
         link = f"https://github.com/owner/project/releases/download/v0.17.1/MaterialsDataStudio-v0.17.1-{suffix}"
         assert notes.count(link) == (2 if platform in desktop else 0)
+
+
+def test_stable_release_only_cleans_stable_history_and_preserves_mac_assets(monkeypatch):
+    version = "0.22.0"
+    commit = "a" * 40
+    tag = "v" + version
+    old_dmg = releases.desktop_package_names("0.21.0")["macos"]
+    archived = {"name": old_dmg, "size": 42, "digest": "sha256:" + "b" * 64}
+    stable = {"tag_name": "v0.21.0", "draft": False, "prerelease": False, "assets": [archived]}
+    dev = {"tag_name": "v0.22.0-dev.1", "draft": False, "prerelease": True}
+    monkeypatch.setattr(releases, "target_repository", lambda: {"full_name": "owner/repo"})
+    monkeypatch.setattr(releases, "identity", lambda: (version, commit))
+    monkeypatch.setattr(releases, "api", lambda endpoint: {"sha": commit} if endpoint.endswith(tag) else {})
+    monkeypatch.setattr(releases, "all_releases", lambda _repository: [stable, dev])
+
+    _, _, _, prior, _ = releases.release_context()
+    assert prior == [stable]
+    with pytest.raises(ValueError, match="historical macOS package"):
+        releases.verify_retained_macos(prior, {})
+    releases.verify_retained_macos(prior, {old_dmg: {"size": archived["size"], "digest": archived["digest"]}})
+
+
+def test_macos_development_promotion_keeps_the_stable_latest(monkeypatch, tmp_path):
+    from scripts import publish_macos_development
+
+    version = "0.22.0-dev.1"
+    commit = "a" * 40
+    checksum = "b" * 64
+    approved = {"SHA256SUMS": {"size": 42, "digest": "sha256:" + checksum}}
+    draft = {"id": 1, "tag_name": "v" + version, "draft": True, "prerelease": True, "html_url": "https://example.com"}
+    calls = []
+    monkeypatch.setattr(releases, "target_repository", lambda: {"full_name": "owner/repo"})
+    monkeypatch.setattr(releases, "all_releases", lambda _repository: [draft])
+    monkeypatch.setattr(releases.subprocess, "check_output", lambda *_args, **_kwargs: commit)
+    monkeypatch.setattr(publish_macos_development, "checked_assets", lambda *_args: approved)
+    monkeypatch.setattr(releases, "verify_remote", lambda *args: calls.append(args))
+
+    def api(endpoint, *, method="GET", payload=None):
+        if method == "GET":
+            return {"sha": commit}
+        calls.append((endpoint, method, payload))
+
+    monkeypatch.setattr(releases, "api", api)
+    with pytest.raises(ValueError, match="approved SHA256SUMS"):
+        publish_macos_development.publish("promote", version, tmp_path, notes=None, checksum="wrong")
+    assert calls == []
+    publish_macos_development.publish("promote", version, tmp_path, notes=None, checksum=checksum)
+    assert calls == [
+        ("owner/repo", 1, approved),
+        ("repos/owner/repo/releases/1", "PATCH", {"draft": False, "prerelease": True, "make_latest": "false"}),
+    ]
+
+
+@pytest.mark.parametrize("ref", ["refs/tags/v0.17.4", "refs/tags/v0.17.4-dev.1", "refs/tags/v0.17.5-dev.10"])
+def test_publication_allows_current_stable_and_macos_development_tags(ref):
+    guard.validate_release_tag(ref, "0.17.4")
+
+
+@pytest.mark.parametrize("ref", [
+    "refs/tags/v0.17.5", "refs/tags/v0.17.3-dev.1", "refs/tags/v0.17.5-beta.1",
+    "refs/tags/v0.17.5-dev.0", "refs/tags/0.17.5-dev.1",
+])
+def test_publication_rejects_unrelated_tags(ref):
+    with pytest.raises(ValueError):
+        guard.validate_release_tag(ref, "0.17.4")

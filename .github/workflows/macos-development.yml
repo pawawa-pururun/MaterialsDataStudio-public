@@ -1,0 +1,44 @@
+name: macOS development build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Development version (for example, 0.17.5-dev.1)
+        required: true
+        type: string
+      release_candidate:
+        description: Prepare private distribution audit files and corresponding sources
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a private location for pre-publication artifacts
+        env:
+          DEVELOPMENT_VERSION: ${{ inputs.version }}
+          RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+          PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+        run: |
+          if [ -z "$DEVELOPMENT_VERSION" ]; then
+            echo "::error::Provide a development version X.Y.Z-dev.N."
+            exit 1
+          fi
+          if [ "$RELEASE_CANDIDATE" = true ] && [ "$PRIVATE_REPOSITORY" != true ]; then
+            echo "::error::Build in an approved private checkout or locally on Apple Silicon for release review."
+            exit 1
+          fi
+  package:
+    needs: source
+    uses: ./.github/workflows/desktop-packages.yml
+    with:
+      platform: macos
+      source_ref: ${{ github.sha }}
+      macos_dev_version: ${{ inputs.version }}
+      release_audit: ${{ inputs.release_candidate }}

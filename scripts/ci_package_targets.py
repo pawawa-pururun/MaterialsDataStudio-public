@@ -14,7 +14,9 @@ SPECIFIC = {
     "windows": ("packaging/*.ps1", "packaging/version_info.txt", "packaging/velopack.json",
                 "scripts/verify_installer.py", "scripts/verify_local_package.py", "scripts/fetch_velopack.py"),
     "linux": ("src/materials_data_studio/integrations/linux_files.py",),
-    "macos": ("packaging/macos_entitlements.plist",),
+    "macos": ("packaging/macos_entitlements.plist", ".github/workflows/macos-development.yml",
+              "src/materials_data_studio/integrations/macos_*.py", "scripts/publish_macos_development.py",
+              "tests/integrations/test_macos_updates.py"),
 }
 
 
