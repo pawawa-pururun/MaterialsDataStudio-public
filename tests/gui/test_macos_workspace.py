@@ -29,7 +29,12 @@ from materials_data_studio.plotting.appearance import load_plot_appearance
 from materials_data_studio.plotting.interactive_export import export_plot_curves, figure_export_spec
 from materials_data_studio.plotting.matplotlib_backend import export_figure
 from materials_data_studio.tools.graph_document import load_graph_document
-from materials_data_studio.tools.graph_export import GraphicsSettings, save_graphics
+from materials_data_studio.tools.graph_export import (
+    GraphicsSettings,
+    data_columns,
+    save_data,
+    save_graphics,
+)
 from materials_data_studio.tools.rasx_converter import convert_rasx_file
 from materials_data_studio.tools.shannon import shannon_radii_for_element
 
@@ -40,6 +45,46 @@ def assert_same_pixels(actual: Path, expected: Path) -> None:
     with Image.open(actual) as first, Image.open(expected) as second:
         assert first.size == second.size
         assert ImageChops.difference(first.convert("RGB"), second.convert("RGB")).getbbox() is None
+
+
+def test_native_graph_text_import_and_exports_match_shared_graph_io(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "graph"})
+    file = tmp_path / "Synthetic example.csv"
+    file.write_text("Index,Signal\n" + "".join(f"{i},{i ** 2}\n" for i in range(6)), encoding="utf8")
+    mapping = workspace.dispatch({"command": "graph_import_open", "path": str(file)})["graphImport"]
+    assert mapping["start"] == 2
+    assert [col["name"] for col in mapping["columns"]] == ["Index", "Signal"]
+    values = {"command": "graph_import_apply", "names": ["axis_x", "signal"], "kinds": ["Number", "Number"]}
+    imported = workspace.dispatch(values)
+    assert not imported.get("graphImport")
+    assert {item["id"] for item in imported["waves"]} == {"root:axis_x", "root:signal"}
+    workspace.dispatch({"command": "graph_import_open", "path": str(file)})
+    with pytest.raises(ValueError, match="already exists"):
+        workspace.dispatch(values)
+    workspace.dispatch({"command": "graph_import_cancel"})
+
+    graph = workspace.dispatch({"command": "graph_command", "source": "Display /N=Example signal vs axis_x"})
+    assert graph["selected"] == "Example"
+    selected = [item["id"] for item in graph["graphExportSeries"]]
+    editor = workspace.editor
+    assert editor is not None
+    actual = tmp_path / "exported.tsv"
+    expected = tmp_path / "expected.tsv"
+    workspace.dispatch({"command": "export", "path": str(actual),
+                        "options": {"series": selected, "displayed": False}})
+    save_data(expected, data_columns(editor.document, "Example", selected, displayed=False), "\t")
+    assert expected.read_bytes() == actual.read_bytes()
+
+    actual_figure = tmp_path / "exported.png"
+    expected_figure = tmp_path / "expected.png"
+    workspace.dispatch({"command": "export", "path": str(actual_figure),
+                        "options": {"customSize": True, "width": 10.16, "height": 7.62,
+                                    "color": False, "dpi": 150}})
+    save_graphics(expected_figure, editor.document, "Example",
+                  GraphicsSettings(format="png", size_inches=(4, 3), dpi=150, color=False))
+    assert_same_pixels(actual_figure, expected_figure)
 
 
 def test_native_preferences_and_export_reuse_shared_appearance(qapp, tmp_path, monkeypatch):

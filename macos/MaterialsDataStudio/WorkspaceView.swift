@@ -11,7 +11,8 @@ struct WorkspaceView: View {
     @State private var filter = ""
     @State private var showCommands = false
     @State private var showCreateGraph = false
-    @State private var showAnalysisExport = false
+    @State private var showPlotExport = false
+    @State private var showGraphImport = false
     @State private var showPhaseSearch = false
     @State private var showPeakFit = false
     @State private var showCif = false
@@ -94,15 +95,25 @@ struct WorkspaceView: View {
             }
             .sheet(isPresented: $showCreateGraph) { GraphCreationEditor(model: model) }
             .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
-            .sheet(isPresented: $showAnalysisExport) {
+            .sheet(isPresented: $showPlotExport) {
                 if let options = state.exportOptions {
-                    AnalysisExportEditor(model: model, options: options, curves: state.series ?? [])
+                    PlotExportEditor(model: model, options: options, series: exportSeries, isGraph: isGraph)
                 }
             }
     }
 
+    private var exportSeries: [WorkspaceItem] {
+        if isGraph { return state.graphExportSeries ?? [] }
+        return (state.series ?? []).enumerated().map { WorkspaceItem(id: String($0.offset), name: $0.element) }
+    }
+
     private var analysisSheets: some View {
         documentSheets
+            .sheet(isPresented: $showGraphImport) {
+                if let mapping = state.graphImport {
+                    GraphTextImportEditor(model: model, mapping: mapping).interactiveDismissDisabled()
+                }
+            }
             .sheet(isPresented: $showPhaseSearch) { PhaseSearchEditor(model: model).interactiveDismissDisabled() }
             .sheet(isPresented: $showPeakFit) { PeakFitEditor(model: model).interactiveDismissDisabled() }
             .sheet(item: $utility) { kind in UtilityEditor(kind: kind, model: model) }
@@ -126,6 +137,7 @@ struct WorkspaceView: View {
             .onChange(of: state.cifStructure != nil) { _, opened in showCif = opened }
             .onChange(of: state.workbench != nil) { _, opened in showWorkbench = opened }
             .onChange(of: state.recovery != nil) { _, opened in showRecovery = opened }
+            .onChange(of: state.graphImport != nil) { _, opened in showGraphImport = opened }
     }
 
     private func resetSelection() {
@@ -154,8 +166,15 @@ struct WorkspaceView: View {
                 toolButton("Open Document", "folder") { model.openDocument() }
             } else {
                 if isGraph {
-                    toolButton("Create Graph or Table", "plus") { showCreateGraph = true }
-                        .disabled(state.waves?.isEmpty != false)
+                    Menu {
+                        Button("Load Waves…") { model.importGraphData() }
+                        Button("Create Graph or Table") { showCreateGraph = true }
+                            .disabled(state.waves?.isEmpty != false)
+                    } label: {
+                        Label("Add to Graph Document", systemImage: "plus")
+                    }
+                    .help("Add to Graph Document")
+                    .disabled(model.busy)
                 } else {
                     toolButton("Import Data", "plus") { model.importData() }
                     toolButton("Edit Plot in Graph Editor", "chart.xyaxis.line") {
@@ -182,15 +201,8 @@ struct WorkspaceView: View {
                     Button("Save Document") { model.save() }
                     Button("Save Document As…") { model.save(asNew: true) }
                     Divider()
-                    if isGraph {
-                        ForEach(["pdf", "svg", "png", "tiff", "h5xp"], id: \.self) { format in
-                            Button("Export \(format.uppercased())…") { model.export(format: format) }
-                                .disabled(model.preview == nil)
-                        }
-                    } else {
-                        Button("Export Analysis Plot…") { showAnalysisExport = true }
-                            .disabled(state.exportOptions == nil)
-                    }
+                    Button(isGraph ? "Export Graph…" : "Export Analysis Plot…") { showPlotExport = true }
+                        .disabled(state.exportOptions == nil)
                     Button("Send to Igor Pro…") { model.run("send_to_igor") }
                         .disabled(model.preview == nil)
                 } label: {

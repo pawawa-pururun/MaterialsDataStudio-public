@@ -43,6 +43,7 @@ from materials_data_studio.macos_analysis_controls import (
 )
 from materials_data_studio.macos_cif_workspace import CifWorkspace
 from materials_data_studio.macos_fit_workspace import FitWorkspace
+from materials_data_studio.macos_graph_io import GraphTextImport, export_graph
 from materials_data_studio.macos_phase_workspace import PhaseWorkspace
 from materials_data_studio.macos_preferences import (
     read_preferences,
@@ -68,7 +69,6 @@ from materials_data_studio.tools.graph_document import (
     load_graph_document,
     save_graph_document,
 )
-from materials_data_studio.tools.graph_export import GraphicsSettings, save_graphics
 from materials_data_studio.tools.graph_history import GraphEditorController
 from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
 from materials_data_studio.ui.main_window import MainWindow
@@ -110,6 +110,7 @@ class Workspace:
         self.graph_recovered = False
         self.graph_recovery_path: Path | None = None
         self.graph_recovery_state = None
+        self.graph_import: GraphTextImport | None = None
         self.system_theme = "light"
         self.refresh_preferences()
 
@@ -271,6 +272,7 @@ class Workspace:
 
     def open_graph_document(self, document: EditableGraphDocument, path: Path | None = None) -> None:
         self.table_name = ""
+        self.graph_import = None
         self.graph_recovered = False
         self.graph_recovery_path = None
         self.graph_recovery_state = None
@@ -628,6 +630,34 @@ class Workspace:
         doc = self.editor.document
         self.editor.commit(doc.current, put_waves(doc, model.changes(), overwrite=True), "Edit Table Cell")
 
+    def import_graph_data(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        from materials_data_studio.tools.graph_waves import append_itx_waves
+        from materials_data_studio.tools.igor_itx import read_itx
+
+        if self.editor is None:
+            raise ValueError("Open a graph document first.")
+        editor, document = self.editor, self.editor.document
+        if action == "open":
+            path = Path(request["path"])
+            if path.suffix.lower() == ".itx":
+                editor.commit(document.current, append_itx_waves(document, read_itx(path)), "Load Igor Text waves")
+                return self.snapshot(include_preview=False)
+            self.graph_import = GraphTextImport(path)
+        elif action == "apply" and self.graph_import is not None:
+            updated = self.graph_import.apply(document, request)
+            editor.commit(document.current, updated, "Load general text waves")
+            self.graph_import = None
+            return self.snapshot()
+        elif action == "cancel":
+            self.graph_import = None
+            return self.snapshot(include_preview=False)
+        elif action != "preview":
+            raise ValueError("Unknown graph import operation.")
+        if self.graph_import is None:
+            raise ValueError("Select a text file to preview first.")
+        preview = self.graph_import.preview(request)
+        return {**self.snapshot(include_preview=False), "graphImport": preview}
+
     def transfer_plot(self) -> None:
         from materials_data_studio.plotting.igor_export import GraphExportState
         from materials_data_studio.tools.graph_workflows import from_plot_spec
@@ -804,15 +834,9 @@ class Workspace:
     def export(self, path: Path, options: dict[str, Any]) -> None:
         if self.kind == "analysis":
             self.export_analysis(path, options)
-        elif self.kind == "graph" and self.selection:
+        elif self.kind == "graph" and (self.selection or path.suffix.lower() == ".h5xp"):
             assert self.editor is not None
-            if path.suffix.lower() == ".h5xp":
-                from materials_data_studio.tools.graph_h5xp import save_h5xp
-
-                save_h5xp(path, self.editor.document)
-            else:
-                save_graphics(path, self.editor.document, self.selection,
-                              GraphicsSettings(format=path.suffix.lower().removeprefix(".")))
+            export_graph(path, self.editor.document, self.selection, options)
         else:
             raise ValueError("Select a graph to export.")
 
@@ -948,6 +972,8 @@ class Workspace:
             document = editor.document
             graph = document.graph(self.selection) if self.selection else None
             appearance = document.current.layout.get(self.selection, {}).get("view", {}).get("traces", {})
+            images = document.current.layout.get(self.selection, {}).get("view", {}).get("images", {})
+            size = IgorMatplotlibRenderer.export_size(graph) if graph else None
             result.update(
                 path=str(editor.path) if editor.path else None,
                 title=document.source.basename,
@@ -960,6 +986,15 @@ class Workspace:
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
                 series=[trace.name for trace in graph.traces] if graph else [],
+                exportOptions={"width": size[0] * 2.54, "height": size[1] * 2.54,
+                               "dpi": 300, "transparent": False} if size else None,
+                graphExportSeries=([
+                    {"id": f"trace:{trace.name}", "name": trace.name,
+                     "visible": appearance.get(trace.name, {}).get("visible", True)} for trace in graph.traces
+                ] + [
+                    {"id": f"image:{image.wave}", "name": image.wave,
+                     "visible": images.get(image.wave, {}).get("visible", not image.hidden)} for image in graph.images
+                ]) if graph else [],
                 traces=[{"id": trace.name, "mode": trace.mode, "visible": appearance.get(trace.name, {}).get("visible", True),
                          "color": appearance.get(trace.name, {}).get("color") or ("#" + "".join(f"{round(channel / 257):02x}"
                                                                                            for channel in trace.color_igor) if trace.color_igor else None),
@@ -981,10 +1016,14 @@ class Workspace:
             self.system_theme = system_theme
         if self.analysis_job is not None and action not in {"analysis_poll", "analysis_stop"}:
             raise ValueError("Wait for the analysis or stop it before editing the workspace.")
+        if self.graph_import is not None and not action.startswith("graph_import_"):
+            raise ValueError("Finish or cancel the active wave import first.")
         if action in {"analysis_setting", "analysis_run", "analysis_poll", "analysis_stop"} and self.kind == "analysis":
             return self.analysis_control_action(action, request)
         if action.startswith("utility_"):
             return {**self.snapshot(include_preview=False), "utility": run_utility(action, request)}
+        if action.startswith("graph_import_") and self.kind == "graph":
+            return self.import_graph_data(action.removeprefix("graph_import_"), request)
         if action.startswith("workbench_") and self.kind == "analysis":
             return self.workbench_action(action.removeprefix("workbench_"), request)
         if action == "autosave":

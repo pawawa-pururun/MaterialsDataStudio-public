@@ -32,16 +32,14 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from materials_data_studio.core.native_numeric_text import IndexedNumericRows
 from materials_data_studio.tools.graph_waves import (
     MAX_TEXT_COLUMNS,
     column_names,
-    detect_start,
-    fast_text_rows,
     import_columns,
     make_wave,
+    parse_text_columns,
     read_text,
-    text_rows,
+    text_column_defaults,
 )
 from materials_data_studio.tools.pxp_model import PxpWave
 from materials_data_studio.ui.file_dialogs import QFileDialog
@@ -124,24 +122,7 @@ class TextImportDialog(QDialog):
 
                 def parse(source: str = text, separator: str = delimiter,
                           cancelled: Event = stop) -> tuple[Sequence[list[str]], int, list[int]]:
-                    indexed = fast_text_rows(source, separator, cancelled)
-                    if indexed is not None:
-                        return indexed, indexed.start, []
-                    rows = text_rows(source, separator, cancelled=cancelled)
-                    start = detect_start(rows, cancelled=cancelled)
-                    # One worker-side suffix scan covers late columns too. A
-                    # preview sample must never determine scientific data width.
-                    widths = [0] * len(rows)
-                    maximum = 0
-                    for index in range(len(rows) - 1, -1, -1):
-                        if index % 1024 == 0 and cancelled.is_set():
-                            raise InterruptedError("Text parsing stopped")
-                        maximum = max(maximum, len(rows[index]))
-                        widths[index] = maximum
-                    width = max(len(column_names(rows, start)), widths[start] if widths else 0)
-                    if width > MAX_TEXT_COLUMNS:
-                        raise ValueError(f"General-text import supports at most {MAX_TEXT_COLUMNS} data columns. Choose the correct delimiter or split the file.")
-                    return rows, start, widths
+                    return parse_text_columns(source, separator, cancelled)
 
                 parent = self.parentWidget()
                 owner = parent if not self.isVisible() and parent is not None else self
@@ -188,11 +169,7 @@ class TextImportDialog(QDialog):
 
     def populate_columns(self, *_args: Any) -> None:
         start = self.start.value() - 1
-        names = column_names(self.rows, start) if self.header.isChecked() else []
-        row_width = self.rows.width if isinstance(self.rows, IndexedNumericRows) else (
-            self._data_widths[start] if start < len(self._data_widths) else 0
-        )
-        width = max(len(names), row_width)
+        width, columns = text_column_defaults(self.rows, self._data_widths, start, self.header.isChecked())
         self._valid_columns = 0 < width <= MAX_TEXT_COLUMNS
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(self._valid_columns)
         self.preview_note.setText(
@@ -215,21 +192,12 @@ class TextImportDialog(QDialog):
                     item.setForeground(self.palette().highlightedText())
                 self.preview.setItem(i, col, item)
         self.columns.setRowCount(width if self._valid_columns else 0)
-        type_sample = self.rows[start:start + 30]
-        for col in range(width if self._valid_columns else 0):
+        for col, (name, format_name) in enumerate(columns):
             self.columns.setItem(col, 0, QTableWidgetItem(str(col + 1)))
-            name = names[col] if col < len(names) and names[col] else f"wave{col}"
             self.columns.setItem(col, 1, QTableWidgetItem(name))
             kind = QComboBox()
             kind.addItems(["Number", "Text", "Skip"])
-            if name.casefold() in {"comment", "comments", "remark", "remarks"}:
-                kind.setCurrentText("Text")
-            try:
-                for row in type_sample:
-                    if col < len(row) and row[col]:
-                        float(row[col].replace("D", "E").replace("d", "e"))
-            except ValueError:
-                kind.setCurrentText("Text")
+            kind.setCurrentText(format_name)
             self.columns.setCellWidget(col, 2, kind)
 
     def load(self) -> None:

@@ -76,9 +76,11 @@ struct MaterialsDataStudioApp: App {
             let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
             if success && tool == "preferences" { return }
             if success, let tool, !tool.isEmpty {
-                model.run(tool) { opened in
+                let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_WAVES"]
+                model.run(tool, tool == "graph_import_open" ? ["path": path ?? ""] : [:]) { opened in
                     let ready = model.phasePreview != nil || model.fitPreview != nil
                         || model.workspace.workbench != nil || model.workspace.recovery != nil
+                        || model.workspace.graphImport != nil
                     captureTestWindow(success: opened && ready)
                 }
             } else {

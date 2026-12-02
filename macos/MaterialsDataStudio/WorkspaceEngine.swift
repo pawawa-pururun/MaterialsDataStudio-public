@@ -37,6 +37,23 @@ struct AnalysisExportOptions: Decodable {
     var transparent: Bool
 }
 
+struct GraphTextColumn: Decodable, Identifiable {
+    let id: Int
+    var name: String
+    var kind: String
+}
+
+struct GraphTextMapping: Decodable {
+    let name: String
+    let delimiter: String
+    let start: Int
+    let header: Bool
+    let maximum: Int
+    let first: Int
+    let rows: [[String]]
+    let columns: [GraphTextColumn]
+}
+
 struct AnalysisOption: Decodable, Identifiable {
     let id: String
     let label: String
@@ -334,6 +351,8 @@ struct WorkspaceState: Decodable {
     var options: [AnalysisOption]?
     var analysisControls: [AnalysisControlSection]?
     var exportOptions: AnalysisExportOptions?
+    var graphExportSeries: [WorkspaceItem]?
+    var graphImport: GraphTextMapping?
     var analysisJobBusy: Bool?
     var analysisFeedback: String?
     var analysisSelected: String?

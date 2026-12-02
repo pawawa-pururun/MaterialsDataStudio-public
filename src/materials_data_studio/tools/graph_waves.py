@@ -67,6 +67,19 @@ def put_waves(document: EditableGraphDocument, waves: list[PxpWave], *, overwrit
     return result
 
 
+def append_itx_waves(document: EditableGraphDocument, waves: list[PxpWave]) -> GraphState:
+    occupied = {wave.igor_path.casefold() for wave in document.render_source().waves}
+    imported = []
+    for wave in waves:
+        reference, sequence = wave.igor_path, 1
+        while reference.casefold() in occupied:
+            sequence += 1
+            reference = f"{wave.igor_path}_{sequence}"
+        occupied.add(reference.casefold())
+        imported.append(replace(wave, igor_path=reference, name=reference.rsplit(":", 1)[-1]))
+    return put_waves(document, imported)
+
+
 def validate_references(document: EditableGraphDocument, state: GraphState) -> None:
     source = replace(document.source, waves=document.source.waves if state.waves is None else state.waves)
     for graph in state.graphs:
@@ -526,6 +539,45 @@ def column_names(rows: Sequence[list[str]], start: int) -> list[str]:
     if previous[0].lstrip().startswith("["):
         return []
     return [c.strip().lstrip("#").strip() for c in previous]
+
+
+def parse_text_columns(
+    text: str, delimiter: str, cancelled: Event | None = None,
+) -> tuple[Sequence[list[str]], int, list[int]]:
+    """Find the first data row and retain the column widths after each offset."""
+    indexed = fast_text_rows(text, delimiter, cancelled)
+    if indexed is not None:
+        return indexed, indexed.start, []
+    rows = text_rows(text, delimiter, cancelled=cancelled)
+    start = detect_start(rows, cancelled=cancelled)
+    widths = [0] * len(rows)
+    maximum = 0
+    for index in range(len(rows) - 1, -1, -1):
+        if index % 1024 == 0:
+            _check_cancelled(cancelled)
+        maximum = max(maximum, len(rows[index]))
+        widths[index] = maximum
+    width = max(len(column_names(rows, start)), widths[start] if widths else 0)
+    if width > MAX_TEXT_COLUMNS:
+        raise ValueError(f"General-text import supports at most {MAX_TEXT_COLUMNS} data columns. Choose the correct delimiter or split the file.")
+    return rows, start, widths
+
+
+def text_column_defaults(
+    rows: Sequence[list[str]], widths: list[int], start: int, use_header: bool,
+) -> tuple[int, list[tuple[str, str]]]:
+    """Suggest names and column types from the same preview used by both frontends."""
+    names = column_names(rows, start) if use_header else []
+    row_width = rows.width if isinstance(rows, IndexedNumericRows) else (widths[start] if start < len(widths) else 0)
+    width = max(len(names), row_width)
+    sample = rows[start:start + 30]
+    columns = []
+    for col in range(width if width <= MAX_TEXT_COLUMNS else 0):
+        name = names[col] if col < len(names) and names[col] else f"wave{col}"
+        text = (name.casefold() in {"comment", "comments", "remark", "remarks"}
+                or any(col < len(row) and row[col] and not _numeric(row[col]) for row in sample))
+        columns.append((name, "Text" if text else "Number"))
+    return width, columns
 
 
 def _numeric(value: str) -> bool:

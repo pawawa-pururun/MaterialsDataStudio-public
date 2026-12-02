@@ -14,7 +14,10 @@ final class WorkspaceModel: ObservableObject {
     private let engine = WorkspaceEngine()
     private var queuedOpen: URL?
 
-    var toolIsOpen: Bool { workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil || workspace.workbench != nil || workspace.recovery != nil }
+    var toolIsOpen: Bool {
+        workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil
+            || workspace.workbench != nil || workspace.recovery != nil || workspace.graphImport != nil
+    }
     var toolIsBusy: Bool { workspace.phase?.busy == true || workspace.fit?.busy == true || workspace.analysisJobBusy == true || workspace.workbench?.busy == true }
 
     var colorScheme: ColorScheme? {
@@ -49,6 +52,7 @@ final class WorkspaceModel: ObservableObject {
         guard workspace.cifStructure == nil || command.hasPrefix("cif_edit_") else { return }
         guard workspace.workbench == nil || command.hasPrefix("workbench_") else { return }
         guard workspace.recovery == nil || command.hasPrefix("recovery_") else { return }
+        guard workspace.graphImport == nil || command.hasPrefix("graph_import_") else { return }
         var request = values
         let appearance = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
         request["systemTheme"] = appearance == .darkAqua ? "dark" : "light"
@@ -134,6 +138,10 @@ final class WorkspaceModel: ObservableObject {
         if let url = choose([.data]) { run("import", ["path": url.path]) }
     }
 
+    func importGraphData() {
+        if let url = choose([.data]) { run("graph_import_open", ["path": url.path]) }
+    }
+
     func applyRecipe(to item: WorkspaceItem) {
         if let url = choose([.json]) { run("recipe", ["path": url.path, "id": item.id]) }
     }
@@ -146,10 +154,6 @@ final class WorkspaceModel: ObservableObject {
             return
         }
         if let path = destination(suffix: suffix) { run("save", ["path": path]) }
-    }
-
-    func export(format: String) {
-        if let path = destination(suffix: format) { run("export", ["path": path]) }
     }
 
     func destination(suffix: String) -> String? {

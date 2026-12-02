@@ -27,6 +27,8 @@ def check(work: Path) -> None:
     graph = work / "Synthetic diffraction.mdsg"
     magnetization = work / "Synthetic magnetization.mdss"
     heat = work / "Synthetic heat capacity.mdss"
+    waves = work / "Synthetic waves.csv"
+    waves.write_text("Index,Signal\n" + "".join(f"{i},{i * i}\n" for i in range(12)), encoding="utf8")
     actions = [
         {"command": "analysis"},
         {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "xrd_observed.xy")},
@@ -59,6 +61,7 @@ def check(work: Path) -> None:
         ("analysis-workbench", session, True, "workbench_open"),
         ("recovery-center", session, False, "recovery_list"),
         ("settings", session, False, "preferences"),
+        ("graph-import", graph, True, "graph_import_open"),
     ):
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)
@@ -67,7 +70,7 @@ def check(work: Path) -> None:
             [str(executable)], check=True, timeout=90, cwd=ROOT,
             env={**env, "MDS_SWIFTUI_TEST_DOCUMENT": str(doc),
                  "MDS_SWIFTUI_TEST_CAPTURE": str(capture), "MDS_SWIFTUI_TEST_DARK": str(int(dark)),
-                 "MDS_SWIFTUI_TEST_TOOL": tool},
+                 "MDS_SWIFTUI_TEST_TOOL": tool, "MDS_SWIFTUI_TEST_WAVES": str(waves)},
         )
         with Image.open(capture) as image:
             minimum_width, minimum_height = {

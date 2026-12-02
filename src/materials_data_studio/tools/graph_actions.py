@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox
 from shiboken6 import isValid
 
 from materials_data_studio.tools.graph_waves import (
+    append_itx_waves,
     delete_wave,
     empty_document,
     make_wave,
@@ -92,16 +93,7 @@ def import_itx(window: GraphEditorWindow, path: Path | None = None) -> None:
         ensure_document(window)
         assert window.editor is not None
         document = window.editor.document
-        occupied = {w.igor_path.casefold() for w in document.render_source().waves}
-        imported = []
-        for wave in waves:
-            reference, sequence = wave.igor_path, 1
-            while reference.casefold() in occupied:
-                sequence += 1
-                reference = f"{wave.igor_path}_{sequence}"
-            occupied.add(reference.casefold())
-            imported.append(replace(wave, igor_path=reference, name=reference.rsplit(":", 1)[-1]))
-        window.editor.commit(document.current, put_waves(document, imported), "Load Igor Text waves")
+        window.editor.commit(document.current, append_itx_waves(document, waves), "Load Igor Text waves")
     except InterruptedError:
         return
     except (OSError, ValueError, RuntimeError) as exc:

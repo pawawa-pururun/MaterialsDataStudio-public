@@ -93,6 +93,11 @@ analysis preview's labels, ticks, typography, and colors. **Export Analysis Plot
 uses the same appearance and accepts dimensions, resolution, or a selection of
 curves, depending on the format. Choose **Restore Previous Workspace** to open the
 last active saved document on startup, or use Recovery Center for autosaved work.
+In Graph Editor, use **Add to Graph Document → Load Waves** to preview text
+columns and choose wave names and number/text types, or load an ITX file
+directly. **Export Graph** can save figures with the graph's original or custom
+size and write selected traces and images as CSV or TSV. Use **Send to Igor Pro**
+to create and open an editable experiment.
 
 The SwiftUI review build uses the existing Python session and graph codecs,
 analysis routines and figure exports. Apple Silicon with macOS 15 or later is
