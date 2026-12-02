@@ -118,12 +118,16 @@ def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool
 
 
 def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache: bool = True,
-          macos_audit: bool = False, macos_dev_version: str = "") -> Path:
+          macos_audit: bool = False, macos_dev_version: str = "", swiftui: bool = False) -> Path:
     from materials_data_studio.version import __version__
 
     machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
     targets = json.loads((ROOT / "packaging/desktop_targets.json").read_text(encoding="utf-8"))
     target = next((t for t in targets if t["platform"] == sys.platform and t["machine"] == machine), None)
+    if swiftui and sys.platform != "darwin":
+        raise ValueError("The SwiftUI workspace can only be built on macOS")
+    if swiftui and macos_audit:
+        raise ValueError("SwiftUI review builds are separate from audited release builds")
     if target is None:
         raise ValueError(f"No desktop target for {sys.platform}/{machine}; use build_windows.ps1 on Windows.")
     version = __version__
@@ -169,11 +173,16 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
     )
     folder = dist / ("Materials Data Studio.app" if sys.platform == "darwin" else "MaterialsDataStudio")
     executable = folder / ("Contents/MacOS/MaterialsDataStudio" if sys.platform == "darwin" else "MaterialsDataStudio")
-    artifact = output / f"MaterialsDataStudio-v{version}-{target['suffix']}"
+    marker = "-swiftui" if swiftui else ""
+    artifact = output / f"MaterialsDataStudio-v{version}{marker}-{target['suffix']}"
     if sys.platform == "darwin":
         identity = os.environ.get("MDS_MAC_SIGN_IDENTITY", "")
         if notary_profile and not identity:
             raise ValueError("Notarization requires MDS_MAC_SIGN_IDENTITY")
+        if swiftui:
+            from scripts.build_macos_workspace import build_macos_workspace
+
+            build_macos_workspace(folder, identity=identity)
         if identity:
             run(["codesign", "--verify", "--deep", "--strict", str(folder)])
         notary_options = ["--keychain-profile", notary_profile, "--wait"]
@@ -231,13 +240,14 @@ def main() -> None:
     parser.add_argument("--work", type=Path, default=ROOT / ".test-tmp/desktop-build")
     parser.add_argument("--notary-profile", default=os.environ.get("MDS_MAC_NOTARY_PROFILE", ""))
     parser.add_argument("--macos-dev-version", default="", help="Build macOS development version X.Y.Z-dev.N")
+    parser.add_argument("--swiftui", action="store_true", help="Build the native Mac review workspace")
     parser.add_argument("--macos-audit", action="store_true", help="Save the mounted DMG contents for release auditing")
     parser.add_argument("--prepare-user-cache", action=argparse.BooleanOptionalAction,
                         default=not bool(os.environ.get("CI")),
                         help="Prepare this machine's user font cache (default: local builds only)")
     args = parser.parse_args()
     build(args.output, args.work, notary_profile=args.notary_profile, warm_user_cache=args.prepare_user_cache,
-          macos_audit=args.macos_audit, macos_dev_version=args.macos_dev_version)
+          macos_audit=args.macos_audit, macos_dev_version=args.macos_dev_version, swiftui=args.swiftui)
 
 
 if __name__ == "__main__":

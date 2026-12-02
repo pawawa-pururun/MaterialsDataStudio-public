@@ -653,7 +653,7 @@ class XrdWidget(QWidget):
                 LOGGER.exception("XRD import failed for %s", path)
                 show_error(self, "XRD Import Error", f"{path.name}: {exc}")
 
-    def _finish_text_import(self, path: Path, result: object) -> None:
+    def _finish_text_import(self, path: Path, result: object, *, mapped: tuple[XrdParseResult, dict[str, Any]] | None = None) -> None:
         """Complete an XRD import on the GUI thread after background parsing."""
         imported = result if isinstance(result, ImportedSource) else None
         result = imported.result if imported else result
@@ -662,7 +662,9 @@ class XrdWidget(QWidget):
             return
         preview = result
         import_options = {}
-        if result.ambiguous and path.suffix.lower() != ".rasx":
+        if mapped is not None:
+            preview, import_options = mapped
+        elif result.ambiguous and path.suffix.lower() != ".rasx":
             from materials_data_studio.ui.import_preview import ImportPreview
             dialog = ImportPreview(path, imported.data if imported else path.read_bytes(), self)
             if dialog.exec() != QDialog.DialogCode.Accepted:

@@ -1,0 +1,62 @@
+"""Launch and capture native Mac workspaces with repository-owned synthetic data."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from PIL import Image
+from scripts.build_macos_workspace import ROOT, build_macos_workspace
+
+
+def check(work: Path) -> None:
+    work.mkdir(parents=True, exist_ok=True)
+    env = {
+        **os.environ,
+        "MDS_SETTINGS_DIRECTORY": str(work / "settings"),
+        "MDS_RECOVERY_DIRECTORY": str(work / "recovery"),
+        "MPLCONFIGDIR": str(work / "matplotlib"),
+        "MDS_SWIFTUI_PYTHON": sys.executable,
+    }
+    session = work / "Synthetic diffraction.mdss"
+    graph = work / "Synthetic diffraction.mdsg"
+    actions = [
+        {"command": "analysis"},
+        {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "xrd_observed.xy")},
+        {"command": "save", "path": str(session)},
+        {"command": "transfer"},
+        {"command": "save", "path": str(graph)},
+    ]
+    result = subprocess.run(
+        [sys.executable, "-m", "materials_data_studio", "--mds-macos-workspace"],
+        env=env, input="".join(json.dumps(action) + "\n" for action in actions),
+        text=True, stdout=subprocess.PIPE, timeout=150, check=True,
+    )
+    replies = [json.loads(line) for line in result.stdout.splitlines()]
+    if len(replies) != len(actions) or any("error" in reply for reply in replies):
+        raise RuntimeError(f"Failed to build synthetic documents: {[r.get('error') for r in replies]}")
+    executable = build_macos_workspace(work / "Materials Data Studio.app", debug=True)
+    for name, doc in (("analysis", session), ("graph", graph)):
+        capture = work / f"{name}.png"
+        capture.unlink(missing_ok=True)
+        start = time.monotonic()
+        subprocess.run(
+            [str(executable)], check=True, timeout=90, cwd=ROOT,
+            env={**env, "MDS_SWIFTUI_TEST_DOCUMENT": str(doc),
+                 "MDS_SWIFTUI_TEST_CAPTURE": str(capture)},
+        )
+        with Image.open(capture) as image:
+            if image.width < 820 or image.height < 520 or len(image.convert("RGB").getcolors(128) or []) == 1:
+                raise RuntimeError(f"Invalid or blank native workspace capture: {name}")
+        print(f"{name} rendered in {time.monotonic() - start:.2f} seconds", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, default=ROOT / ".test-tmp" / "swiftui")
+    check(parser.parse_args().work.resolve())

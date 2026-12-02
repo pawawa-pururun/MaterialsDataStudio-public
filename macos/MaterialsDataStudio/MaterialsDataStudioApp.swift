@@ -1,0 +1,92 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class ApplicationDelegate: NSObject, NSApplicationDelegate {
+    weak var model: WorkspaceModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model else { return .terminateNow }
+        return !model.busy && model.mayReplace() ? .terminateNow : .terminateCancel
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+@main
+struct MaterialsDataStudioApp: App {
+    @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
+    @StateObject private var model = WorkspaceModel()
+
+    #if DEBUG
+    private func captureTestWindow() {
+        guard let output = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_CAPTURE"],
+              model.workspace.kind != "welcome", model.preview != nil else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard let content = NSApp.windows.first(where: { $0.isVisible })?.contentView else { return }
+            let view = content.superview ?? content
+            view.displayIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            guard let data = bitmap.representation(using: .png, properties: [:]) else { return }
+            do {
+                try data.write(to: URL(fileURLWithPath: output), options: .atomic)
+                NSApp.terminate(nil)
+            } catch {
+                print(error)
+            }
+        }
+    }
+    #endif
+
+    var body: some Scene {
+        Window("Materials Data Studio", id: "workspace") {
+            WorkspaceView(model: model)
+                .frame(minWidth: 820, minHeight: 520)
+                .tint(.teal)
+                .onOpenURL { model.open($0) }
+                #if DEBUG
+                .onChange(of: model.busy) { _, busy in
+                    if !busy { captureTestWindow() }
+                }
+                #endif
+                .task {
+                    delegate.model = model
+                    #if DEBUG
+                    if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DOCUMENT"] {
+                        model.open(URL(fileURLWithPath: path))
+                    } else {
+                        model.run("refresh")
+                    }
+                    #else
+                    model.run("refresh")
+                    #endif
+                }
+        }
+        .defaultSize(width: 1260, height: 800)
+        .windowToolbarStyle(.unified)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Analysis") { if model.mayReplace() { model.run("analysis") } }
+                    .keyboardShortcut("n")
+                Button("New Graph Document") { if model.mayReplace() { model.run("graph") } }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Open…") { model.openDocument() }.keyboardShortcut("o")
+                Divider()
+                Button("Save") { model.save() }.keyboardShortcut("s")
+                    .disabled(model.workspace.kind == "welcome" || model.busy)
+                Button("Save As…") { model.save(asNew: true) }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(model.workspace.kind == "welcome" || model.busy)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") { model.run("undo") }.keyboardShortcut("z")
+                    .disabled(model.workspace.canUndo != true || model.busy)
+                Button("Redo") { model.run("redo") }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(model.workspace.canRedo != true || model.busy)
+            }
+        }
+    }
+}

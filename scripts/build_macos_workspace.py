@@ -1,0 +1,60 @@
+"""Compile the SwiftUI workspace with Apple's SDK for Apple Silicon macOS."""
+
+from __future__ import annotations
+
+import argparse
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+NATIVE_EXECUTABLE = "MDSWorkspace"
+
+
+def build_macos_workspace(bundle: Path, *, debug: bool = False, identity: str = "") -> Path:
+    if sys.platform != "darwin":
+        raise RuntimeError("Building the SwiftUI workspace requires macOS and Xcode 26 or later.")
+    contents = bundle / "Contents"
+    executable = contents / "MacOS" / NATIVE_EXECUTABLE
+    executable.parent.mkdir(parents=True, exist_ok=True)
+    sources = sorted((ROOT / "macos" / "MaterialsDataStudio").glob("*.swift"))
+    subprocess.run(
+        [
+            "xcrun", "--sdk", "macosx", "swiftc", "-swift-version", "5",
+            "-target", "arm64-apple-macos15.0", "-parse-as-library", "-O",
+            *(["-D", "DEBUG"] if debug else []),
+            "-o", str(executable), *(str(path) for path in sources),
+        ],
+        check=True,
+    )
+    plist = contents / "Info.plist"
+    info = plistlib.loads(plist.read_bytes()) if plist.is_file() else {
+        "CFBundleIdentifier": "org.kageyamalab.MaterialsDataStudio.Workspace",
+        "CFBundleName": "Materials Data Studio",
+        "CFBundlePackageType": "APPL",
+        "NSHighResolutionCapable": True,
+    }
+    info["CFBundleExecutable"] = NATIVE_EXECUTABLE
+    plist.write_bytes(plistlib.dumps(info))
+    # PyInstaller has already signed its nested libraries and worker. Seal
+    # the updated bundle after signing the newly compiled Swift executable.
+    sign = ["codesign", "--force", "--sign", identity or "-"]
+    if identity:
+        sign += ["--timestamp", "--options", "runtime"]
+    subprocess.run([*sign, str(executable)], check=True)
+    subprocess.run([*sign, str(bundle)], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(bundle)], check=True)
+    return executable
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("--debug", action="store_true")
+    args = parser.parse_args()
+    build_macos_workspace(args.bundle.resolve(), debug=args.debug)
+
+
+if __name__ == "__main__":
+    main()

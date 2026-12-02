@@ -193,13 +193,18 @@ def check_push(remote: str, url: str) -> None:
 
     settings = config()
     expected = settings["repository"]
+    repository_id = settings.get("repository_id")
     normalized = url.removesuffix(".git").rstrip("/")
+    macos = settings.get("macos_development_repository", {})
+    macos_review = bool(macos.get("name")) and normalized == f"https://github.com/{macos['name']}"
+    if macos_review:
+        expected, repository_id = macos["name"], macos["id"]
     if normalized not in {f"https://github.com/{expected}", f"git@github.com:{expected}", f"ssh://git@github.com/{expected}"}:
         raise ValueError("Push destination is not the approved publication repository")
     if git("status", "--porcelain"):
         raise ValueError("Commit all reviewed changes before pushing")
     metadata = json.loads(subprocess.check_output(["gh", "api", f"repos/{expected}"], text=True, encoding="utf-8"))
-    if (metadata["full_name"] != expected or metadata["id"] != settings["repository_id"]
+    if (metadata["full_name"] != expected or metadata["id"] != repository_id
             or (not metadata["private"] and not settings["allow_public_repository"])):
         raise ValueError("Repository visibility is not approved by the publication policy")
     head = git("rev-parse", "HEAD")
@@ -207,6 +212,8 @@ def check_push(remote: str, url: str) -> None:
         if not line.strip():
             continue
         local_ref, local_sha, remote_ref, remote_sha = line.split()
+        if macos_review and not remote_ref.startswith("refs/heads/codex/"):
+            raise ValueError("Use a codex/ review branch in the macOS development repository")
         if set(local_sha) == {"0"}:
             raise ValueError("Ref deletion is not allowed by the publication hook")
         if git("rev-parse", local_sha + "^{commit}") != head:

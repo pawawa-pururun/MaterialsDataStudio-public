@@ -169,3 +169,20 @@ Linux上のテストやMac向け分岐の単体テストは、macOS実機での�
 macOS版の配布ではApple Silicon上のDMG検証とローカル監査の成功を確認します。
 Igor Proの実機転送は別途確認が必要です。macOSの`.app`起動とファイル関連付けに対応し、
 Linuxでは互換ランチャーの明示設定かH5XPへの書き出しを利用します。
+
+## Apple Silicon向けSwiftUI確認ビルド
+
+Xcode 26以降を使い、`uv run python scripts/build_desktop.py --swiftui`を実行します。
+名前に`swiftui`が付いたDMGを開き、Materials Data Studioを起動します。ウェルカム
+画面から最近の文書、Materials Analysis、Graph Editorを開けます。作業画面では左で
+対象を選び、中央で図や表を確認し、右のインスペクタで設定します。
+
+Materials AnalysisでXRD・MPMS・PPMSデータを取り込み、ツールバーからMDSSに保存、
+図の書き出し、表示中のプロットのGraph Editorへの転送を行えます。Graph Editorでは
+インスペクタで軸ラベル・範囲・Quick Fitを操作し、波形や表を選んでセルを編集できます。
+保存したMDSGは既存のデスクトップアプリで開けます。CIF編集やXRD相検索などは
+**More → Open Existing Desktop Tools** から開きます。
+
+SwiftUI版は既存のPythonの解析処理・文書の読み書き・図の書き出しを使用します。
+Apple SiliconのmacOS 15以降を対象とし、macOS 26以降ではズーム操作に
+Liquid Glassを使用します。
