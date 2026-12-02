@@ -9,7 +9,10 @@ from typing import Any
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QComboBox
 
+from materials_data_studio.modules.xrd.mp_database import NOTICES as MP_NOTICES
+from materials_data_studio.modules.xrd.mp_database import MPDatabaseManager
 from materials_data_studio.modules.xrd.phase_overlays import phase_key
+from materials_data_studio.modules.xrd.qualx_database import DATABASE_NOTICES, RECORD_URL
 from materials_data_studio.modules.xrd.widget import XrdWidget
 
 OBSERVATION = {
@@ -48,6 +51,38 @@ class PhaseWorkspace:
         self.inputs = {**self.window.form.numeric, "mp_scale": self.window.form.mp_scale}
         self.choices = {name: getattr(self.window.form, name) for name in ("radiation", "source", "crystal_system")}
         self.pending_checkpoint = False
+        self.mp = MPDatabaseManager(self.window.service.store)
+        self.cif_text: str | None = None
+
+    def database_action(self, request: dict[str, Any]) -> None:
+        source = request["source"]
+        cod = self.window.reference_manager
+        if source not in {"cod", "mp"}:
+            raise ValueError("Unknown reference database.")
+        manager = self.mp if source == "mp" else cod
+        operation = request["operation"]
+        if operation == "remove":
+            if request.get("confirmed") is not True:
+                raise ValueError("Confirm removing the reference database registration.")
+            manager.remove()
+            self.window.status.setText("Reference database registration removed.")
+            return
+        if operation == "verify":
+            self.window._job("Verify reference database", lambda stop: manager.verify(stop, self.window.progress.emit),
+                             lambda _: self.window.status.setText("Reference database verified."))
+            return
+        if operation != "register":
+            raise ValueError("Unknown reference database operation.")
+        path = Path(request["path"])
+        if path.suffix.lower() == ".zip":
+            register = self.mp.import_archive if source == "mp" else cod.import_zip
+        else:
+            register = manager.register
+        self.window._job("Register reference database", lambda stop: register(path, stop, self.window.progress.emit),
+                         lambda _: self.window.status.setText("Reference database ready."))
+
+    def capture_cif(self, result: dict[str, Any]) -> None:
+        self.cif_text = result["cif"]
 
     def fields(self, labels: dict[str, str]) -> list[dict[str, Any]]:
         values: list[dict[str, Any]] = []
@@ -102,11 +137,21 @@ class PhaseWorkspace:
                 raise ValueError("The selected result is no longer available.")
             table.setCurrentCell(row, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
             item.setCheckState(Qt.CheckState.Checked if request["included"] else Qt.CheckState.Unchecked)
+            self.cif_text = None
         elif action == "register":
             window.register([Path(name) for name in request["paths"]])
         elif action == "remove":
             window.service.store.remove({request["id"]})
             window.refresh_library()
+        elif action == "database":
+            self.database_action(request)
+        elif action == "view_cif":
+            self.cif_text = None
+            window.view_cif(present=self.capture_cif)
+        elif action == "save_cif" and self.cif_text is not None:
+            Path(request["path"]).write_text(self.cif_text, encoding="utf-8")
+        elif action == "close_cif":
+            self.cif_text = None
         else:
             handlers = {
                 "detect": window.detect, "use_fit": window.use_fitted, "search": window.search,
@@ -133,6 +178,11 @@ class PhaseWorkspace:
                                    "source": candidate.source, "spaceGroup": candidate.space_group,
                                    "score": match["score"], "included": phase_key(result) in window._checked_phases,
                                    "matches": len(match["assignments"])})
+        database_details = []
+        for name, manager in (("cod", window.reference_manager), ("mp", self.mp)):
+            info = manager.configuration()
+            database_details.append({"id": name, "path": info.get("path"), "snapshot": info.get("snapshot"),
+                                     "count": info.get("phase_count"), "license": info.get("license")})
         return {
             "busy": window._busy, "status": window.status.text(), "details": window.details.toPlainText(),
             "canSearch": window.search_button.isEnabled(), "canAdopt": window.add_button.isEnabled(),
@@ -146,4 +196,6 @@ class PhaseWorkspace:
             "peaks": [{**peak, "id": i, "included": peak.get("included", True)} for i, peak in enumerate(window.peaks)],
             "candidates": candidates,
             "library": [{"id": c.identity, "name": Path(c.filename).name, "detail": c.space_group} for c in window.library],
+            "databases": database_details, "codDownload": RECORD_URL, "databaseNotices": DATABASE_NOTICES + "\n\n" + MP_NOTICES,
+            "canViewCif": window.cif_button.isEnabled(), "cifText": self.cif_text, "sourceLink": window.source_link(),
         }

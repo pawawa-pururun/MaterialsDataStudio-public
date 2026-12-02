@@ -5,12 +5,24 @@ struct WorkspaceItem: Decodable, Identifiable {
     let name: String
     var visible: Bool?
     var detail: String?
+    var canEditStructure: Bool?
 }
 
 struct GraphAxis: Decodable, Identifiable, Hashable {
     let id: String
     let label: String
     let limits: [Double]?
+}
+
+struct GraphTrace: Decodable, Identifiable {
+    let id: String
+    let mode: Int?
+    let visible: Bool
+    let color: String?
+    let lineWidth: Double?
+    let markerSize: Double?
+    let axis: String
+    let wave: String
 }
 
 struct AnalysisTabs: Decodable {
@@ -27,6 +39,14 @@ struct AnalysisOption: Decodable, Identifiable {
     let number: Double?
     let minimum: Double?
     let maximum: Double?
+    let text: String?
+}
+
+struct AnalysisControlSection: Decodable, Identifiable {
+    let id: String
+    let options: [AnalysisOption]
+    let buttons: [WorkspaceItem]
+    let results: [String]
 }
 
 struct TablePage: Decodable {
@@ -46,12 +66,42 @@ struct ImportMapping: Decodable, Identifiable {
     var id: String { path }
 }
 
-struct CifPreview: Decodable, Identifiable {
-    let path: String
-    let radiation: String
-    let wavelength: Double
+struct CifSite: Decodable {
+    let label: String
+    let species: String
+    let fract_x: Double
+    let fract_y: Double
+    let fract_z: Double
+    let occupancy: Double
+    let displacement: Double?
+}
+
+struct CifSimulationSettings: Decodable {
+    var radiation: String
+    var wavelength: Double
+    var minimum: Double
+    var maximum: Double
+    var width: Double?
+    var step: Double
+    var scale: Double
+    var offset: Double
+}
+
+struct CifSymmetry: Decodable {
+    let name: String
+    let number: Int
+    let crystal_system: String
+}
+
+struct CifStructure: Decodable {
+    let name: String
+    let cell: [String: Double]
+    let sites: [CifSite]
+    let warnings: [String]
+    let symmetry: CifSymmetry
+    let editable: [String]
+    let settings: CifSimulationSettings
     let presets: [String: Double?]
-    var id: String { path }
 }
 
 struct WorkspaceField: Decodable, Identifiable, Equatable {
@@ -85,6 +135,14 @@ struct PhaseCandidate: Decodable, Identifiable {
     let included: Bool
 }
 
+struct PhaseDatabase: Decodable, Identifiable {
+    let id: String
+    let path: String?
+    let snapshot: String?
+    let count: Int?
+    let license: String?
+}
+
 struct PhaseState: Decodable {
     let busy: Bool
     let status: String
@@ -102,6 +160,12 @@ struct PhaseState: Decodable {
     let peaks: [PhasePeak]
     let candidates: [PhaseCandidate]
     let library: [WorkspaceItem]
+    let databases: [PhaseDatabase]
+    let databaseNotices: String
+    let codDownload: String
+    let canViewCif: Bool
+    let cifText: String?
+    let sourceLink: String?
     let preview: Data?
     let previewUnchanged: Bool
 
@@ -174,8 +238,15 @@ struct WorkspaceState: Decodable {
     var commandOutput: [String]?
     var table: TablePage?
     var importPreview: ImportMapping?
-    var cifPreview: CifPreview?
+    var cifStructure: CifStructure?
     var options: [AnalysisOption]?
+    var analysisControls: [AnalysisControlSection]?
+    var analysisJobBusy: Bool?
+    var analysisFeedback: String?
+    var analysisSelected: String?
+    var analysisView: String?
+    var hasResidual: Bool?
+    var traces: [GraphTrace]?
     var waves: [WorkspaceItem]?
     var tables: [WorkspaceItem]?
 }

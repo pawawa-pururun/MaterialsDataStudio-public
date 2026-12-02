@@ -13,8 +13,8 @@ final class WorkspaceModel: ObservableObject {
     private let engine = WorkspaceEngine()
     private var queuedOpen: URL?
 
-    var toolIsOpen: Bool { workspace.phase != nil || workspace.fit != nil }
-    var toolIsBusy: Bool { workspace.phase?.busy == true || workspace.fit?.busy == true }
+    var toolIsOpen: Bool { workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil }
+    var toolIsBusy: Bool { workspace.phase?.busy == true || workspace.fit?.busy == true || workspace.analysisJobBusy == true }
 
     var name: String {
         if let path = workspace.path {
@@ -26,15 +26,17 @@ final class WorkspaceModel: ObservableObject {
     func run(_ command: String, _ values: [String: Any] = [:],
              completion: ((Bool) -> Void)? = nil) {
         guard !busy else { return }
+        guard workspace.analysisJobBusy != true || ["analysis_poll", "analysis_stop"].contains(command) else { return }
         guard workspace.phase == nil || command.hasPrefix("phase_") else { return }
         guard workspace.fit == nil || command.hasPrefix("peak_fit_") else { return }
+        guard workspace.cifStructure == nil || command.hasPrefix("cif_edit_") else { return }
         busy = true
         Task {
             var succeeded = false
             defer {
                 busy = false
                 completion?(succeeded)
-                if !toolIsOpen, let url = queuedOpen {
+                if !toolIsOpen && !toolIsBusy, let url = queuedOpen {
                     queuedOpen = nil
                     open(url)
                 }
@@ -79,7 +81,7 @@ final class WorkspaceModel: ObservableObject {
 
     func open(_ url: URL) {
         guard url.isFileURL else { return }
-        if busy || toolIsOpen {
+        if busy || toolIsOpen || toolIsBusy {
             queuedOpen = url
             return
         }

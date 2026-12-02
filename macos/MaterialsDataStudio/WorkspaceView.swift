@@ -10,6 +10,7 @@ struct WorkspaceView: View {
     @State private var showCreateGraph = false
     @State private var showPhaseSearch = false
     @State private var showPeakFit = false
+    @State private var showCif = false
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
 
@@ -43,10 +44,10 @@ struct WorkspaceView: View {
         })) { mapping in
             ImportMappingEditor(mapping: mapping, model: model)
         }
-        .sheet(item: Binding(get: { state.cifPreview }, set: { preview in
-            if preview == nil, state.cifPreview != nil { model.run("cancel_import") }
-        })) { cif in
-            CifSimulationEditor(cif: cif, model: model)
+        .sheet(isPresented: $showCif) {
+            if let structure = state.cifStructure {
+                CifStructureEditor(structure: structure, model: model).interactiveDismissDisabled()
+            }
         }
         .sheet(isPresented: $showCreateGraph) { GraphCreationEditor(model: model) }
         .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
@@ -55,10 +56,18 @@ struct WorkspaceView: View {
         .navigationSubtitle(isWelcome ? "" : (isGraph ? "Graph Editor" : "Materials Analysis"))
         .onChange(of: state.path) { _, _ in resetSelection() }
         .onChange(of: state.kind) { _, _ in resetSelection() }
-        .onChange(of: state.module) { _, _ in dataset = nil }
+        .onChange(of: state.module) { _, _ in syncSelectedDataset() }
+        .onChange(of: state.analysisSelected) { _, _ in syncSelectedDataset() }
         .onChange(of: state.selected) { _, _ in zoom = 1 }
         .onChange(of: state.phase != nil) { _, opened in showPhaseSearch = opened }
         .onChange(of: state.fit != nil) { _, opened in showPeakFit = opened }
+        .onChange(of: state.cifStructure != nil) { _, opened in showCif = opened }
+        .task(id: state.analysisJobBusy == true && model.error == nil) {
+            while !Task.isCancelled && model.workspace.analysisJobBusy == true && model.error == nil {
+                try? await Task.sleep(for: .milliseconds(350))
+                if !Task.isCancelled { model.run("analysis_poll") }
+            }
+        }
         .alert("Materials Data Studio", isPresented: Binding(
             get: { model.error != nil }, set: { if !$0 { model.error = nil } }
         )) {
@@ -69,9 +78,13 @@ struct WorkspaceView: View {
     }
 
     private func resetSelection() {
-        dataset = nil
+        syncSelectedDataset()
         filter = ""
         zoom = 1
+    }
+
+    private func syncSelectedDataset() {
+        dataset = items.first { $0.id == state.analysisSelected }
     }
 
     @ToolbarContentBuilder
@@ -83,7 +96,10 @@ struct WorkspaceView: View {
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            if isWelcome {
+            if state.analysisJobBusy == true {
+                ProgressView().controlSize(.small).accessibilityLabel("Running Analysis")
+                toolButton("Stop Analysis", "stop.circle") { model.run("analysis_stop") }
+            } else if isWelcome {
                 toolButton("Open Document", "folder") { model.openDocument() }
             } else {
                 if isGraph {
@@ -449,6 +465,9 @@ struct WorkspaceView: View {
                     }
                 } else if isGraph {
                     if let axes = state.axes, !axes.isEmpty {
+                        if let traces = state.traces, !traces.isEmpty {
+                            TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
+                        }
                         ForEach(axes) { axis in
                             AxisEditor(axis: axis) { values in model.run("axis", values) }
                                 .id(axis)
@@ -464,22 +483,57 @@ struct WorkspaceView: View {
                 } else {
                     tabSelector("Workspace", group: "workspace")
                     tabSelector("View", group: "plot")
+                    if state.hasResidual == true {
+                        Picker("Plot", selection: Binding(get: { state.analysisView ?? "main" }, set: {
+                            model.run("analysis_view", ["value": $0])
+                        })) {
+                            Text("Data").tag("main")
+                            Text("Residuals").tag("residual")
+                        }
+                        .pickerStyle(.segmented)
+                    }
                     ForEach(state.options ?? []) { option in
                         AnalysisOptionEditor(option: option) {
                             model.run("xrd_option", ["id": option.id, "value": $0])
                         }
                         .id("\(option.id)-\(option.number ?? 0)")
                     }
+                    if let feedback = state.analysisFeedback, !feedback.isEmpty {
+                        Text(feedback).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    ForEach(state.analysisControls ?? []) { section in
+                        DisclosureGroup(LocalizedStringKey(section.id)) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(section.options) { option in
+                                    AnalysisOptionEditor(option: option) {
+                                        model.run("analysis_setting", ["id": option.id, "value": $0])
+                                    }
+                                    .id("\(option.id)-\(option.number ?? 0)")
+                                }
+                                ForEach(section.buttons) { button in
+                                    Button(LocalizedStringKey(button.name)) { model.run("analysis_run", ["id": button.id]) }
+                                }
+                                ForEach(Array(section.results.enumerated()), id: \.offset) { _, result in
+                                    Text(result).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                                }
+                            }
+                            .padding(.top, 8)
+                        }
+                    }
                     if let dataset {
                         VStack(alignment: .leading, spacing: 9) {
                             Text("Dataset").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             Text(dataset.name).font(.callout.weight(.medium)).textSelection(.enabled)
                             if state.module == "xrd" {
-                                Button("Apply arPLS Background") {
-                                    model.run("background", ["id": dataset.id])
-                                }
-                                Button("Clear Background") {
-                                    model.run("clear_background", ["id": dataset.id])
+                                if items.first(where: { $0.id == dataset.id })?.canEditStructure == true {
+                                    Button("Edit CIF Structure…") { model.run("cif_edit_open", ["id": dataset.id]) }
+                                } else {
+                                    Button("Apply arPLS Background") {
+                                        model.run("background", ["id": dataset.id])
+                                    }
+                                    Button("Clear Background") {
+                                        model.run("clear_background", ["id": dataset.id])
+                                    }
                                 }
                             }
                             Button("Apply Analysis Recipe…") { model.applyRecipe(to: dataset) }
@@ -498,7 +552,7 @@ struct WorkspaceView: View {
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .controlBackgroundColor))
-        .disabled(model.busy)
+        .disabled(model.busy || state.analysisJobBusy == true)
     }
 
     @ViewBuilder

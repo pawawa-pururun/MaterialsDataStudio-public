@@ -902,7 +902,7 @@ class ResistivityWidget(QWidget):
         self._load_selected(self.dataset_list.current_dataset())
         self.refresh_plot()
 
-    def _run_fit(self) -> None:
+    def _run_fit(self, *, on_error=None) -> None:
         dataset = self.dataset_list.current_dataset()
         if dataset is None or self.plot_type.currentData() != "rho_t":
             return
@@ -940,6 +940,8 @@ class ResistivityWidget(QWidget):
                 )
                 key = f"bridge_{bridge}_vrh_fit"
             else:
+                if on_error is not None:
+                    raise ValueError("Choose Arrhenius or variable-range hopping mode before fitting.")
                 return
             full_fit = np.full(len(values), np.nan)
             full_residual = np.full(len(values), np.nan)
@@ -978,6 +980,8 @@ class ResistivityWidget(QWidget):
             self._refresh_result(dataset)
             self.refresh_plot()
         except Exception as exc:
+            if on_error is not None:
+                raise
             show_error(self, "Transport Fit Error", str(exc))
 
     def _reset_fit(self) -> None:

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -5,18 +6,24 @@ struct AnalysisOptionEditor: View {
     let option: AnalysisOption
     let apply: (Any) -> Void
     @State private var number = ""
+    @State private var text = ""
     @State private var dragStart: Double?
 
     var body: some View {
         if let choices = option.choices, let index = option.index {
-            Picker(option.label, selection: Binding(get: { index }, set: { apply($0) })) {
+            Picker(LocalizedStringKey(option.label), selection: Binding(get: { index }, set: { apply($0) })) {
                 ForEach(Array(choices.enumerated()), id: \.offset) { position, label in
                     Text(label).tag(position)
                 }
             }
             .pickerStyle(.menu)
         } else if let enabled = option.enabled {
-            Toggle(option.label, isOn: Binding(get: { enabled }, set: { apply($0) }))
+            Toggle(LocalizedStringKey(option.label), isOn: Binding(get: { enabled }, set: { apply($0) }))
+        } else if let current = option.text {
+            TextField(LocalizedStringKey(option.label), text: $text)
+                .onAppear { text = current }
+                .onChange(of: current) { _, value in text = value }
+                .onSubmit { apply(text) }
         } else if let value = option.number {
             LabeledContent {
                 TextField(LocalizedStringKey(option.label), text: $number)
@@ -108,6 +115,85 @@ struct QuickFitEditor: View {
         if minimum.isEmpty && maximum.isEmpty { return true }
         guard let lower = Double(minimum), let upper = Double(maximum) else { return false }
         return lower.isFinite && upper.isFinite && lower < upper
+    }
+}
+
+struct TraceAppearanceEditor: View {
+    let traces: [GraphTrace]
+    @ObservedObject var model: WorkspaceModel
+    @State private var selected = ""
+
+    var body: some View {
+        DisclosureGroup("Trace Appearance") {
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Trace", selection: $selected) {
+                    ForEach(traces) { Text($0.id).tag($0.id) }
+                }
+                if let trace = traces.first(where: { $0.id == selected }) {
+                    TraceAppearanceFields(trace: trace) { property, value in
+                        model.run("graph_trace", ["trace": trace.id, "field": property, "value": value])
+                    }
+                    .id(trace.id)
+                }
+            }
+            .padding(.top, 8)
+        }
+        .onAppear { selected = traces.first?.id ?? "" }
+        .onChange(of: traces.map(\.id)) { _, names in
+            if !names.contains(selected) { selected = names.first ?? "" }
+        }
+    }
+}
+
+private struct TraceAppearanceFields: View {
+    let trace: GraphTrace
+    let apply: (String, Any) -> Void
+    @State private var color = Color.accentColor
+
+    var body: some View {
+        Toggle("Visible", isOn: Binding(get: { trace.visible }, set: { apply("visible", $0) }))
+        Picker("Trace Mode", selection: Binding(get: { trace.mode ?? 0 }, set: { apply("mode", $0) })) {
+            Text("Lines").tag(0)
+            Text("Dots").tag(2)
+            Text("Markers").tag(3)
+            Text("Lines and Markers").tag(4)
+            Text("Histogram Bars").tag(5)
+            Text("Steps").tag(6)
+            if let mode = trace.mode, ![0, 2, 3, 4, 5, 6].contains(mode) { Text("Custom").tag(mode) }
+        }
+        HStack {
+            ColorPicker("Color", selection: $color, supportsOpacity: false)
+            Button("Apply") { applyColor() }
+        }
+        .onAppear { readColor(trace.color) }
+        .onChange(of: trace.color) { _, hex in readColor(hex) }
+        dimension("Line width (pt)", key: "line_width", value: trace.lineWidth ?? 1)
+        dimension("Marker size (pt)", key: "marker_size", value: trace.markerSize ?? 3)
+        Text("\(trace.wave) · \(trace.axis)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+    }
+
+    private func dimension(_ label: String, key: String, value: Double) -> some View {
+        AnalysisOptionEditor(option: AnalysisOption(id: key, label: label, choices: nil, index: nil,
+                                                   enabled: nil, number: value, minimum: 0.01, maximum: 100, text: nil)) {
+            apply(key, $0)
+        }
+        .id("\(key)-\(value)")
+    }
+
+    private func readColor(_ hex: String?) {
+        if let hex, let rgb = Int(hex.dropFirst(), radix: 16), hex.first == "#", hex.count == 7 {
+            color = Color(red: Double((rgb >> 16) & 255) / 255,
+                          green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+        } else {
+            color = .accentColor
+        }
+    }
+
+    private func applyColor() {
+        guard let srgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+        let components = [srgb.redComponent, srgb.greenComponent, srgb.blueComponent]
+        let hex = components.map { channel in String(format: "%02X", Int((min(1, max(0, channel)) * 255).rounded())) }.joined()
+        apply("color", "#\(hex)")
     }
 }
 
@@ -313,68 +399,6 @@ struct GraphCommands: View {
         guard !model.busy, !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         model.run("graph_command", ["source": source])
         source = ""
-    }
-}
-
-struct CifSimulationEditor: View {
-    let cif: CifPreview
-    @ObservedObject var model: WorkspaceModel
-    @State private var radiation: String
-    @State private var wavelength: Double
-    @State private var minimum = 1.0
-    @State private var maximum = 90.0
-    @State private var broadened = true
-    @State private var width = 0.15
-
-    init(cif: CifPreview, model: WorkspaceModel) {
-        self.cif = cif
-        self.model = model
-        _radiation = State(initialValue: cif.radiation)
-        _wavelength = State(initialValue: cif.wavelength)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            Text("Simulate Diffraction").font(.title3.weight(.semibold))
-            Text(URL(fileURLWithPath: cif.path).lastPathComponent).foregroundStyle(.secondary)
-            Form {
-                Picker("Radiation", selection: $radiation) {
-                    ForEach(cif.presets.keys.sorted(), id: \.self) { Text($0).tag($0) }
-                }
-                TextField("Wavelength (Å)", value: $wavelength, format: .number.precision(.fractionLength(6)))
-                TextField("Minimum 2θ (°)", value: $minimum, format: .number)
-                TextField("Maximum 2θ (°)", value: $maximum, format: .number)
-                Toggle("Gaussian broadened profile", isOn: $broadened)
-                if broadened {
-                    TextField("FWHM (°)", value: $width, format: .number)
-                }
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { model.run("cancel_import") }.keyboardShortcut(.cancelAction)
-                Button("Simulate") {
-                    model.run("import", [
-                        "path": cif.path,
-                        "options": ["radiation": radiation, "wavelength": wavelength,
-                                    "minimum": minimum, "maximum": maximum, "width": width,
-                                    "broadened": broadened] as [String: Any]
-                    ])
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!valid)
-            }
-        }
-        .padding(22)
-        .frame(width: 410)
-        .disabled(model.busy)
-        .onChange(of: radiation) { _, value in
-            if let preset = cif.presets[value] ?? nil { wavelength = preset }
-        }
-    }
-
-    private var valid: Bool {
-        (0.01...10).contains(wavelength) && minimum >= 0 && maximum <= 180
-            && minimum < maximum && (!broadened || (0.001...20).contains(width))
     }
 }
 

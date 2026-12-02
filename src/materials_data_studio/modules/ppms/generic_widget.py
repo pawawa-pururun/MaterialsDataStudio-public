@@ -378,7 +378,7 @@ class GenericPpmsWidget(QWidget):
         invalidate_results(dataset, "Sample mass changed")
         self._calculate_formula(show_errors=False)
 
-    def _calculate_formula(self, *, show_errors: bool = True) -> None:
+    def _calculate_formula(self, *, show_errors: bool = True, on_error=None) -> None:
         dataset = self.dataset_list.current_dataset()
         if dataset is None:
             return
@@ -400,6 +400,8 @@ class GenericPpmsWidget(QWidget):
             self._update_sample_labels(dataset)
             self.dataset_list.refresh_diagnostics()
         except Exception as exc:
+            if on_error is not None:
+                raise
             if show_errors:
                 show_error(self, "Formula Error", str(exc))
 
@@ -522,7 +524,7 @@ class GenericPpmsWidget(QWidget):
         self.refresh_plot()
         dialog.deleteLater()
 
-    def _create_column(self) -> None:
+    def _create_column(self, *, on_error=None) -> None:
         dataset = self.dataset_list.current_dataset()
         if dataset is None:
             return
@@ -561,9 +563,11 @@ class GenericPpmsWidget(QWidget):
             self.new_name.clear()
             self._load_selected(dataset)
         except Exception as exc:
+            if on_error is not None:
+                raise
             show_error(self, "Column Calculation Error", str(exc))
 
-    def _recalculate_columns(self) -> None:
+    def _recalculate_columns(self, *, on_error=None) -> None:
         from materials_data_studio.core.processing import recalculate_columns
         dataset = self.dataset_list.current_dataset()
         if dataset is not None:
@@ -572,6 +576,8 @@ class GenericPpmsWidget(QWidget):
                 self.state.modified = True
                 self._load_selected(dataset)
             except Exception as exc:
+                if on_error is not None:
+                    raise
                 show_error(self, "Column Recalculation", str(exc))
 
     def _choose_color(self) -> None:
@@ -670,16 +676,20 @@ class GenericPpmsWidget(QWidget):
         render_plot(self.plot_widget, self.build_plot_spec())
         self.dataset_list.refresh_diagnostics()
 
-    def _run_fit(self) -> None:
+    def _run_fit(self, *, on_error=None):
         dataset = self.dataset_list.current_dataset()
         if dataset is None:
             return
         x_descriptor = self._descriptor_by_key(dataset, str(self.x_axis.currentData() or ""))
         y_descriptor = self._descriptor_by_key(dataset, str(self.y_axis.currentData() or ""))
         if x_descriptor is None or y_descriptor is None:
+            if on_error is not None:
+                raise ValueError("Select numeric x and y columns first.")
             show_warning(self, "Curve Fit", "Select numeric x and y columns first.")
             return
         if x_descriptor.get("stale") or y_descriptor.get("stale"):
+            if on_error is not None:
+                raise ValueError("Recalculate dependent columns before fitting.")
             show_warning(self, "Curve Fit", "Recalculate dependent columns before fitting.")
             return
         try:
@@ -690,7 +700,7 @@ class GenericPpmsWidget(QWidget):
                 self.fit_max.value(),
             )
             cancelled = Event()
-            run_task(
+            return run_task(
                 self,
                 "Curve fit",
                 lambda: fit_user_expression(x, y, formula, lower, upper, cancel_event=cancelled),
@@ -700,8 +710,12 @@ class GenericPpmsWidget(QWidget):
                 state=self.state,
                 dataset=dataset,
                 cancelled=cancelled,
+                on_error=on_error,
+                show_progress=on_error is None,
             )
         except Exception as exc:
+            if on_error is not None:
+                raise
             show_error(self, "Curve Fit Error", str(exc))
 
     def _finish_expression_fit(

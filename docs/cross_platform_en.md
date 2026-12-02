@@ -63,7 +63,7 @@ center, and editing controls in the Inspector.
 
 Import synthetic or measured XRD, MPMS and PPMS data in Materials Analysis.
 Use the toolbar to save an MDSS session, export the figure, or transfer the
-active plot into Graph Editor. Edit axis labels and limits in the Inspector,
+active plot into Graph Editor. Edit axes and trace appearance in the Inspector,
 perform a Quick Fit, or select a wave or table to edit its cells. Use **Graph Commands** for the shared scientific command engine. Save an
 MDSG document to open it in the existing desktop application. In XRD, choose
 **Phase Search–Match**, select an experimental dataset and radiation, then
@@ -72,8 +72,16 @@ filters. Review ranked phases on the diffraction preview and add calculated
 patterns or markers to the analysis. In **Peak Fitting**, select the measured
 dataset and CIF phase, apply the arPLS background, and set the fit range and
 refinement parameters. Compare the observed pattern, fit and residual, then
-export the figure or results. For atom-site editing, choose
-**More → Open Existing Desktop Tools**.
+export the figure or results. Use **Databases** in Phase Search–Match to register
+and verify COD Inorganic and Materials Project indices. Import a CIF or select **Edit CIF Structure** for
+a simulated phase to edit its unit cell, atom sites, and simulation parameters.
+Use **Save Edited CIF As** to write a separate structure file.
+
+In MPMS, set sample information and units and run a Curie–Weiss fit. The PPMS
+Inspector contains low-temperature heat capacity, Debye–Einstein, residual
+entropy, and transport fitting controls. For custom plots, create calculated
+columns, select axes, and fit an expression. Use the Inspector to switch
+between the data plot and available residuals.
 
 The SwiftUI review build uses the existing Python session and graph codecs,
 analysis routines and figure exports. Apple Silicon with macOS 15 or later is

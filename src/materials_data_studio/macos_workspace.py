@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import re
 import sys
 from dataclasses import replace
 from io import BytesIO
@@ -23,6 +24,13 @@ from materials_data_studio.config import APP_NAME, ORGANIZATION_NAME
 from materials_data_studio.core.models import ModuleType
 from materials_data_studio.core.recent_documents import recent_documents, remember_document
 from materials_data_studio.core.session import load_session, save_session
+from materials_data_studio.macos_analysis_controls import (
+    REPORT_ERRORS,
+    describe,
+    sections,
+    set_option,
+)
+from materials_data_studio.macos_cif_workspace import CifWorkspace
 from materials_data_studio.macos_fit_workspace import FitWorkspace
 from materials_data_studio.macos_phase_workspace import PhaseWorkspace
 from materials_data_studio.modules.xrd.peak_fitting.export import build_fit_figure
@@ -37,6 +45,7 @@ from materials_data_studio.tools.graph_export import GraphicsSettings, save_grap
 from materials_data_studio.tools.graph_history import GraphEditorController
 from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
 from materials_data_studio.ui.main_window import MainWindow
+from materials_data_studio.ui.tasks import Task
 
 
 def render_preview(figure: Figure) -> str:
@@ -57,11 +66,14 @@ class Workspace:
         self.table_is_wave = False
         self.kind = "welcome"
         self.import_preview: dict[str, Any] | None = None
-        self.cif_preview: dict[str, Any] | None = None
+        self.cif_structure: CifWorkspace | None = None
         self.phase: PhaseWorkspace | None = None
         self.phase_plot: PlotSpec | None = None
         self.fit: FitWorkspace | None = None
         self.fit_plot: PlotSpec | PeakFitResult | None = None
+        self.analysis_job: Task | None = None
+        self.analysis_feedback = ""
+        self.analysis_view = "main"
 
     def phase_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -152,6 +164,7 @@ class Workspace:
         window.active_widget()
         window.undo_history.reset(clean=True)
         if self.analysis is not None:
+            self.cif_structure = None
             self.phase = None
             self.phase_plot = None
             self.fit = None
@@ -159,6 +172,7 @@ class Workspace:
             self.analysis.deleteLater()
         self.analysis = window
         self.kind = "analysis"
+        self.analysis_view = "main"
 
     def start_graph(self, path: Path | None = None) -> None:
         from materials_data_studio.tools.graph_h5xp import load_h5xp
@@ -245,40 +259,55 @@ class Workspace:
         window.undo_history.checkpoint()
 
     def simulate_cif(self, path: Path, options: dict[str, Any] | None) -> None:
-        from materials_data_studio.modules.xrd.cif_backend import load_cif
-        from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
-        from materials_data_studio.modules.xrd.simulation import simulate_cif
-
         assert self.analysis is not None
-        window = self.analysis
-        widget: Any = window.active_widget()
-        document = load_cif(path)
+        widget = self.analysis.active_widget()
+        assert isinstance(widget, XrdWidget)
+        structure = CifWorkspace(None, path, widget.wavelength_preset.currentText(), widget.wavelength.value())
         if options is None:
-            self.cif_preview = {"path": str(path), "radiation": widget.wavelength_preset.currentText(),
-                                "wavelength": widget.wavelength.value(), "presets": WAVELENGTH_PRESETS_A}
+            self.cif_structure = structure
             return
-        limits = (float(options["minimum"]), float(options["maximum"]))
-        wavelength = float(options["wavelength"])
-        width = float(options["width"]) if options["broadened"] else None
-        if not 0 <= limits[0] < limits[1] <= 180:
-            raise ValueError("Choose an increasing 2θ range between 0 and 180 degrees.")
-        if not 0.01 <= wavelength <= 10 or (width is not None and not 0.001 <= width <= 20):
-            raise ValueError("Choose a valid wavelength and profile width.")
-        settings = {
-            "wavelength_a": wavelength, "radiation": options["radiation"],
-            "two_theta_range": limits, "fwhm_deg": width, "profile_step_deg": 0.01,
-            "relative_scale": 1., "vertical_offset": 0., "target_dataset_id": None,
-        }
-        result = simulate_cif(document, wavelength_a=wavelength, two_theta_range=limits,
-                              fwhm_deg=width, radiation=settings["radiation"])
-        widget._finish_cif_import(path, document, settings, result)
-        window.undo_history.checkpoint()
-        self.cif_preview = None
+        settings = {**structure.settings, **options, "width": options["width"] if options["broadened"] else None}
+        structure.apply(widget, {"settings": settings})
+        self.analysis.undo_history.checkpoint()
+        self.cif_structure = None
+
+    def cif_action(self, action: str, request: dict[str, Any]) -> None:
+        assert self.analysis is not None
+        widget = self.analysis.active_widget()
+        if not isinstance(widget, XrdWidget):
+            raise ValueError("Switch to XRD to edit a CIF structure.")
+        if action == "open":
+            dataset = next(d for d in self.analysis.state.datasets if d.dataset_id == request["id"])
+            self.cif_structure = CifWorkspace(dataset, None, widget.wavelength_preset.currentText(), widget.wavelength.value())
+        elif action == "close":
+            self.cif_structure = None
+        elif self.cif_structure is None:
+            raise ValueError("Open a CIF structure first.")
+        elif action == "revert":
+            self.cif_structure.document.revert()
+        elif action == "review":
+            self.cif_structure.document = self.cif_structure.edited_document(request)
+        elif action == "save":
+            self.cif_structure.save_as(request)
+        elif action == "apply":
+            self.cif_structure.apply(widget, request)
+            self.analysis.undo_history.checkpoint()
+            self.cif_structure = None
+        else:
+            raise ValueError("Unknown CIF structure action.")
 
     def analysis_plot(self) -> PlotSpec | None:
         assert self.analysis is not None
-        _, _, plot = self.analysis._active_interactive_plot()
+        _, widget, plot = self.analysis._active_interactive_plot()
+        if self.analysis_view == "residual" and (residual := self.residual_plot(widget)) is not None:
+            return residual
         return getattr(plot, "_materials_plot_spec", None)
+
+    @staticmethod
+    def residual_plot(widget: Any) -> PlotSpec | None:
+        residual = getattr(widget, "residual_widget", None) or getattr(widget, "residual_plot", None)
+        spec = getattr(residual, "_materials_plot_spec", None)
+        return spec if spec is not None and spec.curves else None
 
     def analysis_fields(self) -> dict[str, Any]:
         assert self.analysis is not None
@@ -300,6 +329,7 @@ class Workspace:
             module = ModuleType(request["value"])
             index = next(i for i, item in enumerate(window.registry.modules()) if item.module_id == module.value)
             window.module_tabs.setCurrentIndex(index)
+            self.analysis_view = "main"
         elif action == "tab":
             widget, workspace, _ = window._active_interactive_plot()
             tabs = {"workspace": getattr(widget, "tabs", None),
@@ -307,6 +337,13 @@ class Workspace:
             if tabs is None or not 0 <= request["index"] < tabs.count():
                 raise ValueError("Analysis view is unavailable.")
             tabs.setCurrentIndex(request["index"])
+            self.analysis_view = "main"
+        elif action == "analysis_view":
+            _, widget, _ = window._active_interactive_plot()
+            value = request["value"]
+            if value not in {"main", "residual"} or (value == "residual" and self.residual_plot(widget) is None):
+                raise ValueError("This plot is unavailable.")
+            self.analysis_view = value
         elif action == "visibility":
             dataset = next(d for d in window.state.datasets if d.dataset_id == request["id"])
             dataset.visible = request["visible"] is True
@@ -325,6 +362,7 @@ class Workspace:
                 while (node := iterator.value()) is not None:
                     if node.data(0, Qt.ItemDataRole.UserRole) == request["id"]:
                         view.setCurrentItem(node)
+                        self.analysis_view = "main"
                         return
                     iterator += 1
             else:
@@ -332,6 +370,7 @@ class Workspace:
                     item = view.item(index)
                     if item.data(Qt.ItemDataRole.UserRole) == request["id"]:
                         view.setCurrentItem(item)
+                        self.analysis_view = "main"
                         return
             raise ValueError("This dataset is unavailable in the selected view.")
         elif action == "xrd_option":
@@ -371,6 +410,46 @@ class Workspace:
         else:
             raise ValueError(f"Unknown analysis command: {action}")
         window.undo_history.checkpoint()
+
+    def analysis_control_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        assert self.analysis is not None
+        window = self.analysis
+        _, widget, _ = window._active_interactive_plot()
+        if action == "analysis_stop" and self.analysis_job is not None:
+            self.analysis_job.cancelled.set()
+        if action == "analysis_run":
+            key = request["id"]
+            if not any(key == name for section in sections(widget) for name, _ in section.buttons):
+                raise ValueError("This analysis operation is unavailable.")
+            if widget.dataset_list.current_dataset() is None:
+                raise ValueError("Select a dataset in the navigator first.")
+            self.analysis_feedback = ""
+            operation = getattr(widget, key)
+            if key in REPORT_ERRORS:
+                task = operation(on_error=self.set_analysis_feedback)
+            else:
+                task = operation()
+            if isinstance(task, Task):
+                self.analysis_job = task
+                task.finished.connect(self.finish_analysis_job)
+            else:
+                window.undo_history.checkpoint()
+        elif action == "analysis_setting":
+            set_option(widget, request["id"], request["value"])
+            window.undo_history.checkpoint()
+        was_busy = self.analysis_job is not None
+        QCoreApplication.processEvents()
+        return self.snapshot(include_preview=(not self.analysis_job and (was_busy or action != "analysis_poll")))
+
+    def set_analysis_feedback(self, text: str) -> None:
+        self.analysis_feedback = text
+
+    def finish_analysis_job(self) -> None:
+        assert self.analysis is not None and self.analysis_job is not None
+        if self.analysis_job.cancelled.is_set():
+            self.analysis_feedback = "Analysis stopped."
+        self.analysis_job = None
+        self.analysis.undo_history.checkpoint()
 
     def xrd_options(self) -> list[dict[str, Any]]:
         from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox
@@ -487,6 +566,25 @@ class Workspace:
         self.table_name = ""
         self.validate_selection()
 
+    def graph_trace(self, request: dict[str, Any]) -> None:
+        assert self.editor is not None
+        graph = self.editor.document.graph(self.selection)
+        index = next((i for i, trace in enumerate(graph.traces) if trace.name == request["trace"]), -1)
+        if index < 0:
+            raise ValueError("The trace is no longer available.")
+        field, value = request["field"], request["value"]
+        if field == "visible" and isinstance(value, bool):
+            option, argument = "hide", str(int(not value))
+        elif field == "color" and isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            option, argument = "rgb", "(" + ",".join(str(int(value[i:i + 2], 16) * 257) for i in (1, 3, 5)) + ")"
+        elif field == "mode" and type(value) is int and value in {0, 2, 3, 4, 5, 6}:
+            option, argument = "mode", str(value)
+        elif field in {"line_width", "marker_size"} and isinstance(value, (int, float)) and not isinstance(value, bool) and .01 <= value <= 100:
+            option, argument = {"line_width": "lsize", "marker_size": "msize"}[field], str(float(value))
+        else:
+            raise ValueError("Choose a valid trace appearance setting.")
+        self.graph_command(f"ModifyGraph {option}[{index}]={argument}")
+
     def validate_selection(self) -> None:
         if self.editor is None:
             return
@@ -569,7 +667,7 @@ class Workspace:
         result: dict[str, Any] = {
             "kind": self.kind,
             "importPreview": self.import_preview,
-            "cifPreview": self.cif_preview,
+            "cifStructure": self.cif_structure.snapshot() if self.cif_structure else None,
             "recents": [item.path for item in recent_documents()],
             "hasAnalysis": self.analysis is not None,
             "hasGraph": self.editor is not None,
@@ -583,14 +681,25 @@ class Workspace:
             window = self.analysis
             state = window.state
             spec = self.analysis_plot()
+            _, active, _ = window._active_interactive_plot()
+            navigator = getattr(active, "dataset_list", None)
+            visible_datasets = navigator.datasets() if navigator is not None else state.datasets
+            selected_dataset = navigator.current_dataset() if navigator is not None else None
+            residual = self.residual_plot(active)
             result.update(
                 path=str(state.path) if state.path else None,
                 module=state.active_module.value, dirty=state.modified,
                 canUndo=window.undo_stack.canUndo(), canRedo=window.undo_stack.canRedo(),
                 tabs=self.analysis_fields(), options=self.xrd_options(),
+                analysisControls=describe(active), analysisJobBusy=self.analysis_job is not None,
+                analysisFeedback=self.analysis_feedback,
+                analysisSelected=selected_dataset.dataset_id if selected_dataset else None,
+                analysisView="residual" if residual is not None and self.analysis_view == "residual" else "main",
+                hasResidual=residual is not None,
                 items=[{"id": d.dataset_id, "name": d.display_name, "visible": d.visible,
+                        "canEditStructure": bool(d.metadata.get("is_simulated_phase") and d.metadata.get("edited_cif")),
                         "detail": str(d.metadata.get("sample_name", ""))}
-                       for d in state.datasets if d.module_type == state.active_module
+                       for d in visible_datasets if d.module_type == state.active_module
                        and not d.metadata.get("measurement_container")],
                 series=[curve.label for curve in spec.curves] if spec else [],
             )
@@ -599,6 +708,7 @@ class Workspace:
             editor = self.editor
             document = editor.document
             graph = document.graph(self.selection) if self.selection else None
+            appearance = document.current.layout.get(self.selection, {}).get("view", {}).get("traces", {})
             result.update(
                 path=str(editor.path) if editor.path else None,
                 title=document.source.basename,
@@ -609,6 +719,11 @@ class Workspace:
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
                 series=[trace.name for trace in graph.traces] if graph else [],
+                traces=[{"id": trace.name, "mode": trace.mode, "visible": appearance.get(trace.name, {}).get("visible", True),
+                         "color": appearance.get(trace.name, {}).get("color") or ("#" + "".join(f"{round(channel / 257):02x}"
+                                                                                           for channel in trace.color_igor) if trace.color_igor else None),
+                         "lineWidth": trace.line_width, "markerSize": trace.marker_size,
+                         "axis": trace.axis, "wave": trace.y_wave} for trace in graph.traces] if graph else [],
                 waves=[{"id": wave.igor_path, "name": wave.name,
                         "detail": " × ".join(map(str, wave.shape))}
                        for wave in (document.current.waves if document.current.waves is not None
@@ -620,6 +735,10 @@ class Workspace:
 
     def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request["command"]
+        if self.analysis_job is not None and action not in {"analysis_poll", "analysis_stop"}:
+            raise ValueError("Wait for the analysis or stop it before editing the workspace.")
+        if action in {"analysis_setting", "analysis_run", "analysis_poll", "analysis_stop"} and self.kind == "analysis":
+            return self.analysis_control_action(action, request)
         if action.startswith("phase_") and self.kind == "analysis":
             return self.phase_action(action.removeprefix("phase_"), request)
         if action.startswith("peak_fit_") and self.kind == "analysis":
@@ -643,8 +762,12 @@ class Workspace:
             self.import_data(Path(request["path"]), request.get("options"))
         elif action == "cancel_import":
             self.import_preview = None
-            self.cif_preview = None
-        elif action in {"module", "tab", "visibility", "recipe", "dataset", "xrd_option", "background", "clear_background"} and self.kind == "analysis":
+            self.cif_structure = None
+        elif action.startswith("cif_edit_") and self.kind == "analysis":
+            self.cif_action(action.removeprefix("cif_edit_"), request)
+            if self.cif_structure is not None:
+                return self.snapshot(include_preview=False)
+        elif action in {"module", "tab", "analysis_view", "visibility", "recipe", "dataset", "xrd_option", "background", "clear_background"} and self.kind == "analysis":
             self.analysis_action(action, request)
         elif action == "select" and self.kind == "graph" and self.editor is not None:
             self.editor.document.graph(request["value"])
@@ -664,6 +787,8 @@ class Workspace:
             self.edit_cell(request)
         elif action == "graph_command" and self.kind == "graph":
             self.graph_command(request["source"])
+        elif action == "graph_trace" and self.kind == "graph":
+            self.graph_trace(request)
         elif action == "fit" and self.kind == "graph":
             self.graph_fit(request)
         elif action == "axis" and self.kind == "graph":

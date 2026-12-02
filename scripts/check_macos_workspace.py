@@ -25,12 +25,22 @@ def check(work: Path) -> None:
     }
     session = work / "Synthetic diffraction.mdss"
     graph = work / "Synthetic diffraction.mdsg"
+    magnetization = work / "Synthetic magnetization.mdss"
+    heat = work / "Synthetic heat capacity.mdss"
     actions = [
         {"command": "analysis"},
         {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "xrd_observed.xy")},
         {"command": "save", "path": str(session)},
         {"command": "transfer"},
         {"command": "save", "path": str(graph)},
+        {"command": "analysis"},
+        {"command": "module", "value": "mpms"},
+        {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "mpms_mt_demo.dc.dat")},
+        {"command": "save", "path": str(magnetization)},
+        {"command": "analysis"},
+        {"command": "module", "value": "ppms"},
+        {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "ppms_heat_capacity_demo.dat")},
+        {"command": "save", "path": str(heat)},
     ]
     result = subprocess.run(
         [sys.executable, "-m", "materials_data_studio", "--mds-macos-workspace"],
@@ -45,6 +55,7 @@ def check(work: Path) -> None:
         ("analysis-light", session, False, ""), ("analysis-dark", session, True, ""),
         ("graph-light", graph, False, ""), ("graph-dark", graph, True, ""),
         ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
+        ("mpms-light", magnetization, False, ""), ("heat-capacity-dark", heat, True, ""),
     ):
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)

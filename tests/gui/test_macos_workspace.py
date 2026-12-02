@@ -10,6 +10,8 @@ from PIL import Image, ImageChops
 
 from materials_data_studio.core.session import load_session
 from materials_data_studio.macos_workspace import Workspace
+from materials_data_studio.modules.ppms.heat_capacity import fit_low_temperature
+from materials_data_studio.modules.xrd.cif_backend import load_cif
 from materials_data_studio.modules.xrd.peak_fitting.export import export_fit_figure
 from materials_data_studio.modules.xrd.peak_fitting.optimizer import fit_pattern
 from materials_data_studio.modules.xrd.phase_detection import (
@@ -18,6 +20,7 @@ from materials_data_studio.modules.xrd.phase_detection import (
     analyze_peaks,
 )
 from materials_data_studio.modules.xrd.phase_search import experimental_data
+from materials_data_studio.modules.xrd.simulation import display_pattern_data, simulate_cif
 from materials_data_studio.plotting.matplotlib_backend import export_figure
 from materials_data_studio.tools.graph_document import load_graph_document
 from materials_data_studio.tools.graph_export import GraphicsSettings, save_graphics
@@ -129,6 +132,12 @@ def test_graph_transfer_fit_table_edit_and_export(qapp, tmp_path, monkeypatch):
     assert modified_axis == replace(axis, label_raw="New axis", limits=None)
     workspace.dispatch({"command": "undo"})
     assert editor.document.graph(graph.name) == graph
+    trace = graph.traces[0]
+    workspace.dispatch({"command": "graph_trace", "trace": trace.name, "field": "line_width", "value": 2.0})
+    styled = editor.document.graph(graph.name).traces[0]
+    assert styled == replace(trace, line_width=2.0)
+    workspace.dispatch({"command": "undo"})
+    assert editor.document.graph(graph.name).traces[0] == trace
     workspace.dispatch({"command": "fit", "trace": graph.traces[0].name, "model": "line"})
     assert len(editor.document.graph(graph.name).traces) == len(graph.traces) + 1
 
@@ -190,3 +199,86 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(qapp, qtbot, tmp
     workspace.dispatch({"command": "peak_fit_data", "path": str(data)})
     assert data.is_file() and all(file.is_file() for file in adapter.window.fit_data_companions(data))
     workspace.dispatch({"command": "peak_fit_close"})
+
+
+def test_native_cif_editor_keeps_original_and_uses_exact_simulation(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    source = next(DEMO.glob("*.cif"))
+    original = source.read_bytes()
+    structure = workspace.dispatch({"command": "import", "path": str(source)})["cifStructure"]
+    cell = structure["cell"]
+    cell["a"] *= 1.01
+    edits = {"cell": cell, "sites": structure["sites"], "spaceGroup": structure["symmetry"]["name"], "settings": structure["settings"]}
+    path = tmp_path / "edited.cif"
+    workspace.dispatch({"command": "cif_edit_save", "path": str(path), **edits})
+    assert original == source.read_bytes() and path.read_bytes() != original
+    applied = workspace.dispatch({"command": "cif_edit_apply", **edits})
+    assert applied["cifStructure"] is None and applied["items"][0]["canEditStructure"]
+    assert workspace.analysis is not None
+    dataset = workspace.analysis.state.datasets[0]
+    settings = structure["settings"]
+    result = simulate_cif(load_cif(path), wavelength_a=settings["wavelength"], radiation=settings["radiation"],
+                          two_theta_range=(settings["minimum"], settings["maximum"]),
+                          fwhm_deg=settings["width"], profile_step_deg=settings["step"])
+    x, y = display_pattern_data(result, settings["radiation"])
+    np.testing.assert_array_equal(dataset.array("x"), x)
+    np.testing.assert_array_equal(dataset.array("intensity"), y)
+    assert dataset.source_bytes == original
+    reopened = workspace.dispatch({"command": "cif_edit_open", "id": dataset.dataset_id})["cifStructure"]
+    assert reopened["cell"]["a"] == cell["a"]
+    restored = workspace.dispatch({"command": "cif_edit_revert"})["cifStructure"]
+    assert restored["cell"]["a"] != cell["a"]
+
+
+def test_native_heat_capacity_fit_reuses_numerics_and_updates_the_plot(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "module", "value": "ppms"})
+    imported = workspace.dispatch({"command": "import", "path": str(DEMO / "ppms_heat_capacity_demo.dat")})
+    workspace.dispatch({"command": "dataset", "id": imported["items"][0]["id"]})
+    assert any(section["id"] == "Low-Temperature Fit" for section in imported["analysisControls"])
+    assert workspace.analysis is not None
+    _, widget, _ = workspace.analysis._active_interactive_plot()
+    dataset = widget.dataset_list.current_dataset()
+    assert dataset is not None
+    segment, _ = widget._current_segment(dataset)
+    indices = segment.indices
+    temperature = widget._data_array(dataset, "temperature_k")[indices]
+    lower, upper = map(float, np.quantile(temperature, (0.05, 0.25)))
+    for key, value in (("low_min", lower), ("low_max", upper), ("low_weighted", False), ("fix_low_gamma", False)):
+        workspace.dispatch({"command": "analysis_setting", "id": key, "value": value})
+    capacity, _ = widget._molar_arrays(dataset)
+    expected = fit_low_temperature(temperature, capacity[indices], minimum_k=widget.low_min.value(),
+                                   maximum_k=widget.low_max.value(),
+                                   atoms_per_formula_unit=float(dataset.metadata.get("atoms_per_formula_unit", 0)) or None)
+    result = workspace.dispatch({"command": "analysis_run", "id": "_run_low_fit"})
+    assert not result["analysisJobBusy"] and result["preview"]
+    np.testing.assert_array_equal(dataset.processed_data["low_t_fit"][indices], expected.fitted_values)
+
+
+def test_native_mpms_worker_returns_curie_weiss_result(qapp, qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "module", "value": "mpms"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "mpms_mt_demo.dc.dat")})
+    assert workspace.analysis is not None
+    widget = workspace.analysis.active_widget()
+    dataset = widget.dataset_list.current_dataset()
+    assert dataset is not None
+    workspace.dispatch({"command": "analysis_run", "id": "_apply_sample_information"})
+    workspace.dispatch({"command": "analysis_run", "id": "_run_fit"})
+    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "analysis_poll"})["analysisJobBusy"], timeout=30_000)
+    assert "curie_weiss_fit" in dataset.analysis_results
+    result = workspace.dispatch({"command": "analysis_poll"})
+    section = next(value for value in result["analysisControls"] if value["id"] == "M–T / Curie–Weiss")
+    assert section["results"] == [widget.fit_result.toPlainText()]
+    residual = workspace.dispatch({"command": "analysis_view", "value": "residual"})
+    assert residual["hasResidual"] and residual["analysisView"] == "residual"
+    assert workspace.analysis_plot() is widget.residual_plot._materials_plot_spec

@@ -8,6 +8,8 @@ struct PhaseSearchEditor: View {
     @State private var tab = "observed"
     @State private var draft: [String: String] = [:]
     @State private var registering = false
+    @State private var removing: PhaseDatabase?
+    @State private var showCif = false
 
     var body: some View {
         if let phase = model.workspace.phase {
@@ -45,6 +47,7 @@ struct PhaseSearchEditor: View {
             .background(Color(nsColor: .windowBackgroundColor))
             .onAppear { loadDraft(phase.fields) }
             .onChange(of: phase.fields) { _, fields in loadDraft(fields) }
+            .onChange(of: phase.cifText != nil) { _, available in showCif = available }
             .task(id: phase.busy && model.error == nil) {
                 while !Task.isCancelled && model.workspace.phase?.busy == true && model.error == nil {
                     try? await Task.sleep(for: .milliseconds(350))
@@ -66,6 +69,20 @@ struct PhaseSearchEditor: View {
             )) {
                 Button("OK", role: .cancel) { model.error = nil }
             } message: { Text(model.error ?? "") }
+            .confirmationDialog("Remove Database Registration?", isPresented: Binding(
+                get: { removing != nil }, set: { if !$0 { removing = nil } }
+            ), presenting: removing) { entry in
+                Button("Remove Registration", role: .destructive) {
+                    model.run("phase_database", ["source": entry.id, "operation": "remove", "confirmed": true])
+                }
+            } message: { _ in
+                Text("The database files stay on disk.")
+            }
+            .sheet(isPresented: $showCif, onDismiss: {
+                if model.workspace.phase?.cifText != nil { model.run("phase_close_cif") }
+            }) {
+                if let cif = model.workspace.phase?.cifText { referenceCif(cif) }
+            }
         }
     }
 
@@ -80,6 +97,7 @@ struct PhaseSearchEditor: View {
                 Text("Observed Peaks").tag("observed")
                 Text("Search").tag("search")
                 Text("Library").tag("library")
+                Text("Databases").tag("databases")
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -88,6 +106,7 @@ struct PhaseSearchEditor: View {
                     switch tab {
                     case "search": searchInputs(phase)
                     case "library": library(phase)
+                    case "databases": databases(phase)
                     default: observation(phase)
                     }
                 }
@@ -184,6 +203,66 @@ struct PhaseSearchEditor: View {
         }
     }
 
+    private func databases(_ phase: PhaseState) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            ForEach(phase.databases) { entry in
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(entry.id == "cod" ? "COD Inorganic" : "Materials Project").font(.headline)
+                    if let path = entry.path {
+                        if let count = entry.count { Text("\(count) records").monospacedDigit() }
+                        if let snapshot = entry.snapshot { Text(snapshot).foregroundStyle(.secondary) }
+                        if let license = entry.license { Text(license).foregroundStyle(.secondary) }
+                        HStack {
+                            Button("Verify") { model.run("phase_database", ["source": entry.id, "operation": "verify"]) }
+                            Button("Reveal in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                            }
+                        }
+                        Button("Remove Registration", role: .destructive) { removing = entry }
+                    } else {
+                        Text("No database registered").foregroundStyle(.secondary)
+                    }
+                    Button("Register Database…") { selectDatabase(entry.id) }
+                    if entry.id == "cod", let url = URL(string: phase.codDownload) {
+                        Link("Official Download", destination: url)
+                    }
+                }
+                Divider()
+            }
+            DisclosureGroup("Database Notices") {
+                Text(phase.databaseNotices).font(.caption).textSelection(.enabled).padding(.top, 7)
+            }
+        }
+    }
+
+    private func selectDatabase(_ source: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = source == "cod"
+        panel.allowedContentTypes = [.zip, UTType(filenameExtension: source == "cod" ? "sq" : "sqlite") ?? .data]
+        if panel.runModal() == .OK, let url = panel.url {
+            model.run("phase_database", ["source": source, "operation": "register", "path": url.path])
+        }
+    }
+
+    private func referenceCif(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Reference CIF").font(.headline)
+            ScrollView([.horizontal, .vertical]) {
+                Text(text).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .topLeading).padding(9)
+            }
+            .background(Color(nsColor: .textBackgroundColor))
+            HStack {
+                Button("Save CIF As…") {
+                    if let path = model.destination(suffix: "cif") { model.run("phase_save_cif", ["path": path]) }
+                }
+                Spacer()
+                Button("Done") { model.run("phase_close_cif") }
+            }
+        }
+        .padding(15).frame(minWidth: 660, minHeight: 470)
+    }
+
     private func results(_ phase: PhaseState) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let preview = model.phasePreview {
@@ -235,6 +314,17 @@ struct PhaseSearchEditor: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             .disabled(!phase.canAdopt || model.busy)
+            if phase.canViewCif || phase.sourceLink != nil {
+                Divider()
+                HStack {
+                    Button("View CIF") { model.run("phase_view_cif") }
+                        .disabled(!phase.canViewCif || phase.busy || model.busy)
+                    if let value = phase.sourceLink, let url = URL(string: value) {
+                        Link("Open Source", destination: url)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            }
         }
     }
 

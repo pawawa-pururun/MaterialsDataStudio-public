@@ -28,9 +28,15 @@ struct MaterialsDataStudioApp: App {
         Task { @MainActor in
             NSApp.activate()
             try? await Task.sleep(for: .milliseconds(650))
-            let workspace = NSApp.windows.first(where: { $0.isVisible && $0.attachedSheet != nil })
+            let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
+            let expectsSheet = tool?.isEmpty == false
+            var sheet = NSApp.windows.compactMap(\.attachedSheet).first(where: \.isVisible)
+            for _ in 0..<8 where expectsSheet && sheet == nil {
+                try? await Task.sleep(for: .milliseconds(250))
+                sheet = NSApp.windows.compactMap(\.attachedSheet).first(where: \.isVisible)
+            }
             let active = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey })
-            guard let window = workspace?.attachedSheet ?? active,
+            guard let window = expectsSheet ? sheet : active,
                   let content = window.contentView else {
                 failTestCapture("The SwiftUI workspace window is unavailable.")
             }
@@ -45,7 +51,7 @@ struct MaterialsDataStudioApp: App {
             }
             do {
                 try data.write(to: URL(fileURLWithPath: output), options: .atomic)
-                NSApp.terminate(nil)
+                exit(EXIT_SUCCESS)
             } catch {
                 failTestCapture(error.localizedDescription)
             }

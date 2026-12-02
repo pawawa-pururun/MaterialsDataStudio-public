@@ -554,7 +554,7 @@ class HeatCapacityWidget(QWidget):
         self._load_selected(dataset)
         self.refresh_plot()
 
-    def _calculate_formula(self) -> None:
+    def _calculate_formula(self, *, on_error=None) -> None:
         dataset = self.dataset_list.current_dataset()
         if dataset is None:
             return
@@ -579,6 +579,8 @@ class HeatCapacityWidget(QWidget):
             self._load_selected(dataset)
             self.refresh_plot()
         except Exception as exc:
+            if on_error is not None:
+                raise
             show_error(self, "Formula Error", str(exc))
 
     def _reset_header(self) -> None:
@@ -854,7 +856,7 @@ class HeatCapacityWidget(QWidget):
         self._load_selected(self.dataset_list.current_dataset())
         self.refresh_plot()
 
-    def _run_low_fit(self) -> None:
+    def _run_low_fit(self, *, on_error=None):
         dataset = self.dataset_list.current_dataset()
         if dataset is None:
             return
@@ -895,10 +897,14 @@ class HeatCapacityWidget(QWidget):
                 accept(work())
             else:
                 from materials_data_studio.ui.tasks import run_task
-                task = run_task(self, "Low-T fit", work, accept, state=self.state, dataset=dataset, cancelled=stop)
+                task = run_task(self, "Low-T fit", work, accept, state=self.state, dataset=dataset, cancelled=stop,
+                                on_error=on_error, show_progress=on_error is None)
                 self.run_low.setEnabled(False)
                 task.finished.connect(lambda: self.run_low.setEnabled(True))
+                return task
         except Exception as exc:
+            if on_error is not None:
+                raise
             show_error(self, "Low-T Fit Error", str(exc))
 
     def _excluded(self) -> tuple[tuple[float, float], ...]:
@@ -912,7 +918,7 @@ class HeatCapacityWidget(QWidget):
             ranges.append((float(lower), float(upper)))
         return tuple(ranges)
 
-    def _run_debye_fit(self) -> None:
+    def _run_debye_fit(self, *, on_error=None):
         dataset = self.dataset_list.current_dataset()
         if dataset is None:
             return
@@ -969,10 +975,15 @@ class HeatCapacityWidget(QWidget):
                 state=self.state,
                 dataset=dataset,
                 cancelled=cancelled,
+                on_error=on_error,
+                show_progress=on_error is None,
             )
             self.run_de.setEnabled(False)
             task.finished.connect(lambda: self.run_de.setEnabled(True))
+            return task
         except Exception as exc:
+            if on_error is not None:
+                raise
             show_error(self, "Debye–Einstein Fit Error", str(exc))
 
     def _finish_debye_fit(
@@ -1015,9 +1026,11 @@ class HeatCapacityWidget(QWidget):
         self._refresh_results(dataset)
         self.refresh_plot()
 
-    def _run_entropy(self) -> None:
+    def _run_entropy(self, *, on_error=None) -> None:
         dataset = self.dataset_list.current_dataset()
         if dataset is None or "debye_einstein_residual" not in dataset.processed_data:
+            if on_error is not None:
+                raise ValueError("Run a Debye–Einstein fit first.")
             show_warning(self, "Residual Entropy", "Run a Debye–Einstein fit first.")
             return
         try:
@@ -1037,6 +1050,8 @@ class HeatCapacityWidget(QWidget):
             self.state.modified = True
             self._refresh_results(dataset)
         except Exception as exc:
+            if on_error is not None:
+                raise
             show_error(self, "Residual Entropy Error", str(exc))
 
     def _refresh_results(self, dataset: Dataset) -> None:
