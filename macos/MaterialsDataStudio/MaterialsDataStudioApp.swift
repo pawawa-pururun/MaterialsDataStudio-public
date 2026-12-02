@@ -68,7 +68,8 @@ struct MaterialsDataStudioApp: App {
             let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
             if success, let tool, !tool.isEmpty {
                 model.run(tool) { opened in
-                    captureTestWindow(success: opened && (model.phasePreview != nil || model.fitPreview != nil))
+                    let ready = model.phasePreview != nil || model.fitPreview != nil || model.workspace.workbench != nil
+                    captureTestWindow(success: opened && ready)
                 }
             } else {
                 captureTestWindow(success: success)

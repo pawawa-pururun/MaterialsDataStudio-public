@@ -56,6 +56,7 @@ def check(work: Path) -> None:
         ("graph-light", graph, False, ""), ("graph-dark", graph, True, ""),
         ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
         ("mpms-light", magnetization, False, ""), ("heat-capacity-dark", heat, True, ""),
+        ("analysis-workbench", session, True, "workbench_open"),
     ):
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)

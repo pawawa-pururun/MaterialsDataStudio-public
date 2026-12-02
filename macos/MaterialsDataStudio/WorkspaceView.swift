@@ -12,6 +12,7 @@ struct WorkspaceView: View {
     @State private var showPeakFit = false
     @State private var showCif = false
     @State private var utility: UtilityKind?
+    @State private var showWorkbench = false
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
 
@@ -55,6 +56,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: $showPhaseSearch) { PhaseSearchEditor(model: model).interactiveDismissDisabled() }
         .sheet(isPresented: $showPeakFit) { PeakFitEditor(model: model).interactiveDismissDisabled() }
         .sheet(item: $utility) { kind in UtilityEditor(kind: kind, model: model) }
+        .sheet(isPresented: $showWorkbench) { WorkbenchEditor(model: model).interactiveDismissDisabled() }
         .navigationSubtitle(isWelcome ? "" : (isGraph ? "Graph Editor" : "Materials Analysis"))
         .onChange(of: state.path) { _, _ in resetSelection() }
         .onChange(of: state.kind) { _, _ in resetSelection() }
@@ -64,6 +66,7 @@ struct WorkspaceView: View {
         .onChange(of: state.phase != nil) { _, opened in showPhaseSearch = opened }
         .onChange(of: state.fit != nil) { _, opened in showPeakFit = opened }
         .onChange(of: state.cifStructure != nil) { _, opened in showCif = opened }
+        .onChange(of: state.workbench != nil) { _, opened in showWorkbench = opened }
         .task(id: state.analysisJobBusy == true && model.error == nil) {
             while !Task.isCancelled && model.workspace.analysisJobBusy == true && model.error == nil {
                 try? await Task.sleep(for: .milliseconds(350))
@@ -148,6 +151,10 @@ struct WorkspaceView: View {
                 if isGraph {
                     Button("Graph Commands…") { showCommands = true }
                         .keyboardShortcut("k")
+                } else if !isWelcome {
+                    Button("Analysis Workbench…") { model.run("workbench_open") }
+                        .keyboardShortcut("a", modifiers: [.command, .shift])
+                        .disabled(model.busy || model.toolIsBusy)
                 }
                 ForEach(UtilityKind.allCases) { kind in
                     Button(kind.title) { utility = kind }

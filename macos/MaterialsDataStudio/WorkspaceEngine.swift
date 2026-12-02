@@ -237,6 +237,53 @@ struct UtilityResult: Decodable {
     let conversions: [UtilityConversion]?
 }
 
+struct WorkbenchRow: Decodable, Identifiable {
+    let id: Int
+    let dataset: String
+    let sample: String
+    let method: String
+    let parameter: String
+    let value: String
+    let standard_error: String
+    let unit: String
+    let status: String
+    let conditions: String
+    let input_sha256: String
+
+    var cells: [String] { [dataset, sample, method, parameter, value, standard_error, unit, status, conditions, input_sha256] }
+}
+
+struct WorkbenchState: Decodable {
+    let datasets: [WorkspaceItem]
+    let selected: [String]
+    let includeStale: Bool
+    let rows: [WorkbenchRow]
+    let parameters: [String]
+    let samples: [WorkbenchSample]
+    let history: String
+    let recipe: String
+    let messages: [String]
+    let busy: Bool
+    let preview: Data?
+    let previewUnchanged: Bool
+}
+
+struct WorkbenchSample: Decodable {
+    var id = ""
+    var formula = ""
+    var mass_mg = ""
+    var width_mm = ""
+    var thickness_mm = ""
+    var contact_length_mm = ""
+    var notes = ""
+    var conditions = "{}"
+
+    var values: [String: String] {
+        ["id": id, "formula": formula, "mass_mg": mass_mg, "width_mm": width_mm,
+         "thickness_mm": thickness_mm, "contact_length_mm": contact_length_mm, "notes": notes, "conditions": conditions]
+    }
+}
+
 struct WorkspaceState: Decodable {
     var kind = "welcome"
     var recents: [String] = []
@@ -251,6 +298,7 @@ struct WorkspaceState: Decodable {
     var phase: PhaseState?
     var fit: FitState?
     var utility: UtilityResult?
+    var workbench: WorkbenchState?
     var dirty: Bool?
     var canUndo: Bool?
     var canRedo: Bool?

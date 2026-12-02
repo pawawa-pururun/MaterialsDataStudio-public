@@ -34,6 +34,7 @@ from materials_data_studio.macos_cif_workspace import CifWorkspace
 from materials_data_studio.macos_fit_workspace import FitWorkspace
 from materials_data_studio.macos_phase_workspace import PhaseWorkspace
 from materials_data_studio.macos_utilities import run_utility
+from materials_data_studio.macos_workbench import Workbench
 from materials_data_studio.modules.xrd.peak_fitting.export import build_fit_figure
 from materials_data_studio.modules.xrd.peak_fitting.models import PeakFitResult
 from materials_data_studio.modules.xrd.widget import XrdWidget
@@ -76,6 +77,8 @@ class Workspace:
         self.analysis_feedback = ""
         self.analysis_view = "main"
         self.graph_fit_summary: str | None = None
+        self.workbench: Workbench | None = None
+        self.workbench_preview: PlotSpec | None = None
 
     def phase_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -171,6 +174,8 @@ class Workspace:
             self.phase_plot = None
             self.fit = None
             self.fit_plot = None
+            self.workbench = None
+            self.workbench_preview = None
             self.analysis.deleteLater()
         self.analysis = window
         self.kind = "analysis"
@@ -190,9 +195,12 @@ class Workspace:
             document = load_h5xp(path)
         else:
             document = EditableGraphDocument.from_pxp(Igor2Backend().open(path))
+        self.open_graph_document(document, path if suffix == ".mdsg" else None)
+
+    def open_graph_document(self, document: EditableGraphDocument, path: Path | None = None) -> None:
         self.table_name = ""
-        self.editor = GraphEditorController(document, saved=suffix == ".mdsg")
-        self.editor.path = path if suffix == ".mdsg" else None
+        self.editor = GraphEditorController(document, saved=path is not None)
+        self.editor.path = path
         self.selection = document.current.graphs[0].name if document.current.graphs else ""
         self.commands = CommandEngine(DocumentServices(document))
         self.command_output.clear()
@@ -553,14 +561,37 @@ class Workspace:
             raise ValueError("Import or select a dataset first.")
         state = GraphExportState("MDS", "", "", "", [])
         self.analysis._add_checked_waves(state, widget, workspace)
-        document = from_plot_spec(spec, extra_waves=state.waves)
-        self.table_name = ""
-        self.editor = GraphEditorController(document)
-        self.commands = CommandEngine(DocumentServices(document))
-        self.command_output.clear()
-        self.graph_fit_summary = None
-        self.selection = document.current.graphs[0].name
-        self.kind = "graph"
+        self.open_graph_document(from_plot_spec(spec, extra_waves=state.waves))
+
+    def workbench_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        assert self.analysis is not None
+        if action == "open":
+            self.workbench = Workbench(self.analysis)
+        if self.workbench is None:
+            raise ValueError("Open Analysis Workbench first.")
+        if action == "close":
+            if self.workbench.jobs:
+                raise ValueError("Stop the current recipe or wait for it to finish before closing.")
+            self.workbench = None
+            self.workbench_preview = None
+            return self.snapshot()
+        plot = self.workbench.act(action, request) if action != "open" else None
+        if plot is not None:
+            from materials_data_studio.tools.graph_workflows import from_plot_spec
+
+            self.workbench = None
+            self.workbench_preview = None
+            self.open_graph_document(from_plot_spec(plot))
+            return self.snapshot()
+        QCoreApplication.processEvents()
+        workbench = self.workbench.snapshot()
+        spec = self.workbench.preview
+        workbench["previewUnchanged"] = spec is self.workbench_preview
+        if spec is not self.workbench_preview:
+            self.workbench_preview = spec
+            if spec is not None:
+                workbench["preview"] = render_preview(build_figure(spec))
+        return {**self.snapshot(include_preview=False), "workbench": workbench}
 
     def graph_command(self, source: str) -> None:
         assert self.editor is not None and self.commands is not None
@@ -754,6 +785,8 @@ class Workspace:
             return self.analysis_control_action(action, request)
         if action.startswith("utility_"):
             return {**self.snapshot(include_preview=False), "utility": run_utility(action, request)}
+        if action.startswith("workbench_") and self.kind == "analysis":
+            return self.workbench_action(action.removeprefix("workbench_"), request)
         if action.startswith("phase_") and self.kind == "analysis":
             return self.phase_action(action.removeprefix("phase_"), request)
         if action.startswith("peak_fit_") and self.kind == "analysis":

@@ -8,13 +8,14 @@ final class WorkspaceModel: ObservableObject {
     @Published var preview: NSImage?
     @Published var phasePreview: NSImage?
     @Published var fitPreview: NSImage?
+    @Published var workbenchPreview: NSImage?
     @Published var busy = false
     @Published var error: String?
     private let engine = WorkspaceEngine()
     private var queuedOpen: URL?
 
-    var toolIsOpen: Bool { workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil }
-    var toolIsBusy: Bool { workspace.phase?.busy == true || workspace.fit?.busy == true || workspace.analysisJobBusy == true }
+    var toolIsOpen: Bool { workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil || workspace.workbench != nil }
+    var toolIsBusy: Bool { workspace.phase?.busy == true || workspace.fit?.busy == true || workspace.analysisJobBusy == true || workspace.workbench?.busy == true }
 
     var name: String {
         if let path = workspace.path {
@@ -30,6 +31,7 @@ final class WorkspaceModel: ObservableObject {
         guard workspace.phase == nil || command.hasPrefix("phase_") else { return }
         guard workspace.fit == nil || command.hasPrefix("peak_fit_") else { return }
         guard workspace.cifStructure == nil || command.hasPrefix("cif_edit_") else { return }
+        guard workspace.workbench == nil || command.hasPrefix("workbench_") else { return }
         busy = true
         Task {
             var succeeded = false
@@ -57,6 +59,11 @@ final class WorkspaceModel: ObservableObject {
                     if !fit.previewUnchanged { fitPreview = fit.preview.flatMap { NSImage(data: $0) } }
                 } else {
                     fitPreview = nil
+                }
+                if let workbench = result.workbench {
+                    if !workbench.previewUnchanged { workbenchPreview = workbench.preview.flatMap { NSImage(data: $0) } }
+                } else {
+                    workbenchPreview = nil
                 }
                 workspace = result
                 succeeded = true

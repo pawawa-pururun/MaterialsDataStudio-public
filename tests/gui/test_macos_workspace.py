@@ -305,3 +305,39 @@ def test_native_desktop_utilities_reuse_the_shared_services(qapp, tmp_path):
     assert result[0]["points"] == expected.point_count
     assert Path(result[0]["destination"]).read_bytes() == expected.destination.read_bytes()
     assert result[1]["error"]
+
+
+def test_native_workbench_previews_and_applies_the_same_recipe(qapp, qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    from materials_data_studio.core.analysis_workflows import run_recipe
+
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    workbook = workspace.dispatch({"command": "workbench_open"})["workbench"]
+    assert len(workbook["selected"]) == 1 and workspace.analysis is not None
+    dataset = workspace.analysis.state.datasets[0]
+    recipe = {"format": "mds-analysis-recipe", "version": 1, "module": "xrd", "name": "Profile settings",
+              "steps": [{"operation": "settings", "parameters": {"scale": 2.0}}]}
+    pending = workspace.dispatch({"command": "workbench_preview", "recipe": json.dumps(recipe)})["workbench"]
+    displayed = [pending]
+
+    def finished():
+        displayed.append(workspace.dispatch({"command": "workbench_poll"})["workbench"])
+        return not displayed[-1]["busy"]
+
+    qtbot.waitUntil(finished, timeout=20_000)
+    assert any(base64.b64decode(reply["preview"]).startswith(b"\x89PNG") for reply in displayed if "preview" in reply)
+    expected = run_recipe(dataset, recipe)
+    assert dataset.metadata["scale"] != expected.metadata["scale"]
+    workspace.dispatch({"command": "workbench_apply", "recipe": json.dumps(recipe)})
+    qtbot.waitUntil(finished, timeout=20_000)
+    assert dataset.metadata["scale"] == expected.metadata["scale"]
+    from materials_data_studio.core.sample_registry import SAMPLE_FIELDS
+
+    sample = dict.fromkeys(SAMPLE_FIELDS, "")
+    sample["id"] = "Example sample"
+    workspace.dispatch({"command": "workbench_save_samples", "samples": [sample], "sample": sample["id"]})
+    assert dataset.metadata["sample_id"] == sample["id"] and dataset.metadata["scale"] == expected.metadata["scale"]
+    assert workspace.dispatch({"command": "workbench_close"})["preview"]
