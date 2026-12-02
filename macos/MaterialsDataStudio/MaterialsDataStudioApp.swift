@@ -68,7 +68,8 @@ struct MaterialsDataStudioApp: App {
             let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
             if success, let tool, !tool.isEmpty {
                 model.run(tool) { opened in
-                    let ready = model.phasePreview != nil || model.fitPreview != nil || model.workspace.workbench != nil
+                    let ready = model.phasePreview != nil || model.fitPreview != nil
+                        || model.workspace.workbench != nil || model.workspace.recovery != nil
                     captureTestWindow(success: opened && ready)
                 }
             } else {
@@ -78,20 +79,23 @@ struct MaterialsDataStudioApp: App {
     }
     #endif
 
+    @MainActor
+    private func autosaveWhileDirty() async {
+        while !Task.isCancelled && model.workspace.hasUnsaved {
+            try? await Task.sleep(for: .seconds(60))
+            if !Task.isCancelled && !model.toolIsOpen && !model.toolIsBusy {
+                model.run("autosave")
+            }
+        }
+    }
+
     var body: some Scene {
         Window("Materials Data Studio", id: "workspace") {
             WorkspaceView(model: model)
                 .frame(minWidth: 820, minHeight: 520)
                 .tint(.teal)
                 .onOpenURL { model.open($0) }
-                .task(id: model.workspace.hasUnsaved) {
-                    while !Task.isCancelled && model.workspace.hasUnsaved {
-                        try? await Task.sleep(for: .seconds(60))
-                        if !Task.isCancelled && !model.toolIsOpen && !model.toolIsBusy {
-                            model.run("autosave")
-                        }
-                    }
-                }
+                .task(id: model.workspace.hasUnsaved) { await autosaveWhileDirty() }
                 .task {
                     delegate.model = model
                     #if DEBUG

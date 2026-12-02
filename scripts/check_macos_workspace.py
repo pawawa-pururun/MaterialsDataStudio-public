@@ -57,6 +57,7 @@ def check(work: Path) -> None:
         ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
         ("mpms-light", magnetization, False, ""), ("heat-capacity-dark", heat, True, ""),
         ("analysis-workbench", session, True, "workbench_open"),
+        ("recovery-center", session, False, "recovery_list"),
     ):
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)
@@ -68,8 +69,8 @@ def check(work: Path) -> None:
                  "MDS_SWIFTUI_TEST_TOOL": tool},
         )
         with Image.open(capture) as image:
-            minimum_width = 800 if tool else 820
-            if image.width < minimum_width or image.height < 520 or len(image.convert("RGB").getcolors(128) or []) == 1:
+            minimum_width, minimum_height = (760, 420) if tool == "recovery_list" else (800 if tool else 820, 520)
+            if image.width < minimum_width or image.height < minimum_height or len(image.convert("RGB").getcolors(128) or []) == 1:
                 raise RuntimeError(f"Invalid or blank native workspace capture: {name}")
         print(f"{name} rendered in {time.monotonic() - start:.2f} seconds", flush=True)
 

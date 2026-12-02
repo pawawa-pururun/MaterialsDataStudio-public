@@ -23,6 +23,30 @@ struct WorkspaceView: View {
     private var items: [WorkspaceItem] { state.items ?? [] }
 
     var body: some View {
+        trackedLayout
+            .task(id: shouldPollAnalysis) { await pollAnalysis() }
+            .alert("Materials Data Studio", isPresented: errorPresented) {
+                Button("OK", role: .cancel) { model.error = nil }
+            } message: {
+                Text(model.error ?? "")
+            }
+    }
+
+    private var shouldPollAnalysis: Bool { state.analysisJobBusy == true && model.error == nil }
+
+    private var errorPresented: Binding<Bool> {
+        Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })
+    }
+
+    @MainActor
+    private func pollAnalysis() async {
+        while !Task.isCancelled && shouldPollAnalysis {
+            try? await Task.sleep(for: .milliseconds(350))
+            if !Task.isCancelled { model.run("analysis_poll") }
+        }
+    }
+
+    private var workspaceLayout: some View {
         Group {
             if isWelcome {
                 welcome
@@ -42,47 +66,50 @@ struct WorkspaceView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .toolbar { toolbar }
         .navigationTitle(isWelcome ? "Materials Data Studio" : model.name)
-        .sheet(item: Binding(get: { state.importPreview }, set: { preview in
-            if preview == nil, state.importPreview != nil { model.run("cancel_import") }
-        })) { mapping in
-            ImportMappingEditor(mapping: mapping, model: model)
-        }
-        .sheet(isPresented: $showCif) {
-            if let structure = state.cifStructure {
-                CifStructureEditor(structure: structure, model: model).interactiveDismissDisabled()
-            }
-        }
-        .sheet(isPresented: $showCreateGraph) { GraphCreationEditor(model: model) }
-        .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
-        .sheet(isPresented: $showPhaseSearch) { PhaseSearchEditor(model: model).interactiveDismissDisabled() }
-        .sheet(isPresented: $showPeakFit) { PeakFitEditor(model: model).interactiveDismissDisabled() }
-        .sheet(item: $utility) { kind in UtilityEditor(kind: kind, model: model) }
-        .sheet(isPresented: $showWorkbench) { WorkbenchEditor(model: model).interactiveDismissDisabled() }
-        .sheet(isPresented: $showRecovery) { RecoveryEditor(model: model).interactiveDismissDisabled() }
         .navigationSubtitle(isWelcome ? "" : (isGraph ? "Graph Editor" : "Materials Analysis"))
-        .onChange(of: state.path) { _, _ in resetSelection() }
-        .onChange(of: state.kind) { _, _ in resetSelection() }
-        .onChange(of: state.module) { _, _ in syncSelectedDataset() }
-        .onChange(of: state.analysisSelected) { _, _ in syncSelectedDataset() }
-        .onChange(of: state.selected) { _, _ in zoom = 1 }
-        .onChange(of: state.phase != nil) { _, opened in showPhaseSearch = opened }
-        .onChange(of: state.fit != nil) { _, opened in showPeakFit = opened }
-        .onChange(of: state.cifStructure != nil) { _, opened in showCif = opened }
-        .onChange(of: state.workbench != nil) { _, opened in showWorkbench = opened }
-        .onChange(of: state.recovery != nil) { _, opened in showRecovery = opened }
-        .task(id: state.analysisJobBusy == true && model.error == nil) {
-            while !Task.isCancelled && model.workspace.analysisJobBusy == true && model.error == nil {
-                try? await Task.sleep(for: .milliseconds(350))
-                if !Task.isCancelled { model.run("analysis_poll") }
+    }
+
+    private var documentSheets: some View {
+        workspaceLayout
+            .sheet(item: Binding(get: { state.importPreview }, set: { preview in
+                if preview == nil, state.importPreview != nil { model.run("cancel_import") }
+            })) { mapping in
+                ImportMappingEditor(mapping: mapping, model: model)
             }
-        }
-        .alert("Materials Data Studio", isPresented: Binding(
-            get: { model.error != nil }, set: { if !$0 { model.error = nil } }
-        )) {
-            Button("OK", role: .cancel) { model.error = nil }
-        } message: {
-            Text(model.error ?? "")
-        }
+            .sheet(isPresented: $showCif) {
+                if let structure = state.cifStructure {
+                    CifStructureEditor(structure: structure, model: model).interactiveDismissDisabled()
+                }
+            }
+            .sheet(isPresented: $showCreateGraph) { GraphCreationEditor(model: model) }
+            .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
+    }
+
+    private var analysisSheets: some View {
+        documentSheets
+            .sheet(isPresented: $showPhaseSearch) { PhaseSearchEditor(model: model).interactiveDismissDisabled() }
+            .sheet(isPresented: $showPeakFit) { PeakFitEditor(model: model).interactiveDismissDisabled() }
+            .sheet(item: $utility) { kind in UtilityEditor(kind: kind, model: model) }
+            .sheet(isPresented: $showWorkbench) { WorkbenchEditor(model: model).interactiveDismissDisabled() }
+            .sheet(isPresented: $showRecovery) { RecoveryEditor(model: model).interactiveDismissDisabled() }
+    }
+
+    private var selectionTracking: some View {
+        analysisSheets
+            .onChange(of: state.path) { _, _ in resetSelection() }
+            .onChange(of: state.kind) { _, _ in resetSelection() }
+            .onChange(of: state.module) { _, _ in syncSelectedDataset() }
+            .onChange(of: state.analysisSelected) { _, _ in syncSelectedDataset() }
+            .onChange(of: state.selected) { _, _ in zoom = 1 }
+    }
+
+    private var trackedLayout: some View {
+        selectionTracking
+            .onChange(of: state.phase != nil) { _, opened in showPhaseSearch = opened }
+            .onChange(of: state.fit != nil) { _, opened in showPeakFit = opened }
+            .onChange(of: state.cifStructure != nil) { _, opened in showCif = opened }
+            .onChange(of: state.workbench != nil) { _, opened in showWorkbench = opened }
+            .onChange(of: state.recovery != nil) { _, opened in showRecovery = opened }
     }
 
     private func resetSelection() {
