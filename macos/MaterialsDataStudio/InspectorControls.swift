@@ -76,11 +76,15 @@ struct AnalysisOptionEditor: View {
 
 struct QuickFitEditor: View {
     let series: [String]
+    let models: [String]
+    let summary: String?
     let apply: ([String: Any]) -> Void
     @State private var trace = ""
     @State private var model = "line"
     @State private var minimum = ""
     @State private var maximum = ""
+    @State private var weighted = false
+    @State private var addReport = false
 
     var body: some View {
         DisclosureGroup("Quick Fit") {
@@ -89,22 +93,27 @@ struct QuickFitEditor: View {
                     ForEach(series, id: \.self) { Text($0).tag($0) }
                 }
                 Picker("Model", selection: $model) {
-                    Text("Linear").tag("line")
-                    Text("Gaussian").tag("gaussian")
-                    Text("Lorentzian").tag("lorentzian")
+                    ForEach(models, id: \.self) { name in
+                        Text(LocalizedStringKey(["line": "Linear", "gauss": "Gaussian", "lor": "Lorentzian"][name] ?? name)).tag(name)
+                    }
                 }
                 HStack {
                     TextField("Minimum X", text: $minimum)
                     TextField("Maximum X", text: $maximum)
                 }
+                Toggle("Weight by Y Uncertainty", isOn: $weighted)
+                Toggle("Add Fit Report to Graph", isOn: $addReport)
                 Button("Fit and Add Curve") {
-                    var values: [String: Any] = ["trace": trace, "model": model]
+                    var values: [String: Any] = ["trace": trace, "model": model, "weighted": weighted, "report": addReport]
                     if let lower = Double(minimum), let upper = Double(maximum) {
                         values["limits"] = [lower, upper]
                     }
                     apply(values)
                 }
                 .disabled(trace.isEmpty || !validRange)
+                if let summary {
+                    Text(summary).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
             }
             .padding(.top, 8)
         }

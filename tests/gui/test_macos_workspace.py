@@ -7,9 +7,11 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageChops
+from pymatgen.core import Element
 
 from materials_data_studio.core.session import load_session
 from materials_data_studio.macos_workspace import Workspace
+from materials_data_studio.modules.mpms.formula import calculate_molar_mass
 from materials_data_studio.modules.ppms.heat_capacity import fit_low_temperature
 from materials_data_studio.modules.xrd.cif_backend import load_cif
 from materials_data_studio.modules.xrd.peak_fitting.export import export_fit_figure
@@ -24,6 +26,8 @@ from materials_data_studio.modules.xrd.simulation import display_pattern_data, s
 from materials_data_studio.plotting.matplotlib_backend import export_figure
 from materials_data_studio.tools.graph_document import load_graph_document
 from materials_data_studio.tools.graph_export import GraphicsSettings, save_graphics
+from materials_data_studio.tools.rasx_converter import convert_rasx_file
+from materials_data_studio.tools.shannon import shannon_radii_for_element
 
 DEMO = Path(__file__).resolve().parents[2] / "docs" / "demo_data"
 
@@ -123,6 +127,7 @@ def test_graph_transfer_fit_table_edit_and_export(qapp, tmp_path, monkeypatch):
     editor = workspace.editor
     assert editor is not None and state["series"]
     graph = editor.document.graph(state["selected"])
+    assert {"gauss", "lor", "Voigt", "poly:10"} <= set(state["graphFitModels"])
     command = workspace.dispatch({"command": "graph_command", "source": "Make /D /N=5 SwiftWave"})
     assert any(wave["name"] == "SwiftWave" for wave in command["waves"])
     assert all(wave["name"] != "SwiftWave" for wave in workspace.dispatch({"command": "undo"})["waves"])
@@ -282,3 +287,21 @@ def test_native_mpms_worker_returns_curie_weiss_result(qapp, qtbot, tmp_path, mo
     residual = workspace.dispatch({"command": "analysis_view", "value": "residual"})
     assert residual["hasResidual"] and residual["analysisView"] == "residual"
     assert workspace.analysis_plot() is widget.residual_plot._materials_plot_spec
+
+
+def test_native_desktop_utilities_reuse_the_shared_services(qapp, tmp_path):
+    workspace = Workspace()
+    element = Element.from_Z(26).symbol
+    utility = workspace.dispatch({"command": "utility_molar", "formula": element})["utility"]
+    assert utility["molarMass"] == calculate_molar_mass(element)
+    radii = workspace.dispatch({"command": "utility_radii", "symbol": element})["utility"]["radii"]
+    assert [row["ionic_radius_a"] for row in radii] == [row.ionic_radius_a for row in shannon_radii_for_element(element)]
+    expected_dir = tmp_path / "reference"
+    expected_dir.mkdir()
+    source = DEMO / "xrd_rasx_demo.rasx"
+    expected = convert_rasx_file(source, output_format="xy", output_directory=expected_dir)
+    result = workspace.dispatch({"command": "utility_rasx", "paths": [str(source), str(tmp_path / "missing.rasx")],
+                                 "format": "xy", "directory": str(tmp_path)})["utility"]["conversions"]
+    assert result[0]["points"] == expected.point_count
+    assert Path(result[0]["destination"]).read_bytes() == expected.destination.read_bytes()
+    assert result[1]["error"]

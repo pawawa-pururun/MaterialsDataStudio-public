@@ -82,6 +82,8 @@ Inspector contains low-temperature heat capacity, Debye–Einstein, residual
 entropy, and transport fitting controls. For custom plots, create calculated
 columns, select axes, and fit an expression. Use the Inspector to switch
 between the data plot and available residuals.
+The **More** menu opens the molecular weight calculator, Shannon radii, and
+the RASX converter. Select multiple RASX files to export them as XY or DAT.
 
 The SwiftUI review build uses the existing Python session and graph codecs,
 analysis routines and figure exports. Apple Silicon with macOS 15 or later is

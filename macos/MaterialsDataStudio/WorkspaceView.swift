@@ -11,6 +11,7 @@ struct WorkspaceView: View {
     @State private var showPhaseSearch = false
     @State private var showPeakFit = false
     @State private var showCif = false
+    @State private var utility: UtilityKind?
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
 
@@ -53,6 +54,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
         .sheet(isPresented: $showPhaseSearch) { PhaseSearchEditor(model: model).interactiveDismissDisabled() }
         .sheet(isPresented: $showPeakFit) { PeakFitEditor(model: model).interactiveDismissDisabled() }
+        .sheet(item: $utility) { kind in UtilityEditor(kind: kind, model: model) }
         .navigationSubtitle(isWelcome ? "" : (isGraph ? "Graph Editor" : "Materials Analysis"))
         .onChange(of: state.path) { _, _ in resetSelection() }
         .onChange(of: state.kind) { _, _ in resetSelection() }
@@ -147,6 +149,11 @@ struct WorkspaceView: View {
                     Button("Graph Commands…") { showCommands = true }
                         .keyboardShortcut("k")
                 }
+                ForEach(UtilityKind.allCases) { kind in
+                    Button(kind.title) { utility = kind }
+                        .disabled(model.busy || model.toolIsBusy)
+                }
+                Divider()
                 Button("Open Existing Desktop Tools") { model.openDesktopTools() }
             } label: {
                 Label("More", systemImage: "ellipsis.circle")
@@ -473,7 +480,9 @@ struct WorkspaceView: View {
                                 .id(axis)
                         }
                         if let series = state.series, !series.isEmpty {
-                            QuickFitEditor(series: series) { model.run("fit", $0) }
+                            QuickFitEditor(series: series, models: state.graphFitModels ?? ["line"], summary: state.graphFitSummary) {
+                                model.run("fit", $0)
+                            }
                                 .id(state.selected)
                         }
                     } else {

@@ -63,6 +63,21 @@ def run_smoke_tests(executable: Path, work: Path) -> None:
             raise RuntimeError(f"Frozen application {mode} smoke report is not successful: {report}")
 
 
+def check_swiftui_worker(executable: Path, work: Path) -> None:
+    """Verify that the bundled SwiftUI app can use its own scientific worker."""
+    private = work / "swiftui-worker"
+    env = {**os.environ, "MDS_SETTINGS_DIRECTORY": str(private / "settings"),
+           "MDS_RECOVERY_DIRECTORY": str(private / "recovery"), "MPLCONFIGDIR": str(private / "matplotlib"),
+           "MDS_MATPLOTLIB_CACHE_DIRECTORY": str(private / "matplotlib")}
+    commands = ({"command": "refresh"}, {"command": "analysis"}, {"command": "graph"})
+    result = subprocess.run([str(executable), "--mds-macos-workspace"], cwd=ROOT, env=env, text=True,
+                            input="".join(json.dumps(command) + "\n" for command in commands),
+                            stdout=subprocess.PIPE, check=True, timeout=120)
+    states = [json.loads(line).get("workspace", {}).get("kind") for line in result.stdout.splitlines()]
+    if states != ["welcome", "analysis", "graph"]:
+        raise RuntimeError("The bundled SwiftUI scientific worker could not initialize both workspaces.")
+
+
 def prepare_user_cache(executable: Path, work: Path) -> bool:
     """Warm this build machine's real user cache without starting the GUI."""
     report = work / "user-cache-preparation.txt"
@@ -181,6 +196,7 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
             raise ValueError("Notarization requires MDS_MAC_SIGN_IDENTITY")
         if swiftui:
             run([sys.executable, "-m", "scripts.build_macos_workspace", str(folder)])
+            check_swiftui_worker(executable, work)
         if identity:
             run(["codesign", "--verify", "--deep", "--strict", str(folder)])
         notary_options = ["--keychain-profile", notary_profile, "--wait"]

@@ -214,6 +214,29 @@ struct FitState: Decodable {
     var fields: [WorkspaceField] { background + settings }
 }
 
+struct UtilityRadius: Decodable, Identifiable {
+    let id: Int
+    let oxidation_state: Int
+    let coordination: String
+    let spin: String
+    let ionic_radius_a: Double
+    let crystal_radius_a: Double
+}
+
+struct UtilityConversion: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let destination: String?
+    let points: Int?
+    let error: String?
+}
+
+struct UtilityResult: Decodable {
+    let molarMass: Double?
+    let radii: [UtilityRadius]?
+    let conversions: [UtilityConversion]?
+}
+
 struct WorkspaceState: Decodable {
     var kind = "welcome"
     var recents: [String] = []
@@ -227,6 +250,7 @@ struct WorkspaceState: Decodable {
     var preview: Data?
     var phase: PhaseState?
     var fit: FitState?
+    var utility: UtilityResult?
     var dirty: Bool?
     var canUndo: Bool?
     var canRedo: Bool?
@@ -247,6 +271,8 @@ struct WorkspaceState: Decodable {
     var analysisView: String?
     var hasResidual: Bool?
     var traces: [GraphTrace]?
+    var graphFitModels: [String]?
+    var graphFitSummary: String?
     var waves: [WorkspaceItem]?
     var tables: [WorkspaceItem]?
 }

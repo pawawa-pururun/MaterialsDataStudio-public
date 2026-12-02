@@ -33,6 +33,7 @@ from materials_data_studio.macos_analysis_controls import (
 from materials_data_studio.macos_cif_workspace import CifWorkspace
 from materials_data_studio.macos_fit_workspace import FitWorkspace
 from materials_data_studio.macos_phase_workspace import PhaseWorkspace
+from materials_data_studio.macos_utilities import run_utility
 from materials_data_studio.modules.xrd.peak_fitting.export import build_fit_figure
 from materials_data_studio.modules.xrd.peak_fitting.models import PeakFitResult
 from materials_data_studio.modules.xrd.widget import XrdWidget
@@ -74,6 +75,7 @@ class Workspace:
         self.analysis_job: Task | None = None
         self.analysis_feedback = ""
         self.analysis_view = "main"
+        self.graph_fit_summary: str | None = None
 
     def phase_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -194,6 +196,7 @@ class Workspace:
         self.selection = document.current.graphs[0].name if document.current.graphs else ""
         self.commands = CommandEngine(DocumentServices(document))
         self.command_output.clear()
+        self.graph_fit_summary = None
         self.kind = "graph"
 
     def open(self, path: Path) -> None:
@@ -481,17 +484,22 @@ class Workspace:
         return result
 
     def graph_fit(self, request: dict[str, Any]) -> None:
-        from materials_data_studio.tools.graph_fit import quick_fit, trace_values
+        from materials_data_studio.tools.graph_fit import cursor_limits, quick_fit, trace_values
         from materials_data_studio.tools.graph_fit_dialog import fit_state
 
         assert self.editor is not None
         doc = self.editor.document
         x, y, sigma = trace_values(doc, self.selection, request["trace"])
         model = request["model"]
-        lo, hi = request.get("limits", (None, None))
-        result = quick_fit(x, y, model, lo, hi, sigma)
-        after = fit_state(doc, self.selection, request["trace"], result, False)
+        limits = request.get("limits") or cursor_limits(doc, self.selection, request["trace"])
+        lo, hi = limits or (None, None)
+        weighted = request.get("weighted") is True
+        if weighted and sigma is None:
+            raise ValueError("Choose a trace with Y-error bars to use uncertainty weights.")
+        result = quick_fit(x, y, model, lo, hi, sigma if weighted else None)
+        after = fit_state(doc, self.selection, request["trace"], result, request.get("report") is True)
         self.editor.commit(doc.current, after, f"Quick Fit {model}")
+        self.graph_fit_summary = result.summary()
 
     def table_model(self) -> Any:
         from materials_data_studio.tools.graph_tables import TableModel
@@ -550,6 +558,7 @@ class Workspace:
         self.editor = GraphEditorController(document)
         self.commands = CommandEngine(DocumentServices(document))
         self.command_output.clear()
+        self.graph_fit_summary = None
         self.selection = document.current.graphs[0].name
         self.kind = "graph"
 
@@ -704,6 +713,8 @@ class Workspace:
                 series=[curve.label for curve in spec.curves] if spec else [],
             )
         if self.kind == "graph":
+            from materials_data_studio.tools.graph_fit import MODELS
+
             assert self.editor is not None
             editor = self.editor
             document = editor.document
@@ -716,6 +727,8 @@ class Workspace:
                 items=[{"id": item.name, "name": item.name} for item in document.current.graphs],
                 selected=self.selection, table=self.table_data() if self.table_name else None,
                 commandOutput=self.command_output,
+                graphFitModels=[*MODELS, *(f"poly:{i}" for i in range(2, 11)), *(f"poly_XOffset:{i}" for i in range(2, 11))],
+                graphFitSummary=self.graph_fit_summary,
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
                 series=[trace.name for trace in graph.traces] if graph else [],
@@ -739,6 +752,8 @@ class Workspace:
             raise ValueError("Wait for the analysis or stop it before editing the workspace.")
         if action in {"analysis_setting", "analysis_run", "analysis_poll", "analysis_stop"} and self.kind == "analysis":
             return self.analysis_control_action(action, request)
+        if action.startswith("utility_"):
+            return {**self.snapshot(include_preview=False), "utility": run_utility(action, request)}
         if action.startswith("phase_") and self.kind == "analysis":
             return self.phase_action(action.removeprefix("phase_"), request)
         if action.startswith("peak_fit_") and self.kind == "analysis":
@@ -772,6 +787,7 @@ class Workspace:
         elif action == "select" and self.kind == "graph" and self.editor is not None:
             self.editor.document.graph(request["value"])
             self.selection = request["value"]
+            self.graph_fit_summary = None
             self.table_name = ""
         elif action == "table" and self.kind == "graph" and self.editor is not None:
             previous = self.table_name, self.table_is_wave, self.table_start
@@ -801,6 +817,7 @@ class Workspace:
             if self.kind == "graph":
                 assert self.editor is not None
                 history = self.editor.history
+                self.graph_fit_summary = None
             else:
                 assert self.analysis is not None
                 history = self.analysis.undo_stack
