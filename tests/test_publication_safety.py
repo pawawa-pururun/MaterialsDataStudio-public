@@ -511,3 +511,35 @@ def test_publication_allows_current_stable_and_macos_development_tags(ref):
 def test_publication_rejects_unrelated_tags(ref):
     with pytest.raises(ValueError):
         guard.validate_release_tag(ref, "0.17.4")
+
+
+def test_macos_ci_checks_existing_run_before_reusing_the_dmg(monkeypatch):
+    from scripts import macos_development_ci as ci
+
+    valid = {
+        "conclusion": "success", "event": "workflow_dispatch", "head_branch": "main",
+        "path": ".github/workflows/macos-development.yml", "head_sha": "a" * 40,
+    }
+    monkeypatch.setattr(ci.release, "api", lambda _route: valid)
+    assert ci.read_source("owner/repo", "123") == valid["head_sha"]
+    valid["head_branch"] = "unreviewed"
+    with pytest.raises(ValueError, match="from main"):
+        ci.read_source("owner/repo", "123")
+
+
+def test_macos_ci_refuses_changed_asset_before_creating_a_tag(monkeypatch, tmp_path):
+    from scripts import macos_development_ci as ci
+
+    version, commit = "0.22.0-dev.1", "a" * 40
+    assets = {}
+    for filename in ci.asset_names(version):
+        path = tmp_path / filename
+        path.write_bytes(b"reviewed content")
+        assets[filename] = {"digest": "sha256:" + ci.release.digest(path), "size": path.stat().st_size}
+    (tmp_path / ci.MANIFEST).write_text(json.dumps({
+        "repository": "owner/repo", "version": version, "source_commit": commit, "assets": assets,
+    }), encoding="utf-8")
+    (tmp_path / "SHA256SUMS").write_bytes(b"substituted content")
+    monkeypatch.setattr(ci.release, "api", lambda *_args, **_kwargs: pytest.fail("Unexpected GitHub call"))
+    with pytest.raises(ValueError, match="changed before publication"):
+        ci.publish("owner/repo", version, tmp_path, commit)

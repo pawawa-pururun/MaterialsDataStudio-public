@@ -2,6 +2,10 @@
   "format": 1,
   "repository": "tanabe0719/MaterialsDataStudio-public",
   "repository_id": 1478768179,
+  "macos_development_repository": {
+    "name": "pawawa-pururun/MaterialsDataStudio-public",
+    "id": 1479614587
+  },
   "version": "0.17.4",
   "baseline_id": "mds-audited-snapshot-2026-10",
   "baseline_commit": "5e788734da56bbfc63f5dd20f97b67da273ce88a",

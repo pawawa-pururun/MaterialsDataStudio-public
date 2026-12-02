@@ -7,34 +7,81 @@ on:
         description: Development version (for example, 0.17.5-dev.1)
         required: true
         type: string
+      publish:
+        description: Publish the verified development prerelease
+        type: boolean
+        default: true
+      existing_run:
+        description: Successful macOS development build run ID to publish as-is
+        type: string
+        default: ''
       release_candidate:
-        description: Prepare private distribution audit files and corresponding sources
+        description: Archive private review inputs for a build without publishing
         type: boolean
         default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: macos-development-${{ inputs.version }}
+  cancel-in-progress: false
+
 jobs:
   source:
-    runs-on: macos-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.proof.outputs.commit }}
+      pr_verified: ${{ steps.proof.outputs.pr_verified }}
+    env:
+      DEVELOPMENT_VERSION: ${{ inputs.version }}
+      EXISTING_RUN: ${{ inputs.existing_run }}
+      PUBLISH: ${{ inputs.publish }}
+      RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+      PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+      UV_PYTHON: '3.12'
     steps:
-      - name: Require a private location for pre-publication artifacts
-        env:
-          DEVELOPMENT_VERSION: ${{ inputs.version }}
-          RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
-          PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+      - name: Validate development build options
+        shell: bash
         run: |
-          if [ -z "$DEVELOPMENT_VERSION" ]; then
+          if ! [[ "$DEVELOPMENT_VERSION" =~ ^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}-dev\.[1-9][0-9]{0,8}$ ]]; then
             echo "::error::Provide a development version X.Y.Z-dev.N."
             exit 1
           fi
-          if [ "$RELEASE_CANDIDATE" = true ] && [ "$PRIVATE_REPOSITORY" != true ]; then
-            echo "::error::Build in an approved private checkout or locally on Apple Silicon for release review."
+          if [ "$RELEASE_CANDIDATE" = true ] && { [ "$PRIVATE_REPOSITORY" != true ] || [ "$PUBLISH" = true ]; }; then
+            echo "::error::Private review artifacts require a private repository and publish=false."
             exit 1
           fi
+          if [ -n "$EXISTING_RUN" ] && [ "$PUBLISH" != true ]; then
+            echo "::error::An existing run requires publication mode."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.publish
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        if: inputs.publish
+        with:
+          version: '0.8.15'
+      - name: Verify the exact source
+        if: inputs.publish
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv sync --frozen
+          uv run --no-sync python -m scripts.macos_development_ci source \
+            --version "$DEVELOPMENT_VERSION" --from-run "$EXISTING_RUN"
+
   package:
+    if: '!inputs.publish'
     needs: source
     uses: ./.github/workflows/desktop-packages.yml
     with:
@@ -42,3 +89,94 @@ jobs:
       source_ref: ${{ github.sha }}
       macos_dev_version: ${{ inputs.version }}
       release_audit: ${{ inputs.release_candidate }}
+
+  source-tests:
+    if: inputs.publish && needs.source.outputs.pr_verified != 'true'
+    needs: source
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.source.outputs.commit }}
+
+  release-package:
+    if: >-
+      !cancelled() && inputs.publish && needs.source.result == 'success' &&
+      (needs.source.outputs.pr_verified == 'true' || needs.source-tests.result == 'success')
+    needs: [source, source-tests]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    env:
+      DEVELOPMENT_VERSION: ${{ inputs.version }}
+      EXISTING_RUN: ${{ inputs.existing_run }}
+      SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+      UV_PYTHON: '3.12'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: '0.8.15'
+          enable-cache: true
+          cache-suffix: macos-latest
+      - name: Check Apple Silicon and prepare dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          rustup toolchain install 1.95.0 --profile minimal
+          uv sync --frozen --extra dev
+          uv run --no-sync python -m scripts.publication_check
+      - name: Test the native updater
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --no-sync pytest -q tests/integrations/test_macos_updates.py tests/gui/test_updates.py
+      - name: Verify the DMG and assemble release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --no-sync python -m scripts.macos_development_ci prepare \
+            --version "$DEVELOPMENT_VERSION" --assets "$RUNNER_TEMP/mac-release" \
+            --from-run "$EXISTING_RUN" --source-commit "$SOURCE_COMMIT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: verified-macos-development-assets
+          path: ${{ runner.temp }}/mac-release/*
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [source, release-package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    env:
+      DEVELOPMENT_VERSION: ${{ inputs.version }}
+      SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+      UV_PYTHON: '3.12'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: '0.8.15'
+      - run: uv sync --frozen
+      - name: Publish verified macOS prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name verified-macos-development-assets --dir "$RUNNER_TEMP/mac-release"
+          uv run --no-sync python -m scripts.macos_development_ci publish \
+            --version "$DEVELOPMENT_VERSION" --assets "$RUNNER_TEMP/mac-release" \
+            --source-commit "$SOURCE_COMMIT"
