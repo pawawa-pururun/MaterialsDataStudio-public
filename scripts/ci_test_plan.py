@@ -57,9 +57,9 @@ def api(repository: str, route: str):
     return json.loads(subprocess.check_output(["gh", "api", f"repos/{repository}/{route}"], encoding="utf-8"))
 
 
-def tag_has_pr_evidence(repository: str) -> bool:
-    commit = git("rev-parse", "HEAD")
-    tree = git("rev-parse", "HEAD^{tree}")
+def tag_has_pr_evidence(repository: str, ref: str = "HEAD") -> bool:
+    commit = git("rev-parse", ref)
+    tree = git("rev-parse", ref + "^{tree}")
     for pr in api(repository, f"commits/{commit}/pulls"):
         if (not pr["merged_at"] or pr["merge_commit_sha"] != commit or pr["base"]["ref"] != "main"
                 or pr["head"]["repo"]["full_name"] != repository):

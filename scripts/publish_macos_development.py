@@ -12,7 +12,7 @@ from scripts.publication_privacy import PrivacyAudit
 from materials_data_studio.integrations.macos_release import dmg_name, release_version
 
 
-def checked_assets(folder: Path, version: str, commit: str) -> dict:
+def checked_assets(folder: Path, version: str, commit: str, *, audit: PrivacyAudit | None = None) -> dict:
     dmg = dmg_name(version)
     checksum = dmg + ".sha256"
     audit_name = dmg + ".audit.tar.gz"
@@ -31,7 +31,8 @@ def checked_assets(folder: Path, version: str, commit: str) -> dict:
     sums[source] = release.digest(folder / source)
     (folder / "SHA256SUMS").write_text("".join(f"{sha}  {name}\n" for name, sha in sums.items()), encoding="ascii")
     sums["SHA256SUMS"] = release.digest(folder / "SHA256SUMS")
-    audit = PrivacyAudit.local(release.ROOT)
+    if audit is None:
+        audit = PrivacyAudit.local(release.ROOT)
     for name, digest in {**sums, audit_name: record["files"][audit_name]}.items():
         with (folder / name).open("rb") as stream:
             audit.scan(name, stream)
@@ -44,7 +45,10 @@ def checked_assets(folder: Path, version: str, commit: str) -> dict:
 
 
 def release_notes(path: Path, version: str) -> str:
-    notes = path.read_text(encoding="utf-8").strip()
+    return signed_release_notes(path.read_text(encoding="utf-8").strip(), version)
+
+
+def signed_release_notes(notes: str, version: str) -> str:
     if "## English" not in notes or "## 日本語" not in notes:
         raise ValueError("Provide English and Japanese release notes")
     return notes + (
@@ -73,12 +77,26 @@ def publish(action: str, version: str, folder: Path, *, notes: Path | None, chec
         if current is None or checksum != digest:
             raise ValueError("Promotion needs the audited draft and its approved SHA256SUMS digest")
         release.verify_remote(repository, current["id"], expected)
-        release.api(f"repos/{repository}/releases/{current['id']}", method="PATCH",
-                    payload={"draft": False, "prerelease": True, "make_latest": "false"})
-        print("Published macOS development prerelease: " + current["html_url"])
+        promote(repository, current["id"])
         return
     assert notes is not None
-    body = release_notes(notes, version)
+    draft = stage(repository, version, commit, folder, release_notes(notes, version), current, expected)
+    print("Verified macOS development draft: " + draft["html_url"])
+    print("SHA256SUMS digest: " + digest)
+
+
+def promote(repository: str, release_id: int) -> None:
+    result = release.api(f"repos/{repository}/releases/{release_id}", method="PATCH",
+                         payload={"draft": False, "prerelease": True, "make_latest": "false"})
+    url = f"https://github.com/{repository}/releases"
+    if isinstance(result, dict):
+        url = result["html_url"]
+    print("Published macOS development prerelease: " + url)
+
+
+def stage(repository: str, version: str, commit: str, folder: Path, body: str,
+          current: dict | None, expected: dict) -> dict:
+    tag = "v" + version
     if current is None:
         current = release.api(f"repos/{repository}/releases", method="POST", payload={
             "tag_name": tag, "target_commitish": commit, "name": "Materials Data Studio macOS " + tag,
@@ -95,8 +113,7 @@ def publish(action: str, version: str, folder: Path, *, notes: Path | None, chec
         elif any(remote[name][key] != value for key, value in info.items()):
             raise ValueError("Draft asset differs; no overwrite attempted: " + name)
     release.verify_remote(repository, current["id"], expected)
-    print("Verified macOS development draft: " + current["html_url"])
-    print("SHA256SUMS digest: " + digest)
+    return current
 
 
 def main() -> None:
