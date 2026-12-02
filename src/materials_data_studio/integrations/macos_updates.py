@@ -27,16 +27,18 @@ from materials_data_studio.integrations.macos_release import (
     BUNDLE_NAME,
     EXECUTABLE,
     VERSION_PATTERN,
+    bundle_update_repository,
     bundle_version,
     dmg_name,
     release_version,
+    update_repository,
 )
-from materials_data_studio.integrations.updates import REPOSITORY, InstallationRequired
+from materials_data_studio.integrations.updates import InstallationRequired
 from materials_data_studio.version import __version__
 
-RELEASE_API = "https://api.github.com/repos" + urlparse(REPOSITORY).path + "/releases"
 DOWNLOAD_PREFIX = "mds-macos-update-"
 MAX_NOTES = 5000
+PLAN_IDENTITY = ("repository", "version", "release_tag", "filename", "sha256", "size")
 DMG_PATTERN = rf"MaterialsDataStudio-v({VERSION_PATTERN})-macos-arm64\.dmg"
 
 
@@ -56,6 +58,7 @@ def installed_bundle() -> Path:
 
 
 def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    update_repository(plan.get("repository"))
     version = release_version(plan.get("version"))
     tag = plan.get("release_tag")
     if not isinstance(tag, str) or not tag.startswith("v"):
@@ -105,7 +108,7 @@ def get_release_json(url: str) -> Any:
         return json.loads(data)
 
 
-def release_plans(release: dict[str, Any]):
+def release_plans(release: dict[str, Any], repository: str):
     tag = release.get("tag_name", "")
     if release.get("draft") is not False or not isinstance(tag, str) or not tag.startswith("v"):
         return
@@ -124,7 +127,7 @@ def release_plans(release: dict[str, Any]):
         if match is None or asset.get("state") != "uploaded":
             continue
         version = match[1]
-        plan = {"version": version, "release_tag": tag, "filename": name,
+        plan = {"repository": repository, "version": version, "release_tag": tag, "filename": name,
                 "sha256": digest.removeprefix("sha256:"), "size": asset.get("size"),
                 "notes": body[:MAX_NOTES] if version == host_version and isinstance(body, str) else ""}
         try:
@@ -133,19 +136,23 @@ def release_plans(release: dict[str, Any]):
             continue
 
 
-def check() -> dict[str, Any]:
+def check(repository: str | None = None) -> dict[str, Any]:
+    if repository is not None:
+        update_repository(repository)
     try:
-        installed_bundle()
+        bundle = installed_bundle()
     except InstallationRequired:
         return {"supported": False, "plans": []}
+    repository = repository if repository is not None else bundle_update_repository(bundle)
+    endpoint = f"https://api.github.com/repos/{repository}/releases"
     plans: dict[str, dict[str, Any]] = {}
     # Read all pages so addressable releases are selectable and stable is picked by version.
     for page in range(1, 21):
-        releases = get_release_json(f"{RELEASE_API}?per_page=30&page={page}")
+        releases = get_release_json(f"{endpoint}?per_page=30&page={page}")
         if not isinstance(releases, list):
             raise ValueError("Invalid macOS release list")
         for release in releases:
-            for plan in release_plans(release):
+            for plan in release_plans(release, repository):
                 current = plans.get(plan["version"])
                 if current is None or current["release_tag"] != "v" + current["version"]:
                     plans[plan["version"]] = plan
@@ -175,17 +182,18 @@ def download_folder(value: str) -> Path:
 
 
 def download(plan: dict[str, Any], progress) -> dict[str, Any]:
-    installed_bundle()
+    bundle = installed_bundle()
     folder = download_folder(plan["folder"])
     selected = validate_plan(plan)
-    if selected["version"] == __version__:
-        raise ValueError("Requested macOS version is already installed")
-    versioned_release = get_release_json(f"{RELEASE_API}/tags/{selected['release_tag']}")
-    actual = next((p for p in release_plans(versioned_release) if p["version"] == selected["version"]), None)
-    keys = ("version", "release_tag", "filename", "sha256", "size")
-    if actual is None or any(actual[key] != selected[key] for key in keys):
+    repository = selected["repository"]
+    if selected["version"] == __version__ and repository == bundle_update_repository(bundle):
+        raise ValueError("Requested macOS release is already installed")
+    endpoint = f"https://api.github.com/repos/{repository}/releases/tags"
+    versioned_release = get_release_json(f"{endpoint}/{selected['release_tag']}")
+    actual = next((p for p in release_plans(versioned_release, repository) if p["version"] == selected["version"]), None)
+    if actual is None or any(actual[key] != selected[key] for key in PLAN_IDENTITY):
         raise ValueError("macOS release changed; check again")
-    url = f"{REPOSITORY}/releases/download/{actual['release_tag']}/{actual['filename']}"
+    url = f"https://github.com/{repository}/releases/download/{actual['release_tag']}/{actual['filename']}"
     downloaded, last_percent = 0, -1
     digest = hashlib.sha256()
     with github_open(url) as response, (folder / actual["filename"]).open("xb") as stream:
@@ -201,7 +209,7 @@ def download(plan: dict[str, Any], progress) -> dict[str, Any]:
                 last_percent = percent
     if downloaded != actual["size"] or digest.hexdigest() != actual["sha256"]:
         raise ValueError("macOS update checksum mismatch")
-    (folder / "release.json").write_text(json.dumps({key: actual[key] for key in keys}), encoding="utf-8")
+    (folder / "release.json").write_text(json.dumps({key: actual[key] for key in PLAN_IDENTITY}), encoding="utf-8")
     return {"ready": True}
 
 
@@ -226,7 +234,7 @@ def downloaded_plan(folder: Path) -> dict[str, Any]:
 def arm_restart(plan: dict[str, Any], restart_args: list[str], folder: Path) -> None:
     installed_bundle()
     recorded = downloaded_plan(download_folder(str(folder)))
-    if any(recorded[key] != plan[key] for key in recorded):
+    if any(recorded[key] != plan[key] for key in PLAN_IDENTITY):
         raise ValueError("Downloaded macOS update does not match the selected release")
     subprocess.Popen(
         [sys.executable, "--mds-macos-update-apply", str(folder), str(os.getpid()), *restart_args],
@@ -328,8 +336,8 @@ def apply_main(args: list[str]) -> int:
         if not exited:
             raise TimeoutError("Application did not exit")
         plan = downloaded_plan(folder)
-        if plan["version"] == __version__:
-            raise ValueError("Requested macOS version is already installed")
+        if plan["version"] == __version__ and plan["repository"] == bundle_update_repository(bundle):
+            raise ValueError("Requested macOS release is already installed")
         if other_instances_running():
             raise InstallationRequired("Another instance is using the application")
         install(bundle, folder, plan, args[2:])

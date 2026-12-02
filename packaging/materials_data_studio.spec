@@ -150,6 +150,8 @@ coll = COLLECT(
     name="MaterialsDataStudio",
 )
 if sys.platform == "darwin":
+    from materials_data_studio.integrations.macos_release import UPDATE_REPOSITORY_KEY, build_update_repository
+
     with open(os.path.join(source_root, "materials_data_studio", "version.py"), encoding="utf-8") as stream:
         app_version = re.search(r'__version__\s*=\s*"([^"]+)"', stream.read()).group(1)
     release_version = os.environ.get("MDS_MAC_RELEASE_VERSION", app_version)
@@ -165,6 +167,7 @@ if sys.platform == "darwin":
             "CFBundleShortVersionString": app_version,
             "CFBundleVersion": app_version,
             "MDSReleaseVersion": release_version,
+            UPDATE_REPOSITORY_KEY: build_update_repository(),
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": os.environ.get("MACOSX_DEPLOYMENT_TARGET", "13.0"),
             "CFBundleDocumentTypes": [

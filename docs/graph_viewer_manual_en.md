@@ -96,12 +96,17 @@ Double-clicking a column divider also restores column widths.
 
 ### Software updates
 
-On macOS, open **Help → Check for updates…** and choose any available Apple
-Silicon version, including development builds and earlier versions. The latest
-stable version is selected by default. Startup checks offer only the latest
-stable version. If you want to remain on a development build, you can turn off
-startup checks. Choose **Download update** and then **Restart and update** to
-install it. For an older version, use **Download older version** and
+On macOS, open **Help → Check for updates…**. **Update source** starts with
+the repository recorded in the installed app, with `tanabe0719` as the fallback.
+Choose `tanabe0719` or `pawawa-pururun` to save that source for
+later checks, or choose **App default** to follow the installed app again.
+
+The update window lists the available Apple Silicon versions from the selected
+source, including development builds and earlier versions. When available,
+the latest stable version is preselected and is the only version offered
+at startup. To remain on a development build, turn off startup checks. Choose
+**Download update** and then **Restart and update** to install the selected
+version. For an older version, use **Download older version** and
 **Restart and downgrade**. MDS checks for unsaved work before restarting.
 
 On installed Windows copies, MDS checks for updates at startup and shows release notes when a newer version is available. Choose **Download update**, then **Restart and update**; unsaved sessions and graphs are confirmed before applying. **Later** leaves the current version running. Disable automatic checks using **Do not check for updates at startup**, and restore them through **Help → Check for updates at startup**. **Help → Check for updates…** always remains available in both the main window and Graph Editor. Downloads and installation require confirmation; startup never silently applies a downloaded package.

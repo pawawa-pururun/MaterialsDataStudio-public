@@ -107,11 +107,18 @@ def test_development_build_rejected_on_linux(monkeypatch, tmp_path):
         build_desktop.build(tmp_path / "output", tmp_path / "work", macos_dev_version="0.99.0-dev.1")
 
 
-def test_macos_development_version_reaches_bundle_and_dmg(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("build_repository", "expected_owner"), [
+    ("pawawa-pururun", "pawawa-pururun"),
+    ("tanabe0719", "tanabe0719"),
+    ("private-build", "tanabe0719"),
+])
+def test_macos_development_version_reaches_bundle_and_dmg(monkeypatch, tmp_path, build_repository, expected_owner):
     monkeypatch.setattr(build_desktop.sys, "platform", "darwin")
     monkeypatch.setattr(build_desktop.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(build_desktop, "check_qt_runtime", lambda: None)
     monkeypatch.delenv("MDS_MAC_SIGN_IDENTITY", raising=False)
+    monkeypatch.delenv("MDS_MAC_UPDATE_REPOSITORY", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", build_repository + "/MaterialsDataStudio-public")
     monkeypatch.setattr(Path, "symlink_to", lambda *_args, **_kwargs: None)
     version = "0.99.0-dev.10"
     output, work = tmp_path.resolve() / "output", tmp_path.resolve() / "work"
@@ -124,8 +131,8 @@ def test_macos_development_version_reaches_bundle_and_dmg(monkeypatch, tmp_path)
         if arguments[:2] == ["hdiutil", "create"]:
             Path(arguments[-1]).write_bytes(b"synthetic dmg")
 
-    def verify(artifact, app_name, build_work, *, audit, version):
-        verified.append((artifact, app_name, build_work, audit, version))
+    def verify(artifact, app_name, build_work, *, audit, version, repository):
+        verified.append((artifact, app_name, build_work, audit, version, repository))
 
     monkeypatch.setattr(build_desktop, "run", run)
     monkeypatch.setattr(build_desktop, "verify_macos_image", verify)
@@ -133,7 +140,7 @@ def test_macos_development_version_reaches_bundle_and_dmg(monkeypatch, tmp_path)
     expected = output / f"MaterialsDataStudio-v{version}-macos-arm64.dmg"
     assert artifact == expected
     assert built == [version]
-    assert verified == [(expected, "Materials Data Studio.app", work, False, version)]
+    assert verified == [(expected, "Materials Data Studio.app", work, False, version, expected_owner + "/MaterialsDataStudio-public")]
     assert expected.with_name(expected.name + ".sha256").read_text().split() == [
         build_desktop.digest(expected), expected.name,
     ]
