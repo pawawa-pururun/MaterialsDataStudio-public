@@ -377,3 +377,77 @@ struct CifSimulationEditor: View {
             && minimum < maximum && (!broadened || (0.001...20).contains(width))
     }
 }
+
+struct GraphCreationEditor: View {
+    @ObservedObject var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind = "graph"
+    @State private var name = ""
+    @State private var x = ""
+    @State private var y = ""
+
+    // The shared command grammar accepts single-quoted object references.
+    // Offer only names that can be represented without changing their value.
+    private var waves: [WorkspaceItem] {
+        (model.workspace.waves ?? []).filter {
+            !$0.id.contains("'") && !$0.id.contains("\\") && !$0.id.contains(where: \.isNewline)
+        }
+    }
+
+    private var validName: Bool {
+        name.range(of: "^[A-Za-z_][A-Za-z_0-9]*$", options: .regularExpression) != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text("Create Graph or Table").font(.title3.weight(.semibold))
+            Form {
+                Picker("Document item", selection: $kind) {
+                    Text("XY Graph").tag("graph")
+                    Text("Data Table").tag("table")
+                }
+                .pickerStyle(.segmented)
+                TextField("Name", text: $name)
+                if kind == "graph" {
+                    Picker("X Wave", selection: $x) {
+                        Text("Sample Index").tag("")
+                        waveChoices
+                    }
+                }
+                Picker(kind == "graph" ? "Y Wave" : "Data Wave", selection: $y) {
+                    waveChoices
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Create") {
+                    let command = if kind == "graph" {
+                        "Display/N=\(name) '\(y)'" + (x.isEmpty ? "" : " vs '\(x)'")
+                    } else {
+                        "Edit/N=\(name) '\(y)'"
+                    }
+                    model.run("graph_command", ["source": command])
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!validName || y.isEmpty || model.busy)
+            }
+        }
+        .padding(22)
+        .frame(width: 420)
+        .onAppear {
+            y = waves.first?.id ?? ""
+            let existing = Set((model.workspace.items ?? []).map(\.id))
+                .union((model.workspace.tables ?? []).map(\.id))
+            let number = (1...existing.count + 1).first { !existing.contains("Figure\($0)") } ?? 1
+            name = "Figure\(number)"
+        }
+    }
+
+    private var waveChoices: some View {
+        ForEach(waves) { wave in
+            Text(wave.id).tag(wave.id)
+        }
+    }
+}

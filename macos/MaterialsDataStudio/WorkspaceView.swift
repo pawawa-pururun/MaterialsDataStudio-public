@@ -7,6 +7,7 @@ struct WorkspaceView: View {
     @State private var showInspector = true
     @State private var filter = ""
     @State private var showCommands = false
+    @State private var showCreateGraph = false
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
 
@@ -45,6 +46,7 @@ struct WorkspaceView: View {
         })) { cif in
             CifSimulationEditor(cif: cif, model: model)
         }
+        .sheet(isPresented: $showCreateGraph) { GraphCreationEditor(model: model) }
         .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
         .navigationSubtitle(isWelcome ? "" : (isGraph ? "Graph Editor" : "Materials Analysis"))
         .onChange(of: state.path) { _, _ in resetSelection() }
@@ -78,7 +80,10 @@ struct WorkspaceView: View {
             if isWelcome {
                 toolButton("Open Document", "folder") { model.openDocument() }
             } else {
-                if !isGraph {
+                if isGraph {
+                    toolButton("Create Graph or Table", "plus") { showCreateGraph = true }
+                        .disabled(state.waves?.isEmpty != false)
+                } else {
                     toolButton("Import Data", "plus") { model.importData() }
                     toolButton("Edit Plot in Graph Editor", "chart.xyaxis.line") {
                         if !state.hasGraph || model.mayReplace() { model.run("transfer") }

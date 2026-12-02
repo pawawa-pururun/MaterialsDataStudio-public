@@ -109,3 +109,13 @@
 "Normalization" = "正規化";
 "Scale" = "倍率";
 "Offset" = "オフセット";
+"Create Graph or Table" = "グラフまたは表を作成";
+"Document item" = "文書の項目";
+"XY Graph" = "XYグラフ";
+"Data Table" = "データ表";
+"Name" = "名前";
+"X Wave" = "XのWave";
+"Y Wave" = "YのWave";
+"Data Wave" = "データのWave";
+"Sample Index" = "データ点の番号";
+"Create" = "作成";
