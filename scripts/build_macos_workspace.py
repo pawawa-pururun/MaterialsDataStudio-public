@@ -39,14 +39,18 @@ def build_macos_workspace(bundle: Path, *, debug: bool = False, identity: str = 
         "CFBundlePackageType": "APPL",
         "NSHighResolutionCapable": True,
     }
+    previous_executable = info.get("CFBundleExecutable")
     info["CFBundleExecutable"] = NATIVE_EXECUTABLE
     info["CFBundleDevelopmentRegion"] = "en"
     plist.write_bytes(plistlib.dumps(info))
-    # PyInstaller has already signed its nested libraries and worker. Seal
-    # the updated bundle after signing the newly compiled Swift executable.
+    # PyInstaller signs the original entry point with the bundle's Info.plist.
+    # Re-sign it as a standalone helper after moving the entry point to SwiftUI.
     sign = ["codesign", "--force", "--sign", identity or "-"]
     if identity:
         sign += ["--timestamp", "--options", "runtime"]
+    if isinstance(previous_executable, str) and previous_executable != NATIVE_EXECUTABLE:
+        worker = executable.parent / previous_executable
+        subprocess.run([*sign, str(worker)], check=True)
     subprocess.run([*sign, str(executable)], check=True)
     subprocess.run([*sign, str(bundle)], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(bundle)], check=True)
