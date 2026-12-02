@@ -31,8 +31,6 @@ def parse_mapped_xrd_rows(rows, selected):
     """Apply the same explicit column roles and units in both frontends."""
     from materials_data_studio.modules.xrd.parser import _parse_xrd_lines
 
-    if selected["x"] == selected["y"]:
-        raise ValueError("X and Y must be different columns")
     if selected["sigma"] in {selected["x"], selected["y"]}:
         raise ValueError("Sigma must be a separate column or None")
     lines = ["\t".join(row) for row in rows[selected["start"] - 1:]]
