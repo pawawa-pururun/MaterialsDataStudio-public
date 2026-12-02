@@ -172,7 +172,7 @@ Linuxでは互換ランチャーの明示設定かH5XPへの書き出しを利�
 
 ## Apple Silicon向けSwiftUI確認ビルド
 
-Xcode 26以降を使い、`uv run python scripts/build_desktop.py --swiftui`を実行します。
+Xcode 26以降を使い、`uv run python -m scripts.build_desktop --swiftui`を実行します。
 名前に`swiftui`が付いたDMGを開き、Materials Data Studioを起動します。ウェルカム
 画面から最近の文書、Materials Analysis、Graph Editorを開けます。作業画面では左で
 対象を選び、中央で図や表を確認し、右のインスペクタで設定します。
@@ -180,7 +180,7 @@ Xcode 26以降を使い、`uv run python scripts/build_desktop.py --swiftui`を�
 Materials AnalysisでXRD・MPMS・PPMSデータを取り込み、ツールバーからMDSSに保存、
 図の書き出し、表示中のプロットのGraph Editorへの転送を行えます。Graph Editorでは
 インスペクタで軸ラベル・範囲・Quick Fitを操作し、波形や表を選んでセルを編集できます。
-保存したMDSGは既存のデスクトップアプリで開けます。CIF編集やXRD相検索などは
+**Graph Commands**では共通コマンドエンジンを使えます。保存したMDSGは既存のデスクトップアプリで開けます。CIFの原子サイト編集やXRD相検索などは
 **More → Open Existing Desktop Tools** から開きます。
 
 SwiftUI版は既存のPythonの解析処理・文書の読み書き・図の書き出しを使用します。

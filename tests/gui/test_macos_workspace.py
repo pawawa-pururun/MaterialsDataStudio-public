@@ -63,6 +63,9 @@ def test_graph_transfer_fit_table_edit_and_export(qapp, tmp_path, monkeypatch):
     editor = workspace.editor
     assert editor is not None and state["series"]
     graph = editor.document.graph(state["selected"])
+    command = workspace.dispatch({"command": "graph_command", "source": "Make /D /N=5 SwiftWave"})
+    assert any(wave["name"] == "SwiftWave" for wave in command["waves"])
+    assert all(wave["name"] != "SwiftWave" for wave in workspace.dispatch({"command": "undo"})["waves"])
     axis = graph.axes[0]
     workspace.dispatch({"command": "axis", "axis": axis.name, "label": "New axis"})
     modified_axis = editor.document.graph(graph.name).axes[0]

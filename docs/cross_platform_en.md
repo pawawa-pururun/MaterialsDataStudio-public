@@ -55,7 +55,7 @@ signing identity and notarytool profile through the build script.
 ## SwiftUI review build for Apple Silicon
 
 Build the Mac review workspace with Xcode 26 or later and
-`uv run python scripts/build_desktop.py --swiftui`. Open the DMG marked
+`uv run python -m scripts.build_desktop --swiftui`. Open the DMG marked
 `swiftui` and launch Materials Data Studio. The Welcome screen opens recent
 documents and switches between Materials Analysis and Graph Editor. Both
 workspaces keep the source list on the left, the figure or data table in the
@@ -64,9 +64,9 @@ center, and editing controls in the Inspector.
 Import synthetic or measured XRD, MPMS and PPMS data in Materials Analysis.
 Use the toolbar to save an MDSS session, export the figure, or transfer the
 active plot into Graph Editor. Edit axis labels and limits in the Inspector,
-perform a Quick Fit, or select a wave or table to edit its cells. Save an
+perform a Quick Fit, or select a wave or table to edit its cells. Use **Graph Commands** for the shared scientific command engine. Save an
 MDSG document to open it in the existing desktop application. For tools such
-as CIF editing and XRD phase search, choose **More → Open Existing Desktop Tools**.
+as atom-site editing and XRD phase search, choose **More → Open Existing Desktop Tools**.
 
 The SwiftUI review build uses the existing Python session and graph codecs,
 analysis routines and figure exports. Apple Silicon with macOS 15 or later is

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -30,6 +30,10 @@ from materials_data_studio.tools.pxp_model import (
     PxpTable,
 )
 from materials_data_studio.tools.pxp_recreation import _modify_graph, _modify_image
+
+if TYPE_CHECKING:
+    from materials_data_studio.tools.graph_history import GraphEditorController
+
 
 COMMAND_HELP = {
     "MDSStatistics": "MDSStatistics /KIND=summary|ftest|chi|variances|anova|anova2|correlation|multiple|normality|circular|contingency|resample|ks|rank|average [/METH=index /ALPH=.05 /TAIL=1|2|4 /DEST=output /N=2000 /SEED=0 /T] waves (MDS labelled reports, not Igor result-wave layouts)",
@@ -1240,3 +1244,20 @@ GRAPH_COMMANDS = {"setimagecoordinates","newlayout", "appendlayoutobject", "appe
 GRAPH_COMMANDS |= {"appendboxplot", "modifyboxplot", "appendviolinplot", "modifyviolinplot", "cursor"}
 TABLE_COMMANDS = {"edit", "appendtotable", "removefromtable", "modifytable"}
 ANALYSIS_COMMANDS = {"wavestats", "differentiate", "integrate", "smooth", "smoothderived", "histogram", "fft", "findpeak", "findlevel", "curvefit", "fftderived", "histogramderived", "curvefitderived"}
+
+
+def execute_document_command(editor: GraphEditorController, engine: CommandEngine,
+                             source: str) -> CommandResult:
+    """Apply one transaction and record it for replay in either desktop frontend."""
+    before = editor.document.current
+    result = engine.execute(source)
+    after = editor.document.current
+    editor.document.current = before
+    if result.success:
+        if before != after:
+            after = after.clone()
+            commands = list(before.environment.get("command_recipe", []))
+            commands.append({"source": source, "replayable": True, "interpreter": "MDS command subset"})
+            after.environment["command_recipe"] = commands
+        editor.commit(before, after, "Command: " + source[:60])
+    return result

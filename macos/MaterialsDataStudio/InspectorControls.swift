@@ -240,3 +240,108 @@ struct ImportMappingEditor: View {
         }
     }
 }
+
+struct GraphCommands: View {
+    @ObservedObject var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var source = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Graph Commands").font(.title3.weight(.semibold))
+            Text("Run analysis and editing commands on the active graph document.")
+                .font(.callout).foregroundStyle(.secondary)
+            ScrollView {
+                Text((model.workspace.commandOutput ?? []).joined(separator: "\n"))
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(8)
+            }
+            .frame(height: 190)
+            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+            TextField("Command", text: $source)
+                .font(.system(.body, design: .monospaced))
+                .accessibilityIdentifier("graph-command")
+                .onSubmit(run)
+            HStack {
+                Button("List Commands") { model.run("graph_command", ["source": "Help"]) }
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Run", action: run)
+                    .disabled(source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 570)
+        .disabled(model.busy)
+    }
+
+    private func run() {
+        guard !model.busy, !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        model.run("graph_command", ["source": source])
+        source = ""
+    }
+}
+
+struct CifSimulationEditor: View {
+    let cif: CifPreview
+    @ObservedObject var model: WorkspaceModel
+    @State private var radiation: String
+    @State private var wavelength: Double
+    @State private var minimum = 1.0
+    @State private var maximum = 90.0
+    @State private var broadened = true
+    @State private var width = 0.15
+
+    init(cif: CifPreview, model: WorkspaceModel) {
+        self.cif = cif
+        self.model = model
+        _radiation = State(initialValue: cif.radiation)
+        _wavelength = State(initialValue: cif.wavelength)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text("Simulate Diffraction").font(.title3.weight(.semibold))
+            Text(URL(fileURLWithPath: cif.path).lastPathComponent).foregroundStyle(.secondary)
+            Form {
+                Picker("Radiation", selection: $radiation) {
+                    ForEach(cif.presets.keys.sorted(), id: \.self) { Text($0).tag($0) }
+                }
+                TextField("Wavelength (Å)", value: $wavelength, format: .number.precision(.fractionLength(6)))
+                TextField("Minimum 2θ (°)", value: $minimum, format: .number)
+                TextField("Maximum 2θ (°)", value: $maximum, format: .number)
+                Toggle("Gaussian broadened profile", isOn: $broadened)
+                if broadened {
+                    TextField("FWHM (°)", value: $width, format: .number)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { model.run("cancel_import") }.keyboardShortcut(.cancelAction)
+                Button("Simulate") {
+                    model.run("import", [
+                        "path": cif.path,
+                        "options": ["radiation": radiation, "wavelength": wavelength,
+                                    "minimum": minimum, "maximum": maximum, "width": width,
+                                    "broadened": broadened] as [String: Any]
+                    ])
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!valid)
+            }
+        }
+        .padding(22)
+        .frame(width: 410)
+        .disabled(model.busy)
+        .onChange(of: radiation) { _, value in
+            if let preset = cif.presets[value] ?? nil { wavelength = preset }
+        }
+    }
+
+    private var valid: Bool {
+        (0.01...10).contains(wavelength) && minimum >= 0 && maximum <= 180
+            && minimum < maximum && (!broadened || (0.001...20).contains(width))
+    }
+}

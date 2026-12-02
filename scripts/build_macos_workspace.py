@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import plistlib
 import subprocess
 import sys
@@ -53,7 +54,8 @@ def main() -> None:
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--debug", action="store_true")
     args = parser.parse_args()
-    build_macos_workspace(args.bundle.resolve(), debug=args.debug)
+    build_macos_workspace(args.bundle.resolve(), debug=args.debug,
+                          identity=os.environ.get("MDS_MAC_SIGN_IDENTITY", ""))
 
 
 if __name__ == "__main__":

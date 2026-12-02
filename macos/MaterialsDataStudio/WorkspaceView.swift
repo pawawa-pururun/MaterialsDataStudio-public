@@ -6,6 +6,7 @@ struct WorkspaceView: View {
     @State private var showNavigator = true
     @State private var showInspector = true
     @State private var filter = ""
+    @State private var showCommands = false
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
 
@@ -39,6 +40,12 @@ struct WorkspaceView: View {
         })) { mapping in
             ImportMappingEditor(mapping: mapping, model: model)
         }
+        .sheet(item: Binding(get: { state.cifPreview }, set: { preview in
+            if preview == nil, state.cifPreview != nil { model.run("cancel_import") }
+        })) { cif in
+            CifSimulationEditor(cif: cif, model: model)
+        }
+        .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
         .navigationSubtitle(isWelcome ? "" : (isGraph ? "Graph Editor" : "Materials Analysis"))
         .onChange(of: state.path) { _, _ in resetSelection() }
         .onChange(of: state.kind) { _, _ in resetSelection() }
@@ -98,6 +105,10 @@ struct WorkspaceView: View {
                 toolButton("Toggle Inspector", "sidebar.right") { showInspector.toggle() }
             }
             Menu {
+                if isGraph {
+                    Button("Graph Commands…") { showCommands = true }
+                        .keyboardShortcut("k")
+                }
                 Button("Open Existing Desktop Tools") { model.openDesktopTools() }
             } label: {
                 Label("More", systemImage: "ellipsis.circle")

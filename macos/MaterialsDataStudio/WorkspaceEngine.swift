@@ -46,6 +46,14 @@ struct ImportMapping: Decodable, Identifiable {
     var id: String { path }
 }
 
+struct CifPreview: Decodable, Identifiable {
+    let path: String
+    let radiation: String
+    let wavelength: Double
+    let presets: [String: Double?]
+    var id: String { path }
+}
+
 struct WorkspaceState: Decodable {
     var kind = "welcome"
     var recents: [String] = []
@@ -64,8 +72,10 @@ struct WorkspaceState: Decodable {
     var tabs: [String: AnalysisTabs]?
     var selected: String?
     var axes: [GraphAxis]?
+    var commandOutput: [String]?
     var table: TablePage?
     var importPreview: ImportMapping?
+    var cifPreview: CifPreview?
     var options: [AnalysisOption]?
     var waves: [WorkspaceItem]?
     var tables: [WorkspaceItem]?

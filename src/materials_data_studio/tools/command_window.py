@@ -38,7 +38,11 @@ from materials_data_studio.core.capabilities import (
     PROCEDURE_UNAVAILABLE,
     procedure_execution_available,
 )
-from materials_data_studio.tools.command_engine import COMMAND_HELP, CommandEngine
+from materials_data_studio.tools.command_engine import (
+    COMMAND_HELP,
+    CommandEngine,
+    execute_document_command,
+)
 from materials_data_studio.tools.command_services import DocumentServices
 from materials_data_studio.tools.graph_document import (
     EditableGraphDocument,
@@ -591,21 +595,12 @@ class CommandWorkspace:
                 self.suppress_recording = False
             self.sync_source()
             return
-        before = editor.document.current
-        result = self.engine.execute(source)
-        after = editor.document.current
-        editor.document.current = before
+        self.suppress_recording = True
+        try:
+            result = execute_document_command(editor, self.engine, source)
+        finally:
+            self.suppress_recording = False
         if result.success:
-            if before != after:
-                after = after.clone()
-                commands = list(before.environment.get("command_recipe", []))
-                commands.append({"source": source, "replayable": True, "interpreter": "MDS command subset"})
-                after.environment["command_recipe"] = commands
-            self.suppress_recording = True
-            try:
-                editor.commit(before, after, "Command: " + source[:60])
-            finally:
-                self.suppress_recording = False
             self.select_result()
         self.write(result.message or ("OK" if result.success else "Error"), "result" if result.success else "error")
         for warning in result.warnings:

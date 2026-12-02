@@ -180,9 +180,7 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
         if notary_profile and not identity:
             raise ValueError("Notarization requires MDS_MAC_SIGN_IDENTITY")
         if swiftui:
-            from scripts.build_macos_workspace import build_macos_workspace
-
-            build_macos_workspace(folder, identity=identity)
+            run([sys.executable, "-m", "scripts.build_macos_workspace", str(folder)])
         if identity:
             run(["codesign", "--verify", "--deep", "--strict", str(folder)])
         notary_options = ["--keychain-profile", notary_profile, "--wait"]

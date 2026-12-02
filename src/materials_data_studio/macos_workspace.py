@@ -24,6 +24,8 @@ from materials_data_studio.core.recent_documents import recent_documents, rememb
 from materials_data_studio.core.session import load_session, save_session
 from materials_data_studio.plotting.matplotlib_backend import build_figure, export_figure
 from materials_data_studio.plotting.plot_spec import PlotSpec
+from materials_data_studio.tools.command_engine import CommandEngine, execute_document_command
+from materials_data_studio.tools.command_services import DocumentServices
 from materials_data_studio.tools.graph_document import EditableGraphDocument, load_graph_document
 from materials_data_studio.tools.graph_export import GraphicsSettings, save_graphics
 from materials_data_studio.tools.graph_history import GraphEditorController
@@ -38,9 +40,12 @@ class Workspace:
         self.selection = ""
         self.table_name = ""
         self.table_start = 0
+        self.commands: CommandEngine | None = None
+        self.command_output: list[str] = []
         self.table_is_wave = False
         self.kind = "welcome"
         self.import_preview: dict[str, Any] | None = None
+        self.cif_preview: dict[str, Any] | None = None
 
     def start_analysis(self, path: Path | None = None) -> None:
         from materials_data_studio.core.project_state import ProjectState
@@ -80,6 +85,8 @@ class Workspace:
         self.editor = GraphEditorController(document, saved=suffix == ".mdsg")
         self.editor.path = path if suffix == ".mdsg" else None
         self.selection = document.current.graphs[0].name if document.current.graphs else ""
+        self.commands = CommandEngine(DocumentServices(document))
+        self.command_output.clear()
         self.kind = "graph"
 
     def open(self, path: Path) -> None:
@@ -105,7 +112,8 @@ class Workspace:
         match window.state.active_module:
             case ModuleType.XRD:
                 if path.suffix.lower() == ".cif":
-                    raise ValueError("Open CIF Editor from the desktop tools to configure a simulation.")
+                    self.simulate_cif(path, options)
+                    return
                 parser = parse_xrd_rasx if path.suffix.lower() == ".rasx" else parse_xrd_text
                 source = import_source(path, parser)
                 if source.result.ambiguous and path.suffix.lower() != ".rasx":
@@ -142,6 +150,37 @@ class Workspace:
                 target._add_result(path, parsed, source)
                 widget.tabs.setCurrentWidget(target)
         window.undo_history.checkpoint()
+
+    def simulate_cif(self, path: Path, options: dict[str, Any] | None) -> None:
+        from materials_data_studio.modules.xrd.cif_backend import load_cif
+        from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
+        from materials_data_studio.modules.xrd.simulation import simulate_cif
+
+        assert self.analysis is not None
+        window = self.analysis
+        widget: Any = window.active_widget()
+        document = load_cif(path)
+        if options is None:
+            self.cif_preview = {"path": str(path), "radiation": widget.wavelength_preset.currentText(),
+                                "wavelength": widget.wavelength.value(), "presets": WAVELENGTH_PRESETS_A}
+            return
+        limits = (float(options["minimum"]), float(options["maximum"]))
+        wavelength = float(options["wavelength"])
+        width = float(options["width"]) if options["broadened"] else None
+        if not 0 <= limits[0] < limits[1] <= 180:
+            raise ValueError("Choose an increasing 2θ range between 0 and 180 degrees.")
+        if not 0.01 <= wavelength <= 10 or (width is not None and not 0.001 <= width <= 20):
+            raise ValueError("Choose a valid wavelength and profile width.")
+        settings = {
+            "wavelength_a": wavelength, "radiation": options["radiation"],
+            "two_theta_range": limits, "fwhm_deg": width, "profile_step_deg": 0.01,
+            "relative_scale": 1., "vertical_offset": 0., "target_dataset_id": None,
+        }
+        result = simulate_cif(document, wavelength_a=wavelength, two_theta_range=limits,
+                              fwhm_deg=width, radiation=settings["radiation"])
+        widget._finish_cif_import(path, document, settings, result)
+        window.undo_history.checkpoint()
+        self.cif_preview = None
 
     def analysis_plot(self) -> PlotSpec | None:
         assert self.analysis is not None
@@ -337,8 +376,30 @@ class Workspace:
         document = from_plot_spec(spec, extra_waves=state.waves)
         self.table_name = ""
         self.editor = GraphEditorController(document)
+        self.commands = CommandEngine(DocumentServices(document))
+        self.command_output.clear()
         self.selection = document.current.graphs[0].name
         self.kind = "graph"
+
+    def graph_command(self, source: str) -> None:
+        assert self.editor is not None and self.commands is not None
+        services = self.commands.services
+        if self.selection:
+            services.context.update(graph=self.selection, selected_kind="graph")
+        else:
+            services.context.pop("graph", None)
+        output = execute_document_command(self.editor, self.commands, source)
+        self.command_output.extend(line[:12_000] for line in ["> " + source, output.message or "OK", *output.warnings])
+        self.command_output = self.command_output[-60:]
+        self.table_name = ""
+        self.validate_selection()
+
+    def validate_selection(self) -> None:
+        if self.editor is None:
+            return
+        graphs = self.editor.document.current.graphs
+        if self.selection not in {graph.name for graph in graphs}:
+            self.selection = graphs[0].name if graphs else ""
 
     def graph_axis(self, request: dict[str, Any]) -> None:
         assert self.editor is not None
@@ -418,6 +479,7 @@ class Workspace:
         result: dict[str, Any] = {
             "kind": self.kind,
             "importPreview": self.import_preview,
+            "cifPreview": self.cif_preview,
             "recents": [item.path for item in recent_documents()],
             "hasAnalysis": self.analysis is not None,
             "hasGraph": self.editor is not None,
@@ -452,6 +514,7 @@ class Workspace:
                 dirty=editor.dirty, canUndo=editor.history.canUndo(), canRedo=editor.history.canRedo(),
                 items=[{"id": item.name, "name": item.name} for item in document.current.graphs],
                 selected=self.selection, table=self.table_data() if self.table_name else None,
+                commandOutput=self.command_output,
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
                 series=[trace.name for trace in graph.traces] if graph else [],
@@ -485,6 +548,7 @@ class Workspace:
             self.import_data(Path(request["path"]), request.get("options"))
         elif action == "cancel_import":
             self.import_preview = None
+            self.cif_preview = None
         elif action in {"module", "tab", "visibility", "recipe", "dataset", "xrd_option", "background", "clear_background"} and self.kind == "analysis":
             self.analysis_action(action, request)
         elif action == "select" and self.kind == "graph" and self.editor is not None:
@@ -503,6 +567,8 @@ class Workspace:
             self.table_start = max(0, request["start"])
         elif action == "cell" and self.table_name:
             self.edit_cell(request)
+        elif action == "graph_command" and self.kind == "graph":
+            self.graph_command(request["source"])
         elif action == "fit" and self.kind == "graph":
             self.graph_fit(request)
         elif action == "axis" and self.kind == "graph":
@@ -519,6 +585,7 @@ class Workspace:
                 assert self.analysis is not None
                 history = self.analysis.undo_stack
             (history.undo if action == "undo" else history.redo)()
+            self.validate_selection()
         elif action != "refresh":
             raise ValueError("That action is unavailable in this workspace.")
         QCoreApplication.processEvents()
