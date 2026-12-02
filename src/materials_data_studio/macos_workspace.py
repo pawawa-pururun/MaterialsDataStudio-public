@@ -15,6 +15,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from matplotlib.figure import Figure
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QApplication
 
@@ -22,6 +23,11 @@ from materials_data_studio.config import APP_NAME, ORGANIZATION_NAME
 from materials_data_studio.core.models import ModuleType
 from materials_data_studio.core.recent_documents import recent_documents, remember_document
 from materials_data_studio.core.session import load_session, save_session
+from materials_data_studio.macos_fit_workspace import FitWorkspace
+from materials_data_studio.macos_phase_workspace import PhaseWorkspace
+from materials_data_studio.modules.xrd.peak_fitting.export import build_fit_figure
+from materials_data_studio.modules.xrd.peak_fitting.models import PeakFitResult
+from materials_data_studio.modules.xrd.widget import XrdWidget
 from materials_data_studio.plotting.matplotlib_backend import build_figure, export_figure
 from materials_data_studio.plotting.plot_spec import PlotSpec
 from materials_data_studio.tools.command_engine import CommandEngine, execute_document_command
@@ -31,6 +37,12 @@ from materials_data_studio.tools.graph_export import GraphicsSettings, save_grap
 from materials_data_studio.tools.graph_history import GraphEditorController
 from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
 from materials_data_studio.ui.main_window import MainWindow
+
+
+def render_preview(figure: Figure) -> str:
+    buffer = BytesIO()
+    figure.savefig(buffer, format="png", dpi=figure.dpi)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 class Workspace:
@@ -46,6 +58,83 @@ class Workspace:
         self.kind = "welcome"
         self.import_preview: dict[str, Any] | None = None
         self.cif_preview: dict[str, Any] | None = None
+        self.phase: PhaseWorkspace | None = None
+        self.phase_plot: PlotSpec | None = None
+        self.fit: FitWorkspace | None = None
+        self.fit_plot: PlotSpec | PeakFitResult | None = None
+
+    def phase_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+        assert self.analysis is not None
+        if action == "open":
+            widget = self.analysis.active_widget()
+            if not isinstance(widget, XrdWidget):
+                raise ValueError("Phase Search–Match is available in the XRD workspace.")
+            self.phase = PhaseWorkspace(widget, request.get("id"))
+        if self.phase is None:
+            raise ValueError("Open Phase Search–Match first.")
+        if action == "close":
+            if self.phase.window._busy:
+                raise ValueError("Stop the current calculation before closing Phase Search–Match.")
+            self.phase.window.close()
+            self.phase = None
+            self.phase_plot = None
+            return self.snapshot()
+        if action != "open":
+            self.phase.act(action, request)
+        QCoreApplication.processEvents()
+        phase = self.phase.snapshot()
+        if self.phase.pending_checkpoint and not phase["busy"]:
+            self.analysis.undo_history.checkpoint()
+            self.phase.pending_checkpoint = False
+        spec = getattr(self.phase.window.plot, "_materials_plot_spec", None)
+        phase["previewUnchanged"] = spec is self.phase_plot
+        if spec is not self.phase_plot:
+            self.phase_plot = spec
+            if spec and spec.curves:
+                figure = build_figure(spec)
+                figure.set_dpi(145)
+                FigureCanvasAgg(figure)
+                phase["preview"] = render_preview(figure)
+        return {**self.snapshot(include_preview=False), "phase": phase}
+
+    def fit_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+        assert self.analysis is not None
+        if action == "open":
+            widget = self.analysis.active_widget()
+            if not isinstance(widget, XrdWidget):
+                raise ValueError("Peak Fitting is available in the XRD workspace.")
+            self.fit = FitWorkspace(widget)
+        if self.fit is None:
+            raise ValueError("Open Peak Fitting first.")
+        if action == "close":
+            if self.fit.busy:
+                raise ValueError("Wait for the current calculation before closing Peak Fitting.")
+            self.fit.window.close()
+            self.fit = None
+            self.fit_plot = None
+            return self.snapshot()
+        if action != "open":
+            self.fit.act(action, request)
+        QCoreApplication.processEvents()
+        fit = self.fit.snapshot()
+        if self.fit.pending_checkpoint and not fit["busy"]:
+            self.analysis.undo_history.checkpoint()
+            self.fit.pending_checkpoint = False
+        window = self.fit.window
+        plot = window._result or getattr(window.main_plot, "_materials_plot_spec", None)
+        fit["previewUnchanged"] = plot is self.fit_plot
+        if plot is not self.fit_plot:
+            self.fit_plot = plot
+            if isinstance(plot, PeakFitResult) or (plot is not None and plot.curves):
+                figure = build_fit_figure(plot) if isinstance(plot, PeakFitResult) else build_figure(plot)
+                figure.set_dpi(145)
+                FigureCanvasAgg(figure)
+                fit["preview"] = render_preview(figure)
+        return {**self.snapshot(include_preview=False), "fit": fit}
 
     def start_analysis(self, path: Path | None = None) -> None:
         from materials_data_studio.core.project_state import ProjectState
@@ -63,6 +152,10 @@ class Workspace:
         window.active_widget()
         window.undo_history.reset(clean=True)
         if self.analysis is not None:
+            self.phase = None
+            self.phase_plot = None
+            self.fit = None
+            self.fit_plot = None
             self.analysis.deleteLater()
         self.analysis = window
         self.kind = "analysis"
@@ -451,7 +544,6 @@ class Workspace:
 
     def preview(self) -> str | None:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
-        from matplotlib.figure import Figure
 
         if self.kind == "analysis":
             spec = self.analysis_plot()
@@ -471,11 +563,9 @@ class Workspace:
             IgorMatplotlibRenderer().render(figure, document, self.selection)
         else:
             return None
-        buffer = BytesIO()
-        figure.savefig(buffer, format="png", dpi=figure.dpi)
-        return base64.b64encode(buffer.getvalue()).decode("ascii")
+        return render_preview(figure)
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, *, include_preview: bool = True) -> dict[str, Any]:
         result: dict[str, Any] = {
             "kind": self.kind,
             "importPreview": self.import_preview,
@@ -485,7 +575,8 @@ class Workspace:
             "hasGraph": self.editor is not None,
             "hasUnsaved": bool((self.analysis and self.analysis.state.modified)
                                or (self.editor and self.editor.dirty and self.editor.history.count())),
-            "preview": None if self.kind == "graph" and self.table_name else self.preview(),
+            "previewUnchanged": not include_preview,
+            "preview": self.preview() if include_preview and not (self.kind == "graph" and self.table_name) else None,
         }
         if self.kind == "analysis":
             assert self.analysis is not None
@@ -529,6 +620,10 @@ class Workspace:
 
     def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request["command"]
+        if action.startswith("phase_") and self.kind == "analysis":
+            return self.phase_action(action.removeprefix("phase_"), request)
+        if action.startswith("peak_fit_") and self.kind == "analysis":
+            return self.fit_action(action.removeprefix("peak_fit_"), request)
         if action == "open":
             self.open(Path(request["path"]))
         elif action == "welcome":

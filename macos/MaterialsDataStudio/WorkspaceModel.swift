@@ -6,10 +6,15 @@ import UniformTypeIdentifiers
 final class WorkspaceModel: ObservableObject {
     @Published var workspace = WorkspaceState()
     @Published var preview: NSImage?
+    @Published var phasePreview: NSImage?
+    @Published var fitPreview: NSImage?
     @Published var busy = false
     @Published var error: String?
     private let engine = WorkspaceEngine()
     private var queuedOpen: URL?
+
+    var toolIsOpen: Bool { workspace.phase != nil || workspace.fit != nil }
+    var toolIsBusy: Bool { workspace.phase?.busy == true || workspace.fit?.busy == true }
 
     var name: String {
         if let path = workspace.path {
@@ -21,21 +26,35 @@ final class WorkspaceModel: ObservableObject {
     func run(_ command: String, _ values: [String: Any] = [:],
              completion: ((Bool) -> Void)? = nil) {
         guard !busy else { return }
+        guard workspace.phase == nil || command.hasPrefix("phase_") else { return }
+        guard workspace.fit == nil || command.hasPrefix("peak_fit_") else { return }
         busy = true
         Task {
             var succeeded = false
             defer {
                 busy = false
                 completion?(succeeded)
-                if let url = queuedOpen {
+                if !toolIsOpen, let url = queuedOpen {
                     queuedOpen = nil
                     open(url)
                 }
             }
             do {
-                let result = try await engine.send(command, values: values)
-                if result.preview != workspace.preview {
+                var result = try await engine.send(command, values: values)
+                if result.previewUnchanged {
+                    result.preview = workspace.preview
+                } else if result.preview != workspace.preview {
                     preview = result.preview.flatMap { NSImage(data: $0) }
+                }
+                if let phase = result.phase {
+                    if !phase.previewUnchanged { phasePreview = phase.preview.flatMap { NSImage(data: $0) } }
+                } else {
+                    phasePreview = nil
+                }
+                if let fit = result.fit {
+                    if !fit.previewUnchanged { fitPreview = fit.preview.flatMap { NSImage(data: $0) } }
+                } else {
+                    fitPreview = nil
                 }
                 workspace = result
                 succeeded = true
@@ -60,7 +79,7 @@ final class WorkspaceModel: ObservableObject {
 
     func open(_ url: URL) {
         guard url.isFileURL else { return }
-        if busy {
+        if busy || toolIsOpen {
             queuedOpen = url
             return
         }
@@ -104,7 +123,7 @@ final class WorkspaceModel: ObservableObject {
         if let path = destination(suffix: format) { run("export", ["path": path]) }
     }
 
-    private func destination(suffix: String) -> String? {
+    func destination(suffix: String) -> String? {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         if let kind = UTType(filenameExtension: suffix) { panel.allowedContentTypes = [kind] }

@@ -41,9 +41,10 @@ def check(work: Path) -> None:
     if len(replies) != len(actions) or any("error" in reply for reply in replies):
         raise RuntimeError(f"Failed to build synthetic documents: {[r.get('error') for r in replies]}")
     executable = build_macos_workspace(work / "Materials Data Studio.app", debug=True)
-    for name, doc, dark in (
-        ("analysis-light", session, False), ("analysis-dark", session, True),
-        ("graph-light", graph, False), ("graph-dark", graph, True),
+    for name, doc, dark, tool in (
+        ("analysis-light", session, False, ""), ("analysis-dark", session, True, ""),
+        ("graph-light", graph, False, ""), ("graph-dark", graph, True, ""),
+        ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
     ):
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)
@@ -51,10 +52,12 @@ def check(work: Path) -> None:
         subprocess.run(
             [str(executable)], check=True, timeout=90, cwd=ROOT,
             env={**env, "MDS_SWIFTUI_TEST_DOCUMENT": str(doc),
-                 "MDS_SWIFTUI_TEST_CAPTURE": str(capture), "MDS_SWIFTUI_TEST_DARK": str(int(dark))},
+                 "MDS_SWIFTUI_TEST_CAPTURE": str(capture), "MDS_SWIFTUI_TEST_DARK": str(int(dark)),
+                 "MDS_SWIFTUI_TEST_TOOL": tool},
         )
         with Image.open(capture) as image:
-            if image.width < 820 or image.height < 520 or len(image.convert("RGB").getcolors(128) or []) == 1:
+            minimum_width = 800 if tool else 820
+            if image.width < minimum_width or image.height < 520 or len(image.convert("RGB").getcolors(128) or []) == 1:
                 raise RuntimeError(f"Invalid or blank native workspace capture: {name}")
         print(f"{name} rendered in {time.monotonic() - start:.2f} seconds", flush=True)
 

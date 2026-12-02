@@ -8,7 +8,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
-        return !model.busy && model.mayReplace() ? .terminateNow : .terminateCancel
+        return !model.busy && !model.toolIsBusy && model.mayReplace() ? .terminateNow : .terminateCancel
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -28,7 +28,9 @@ struct MaterialsDataStudioApp: App {
         Task { @MainActor in
             NSApp.activate()
             try? await Task.sleep(for: .milliseconds(650))
-            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }),
+            let workspace = NSApp.windows.first(where: { $0.isVisible && $0.attachedSheet != nil })
+            let active = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey })
+            guard let window = workspace?.attachedSheet ?? active,
                   let content = window.contentView else {
                 failTestCapture("The SwiftUI workspace window is unavailable.")
             }
@@ -54,6 +56,19 @@ struct MaterialsDataStudioApp: App {
         FileHandle.standardError.write(Data((reason + "\n").utf8))
         exit(EXIT_FAILURE)
     }
+
+    private func openTestDocument(_ path: String) {
+        model.run("open", ["path": path]) { success in
+            let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
+            if success, let tool, !tool.isEmpty {
+                model.run(tool) { opened in
+                    captureTestWindow(success: opened && (model.phasePreview != nil || model.fitPreview != nil))
+                }
+            } else {
+                captureTestWindow(success: success)
+            }
+        }
+    }
     #endif
 
     var body: some Scene {
@@ -69,7 +84,7 @@ struct MaterialsDataStudioApp: App {
                         NSApp.appearance = NSAppearance(named: .darkAqua)
                     }
                     if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DOCUMENT"] {
-                        model.run("open", ["path": path], completion: captureTestWindow(success:))
+                        openTestDocument(path)
                     } else {
                         model.run("refresh")
                     }

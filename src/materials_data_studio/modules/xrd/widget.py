@@ -754,12 +754,13 @@ class XrdWidget(QWidget):
         dialog.deleteLater()
         self._queue_cif(path, document, settings)
 
-    def _queue_cif(self, path: Path, document: CifDocument, settings: dict[str, Any]) -> None:
+    def _queue_cif(self, path: Path, document: CifDocument, settings: dict[str, Any], *, show_progress=True, on_error=None):
         target = next((d for d in self.state.datasets if d.dataset_id == settings.get("target_dataset_id")), None)
-        run_task(self, "Calculate CIF pattern", lambda: simulate_cif(document,
+        return run_task(self, "Calculate CIF pattern", lambda: simulate_cif(document,
                  wavelength_a=settings["wavelength_a"], two_theta_range=settings["two_theta_range"],
                  fwhm_deg=settings["fwhm_deg"], profile_step_deg=settings["profile_step_deg"], radiation=settings.get("radiation", "Custom")),
-                 lambda result: self._finish_cif_import(path, document, settings, result), state=self.state, dataset=target)
+                 lambda result: self._finish_cif_import(path, document, settings, result), state=self.state, dataset=target,
+                 show_progress=show_progress, on_error=on_error)
 
     def _finish_cif_import(
         self,
@@ -1810,7 +1811,7 @@ class XrdWidget(QWidget):
                 self.dataset_list.refresh_diagnostics()
             self.refresh_plot()
 
-    def _recalculate_cif_dataset(self, dataset: Dataset) -> None:
+    def _recalculate_cif_dataset(self, dataset: Dataset, *, show_progress=True, on_error=None):
         source_path = Path(dataset.source_filename)
         original_text = (
             dataset.source_bytes.decode("utf-8", errors="replace")
@@ -1832,7 +1833,7 @@ class XrdWidget(QWidget):
             "vertical_offset": float(dataset.metadata.get("offset", 0.0)),
             "target_dataset_id": dataset.dataset_id,
         }
-        self._queue_cif(source_path, document, settings)
+        return self._queue_cif(source_path, document, settings, show_progress=show_progress, on_error=on_error)
 
     def _choose_style_color(self) -> None:
         dataset = self.dataset_list.current_dataset()
@@ -2362,6 +2363,11 @@ class XrdWidget(QWidget):
             self._peak_fitting_window.raise_()
             self._peak_fitting_window.activateWindow()
             return
+        self.peak_fitting_window().show()
+
+    def peak_fitting_window(self, *, show_progress: bool = True):
+        if self._peak_fitting_window is not None:
+            return self._peak_fitting_window
         from materials_data_studio.modules.xrd.peak_fitting.fitting_window import (
             XrdPeakFittingWindow,
         )
@@ -2369,14 +2375,16 @@ class XrdWidget(QWidget):
         theme = str(self.plot_widget.property("materialsTheme") or "light")
         window = XrdPeakFittingWindow(
             self.state,
-            apply_callback=self._apply_peak_fit_result,
+            apply_callback=lambda phase_id, result, selected: self._apply_peak_fit_result(
+                phase_id, result, selected, show_progress=show_progress),
             saved_state=self._peak_fitting_state,
             theme=theme,
             parent=self.window(),
+            show_progress=show_progress,
         )
         window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self._peak_fitting_window = window
-        window.show()
+        return window
 
     def peak_fitting_state(self) -> dict[str, Any]:
         """Return optional fitting-window state for session persistence."""
@@ -2385,22 +2393,28 @@ class XrdWidget(QWidget):
         return dict(self._peak_fitting_state)
 
     def _open_phase_search(self) -> None:
+        window = self.phase_search_window()
+        window.show()
+        window.begin_workflow()
+        window.raise_()
+
+    def phase_search_window(self, *, show_progress: bool = True, selected_dataset_id: str | None = None):
         from materials_data_studio.modules.xrd.phase_window import PhaseSearchWindow
         current = self.dataset_list.current_dataset()
         preferred = current.dataset_id if current is not None and not current.metadata.get("is_simulated_phase") else None
         if current is not None and current.metadata.get("phase_parent"):
             preferred = current.metadata["phase_parent"]
+        if selected_dataset_id is not None:
+            preferred = selected_dataset_id
         if self._phase_search_window is None:
             saved = self._phase_search_state if not preferred or self._phase_search_state.get("dataset_id") == preferred else {}
-            self._phase_search_window = PhaseSearchWindow(self.state, self, saved_state=saved, refresh_callback=self.refresh, selected_dataset_id=preferred)
+            self._phase_search_window = PhaseSearchWindow(self.state, self, saved_state=saved, refresh_callback=self.refresh, selected_dataset_id=preferred, show_progress=show_progress)
         previous = self._phase_search_window.dataset_combo.currentData()
         self._phase_search_window._preferred_dataset = preferred
         self._phase_search_window.refresh_sources()
         if previous != self._phase_search_window.dataset_combo.currentData():
             self._phase_search_window.dataset_changed()
-        self._phase_search_window.show()
-        self._phase_search_window.begin_workflow()
-        self._phase_search_window.raise_()
+        return self._phase_search_window
 
     def phase_search_state(self) -> dict[str, Any]:
         if self._phase_search_window is not None:
@@ -2427,12 +2441,16 @@ class XrdWidget(QWidget):
         phase_id: str,
         result: PeakFitResult,
         selected: set[str],
-    ) -> None:
+        *,
+        show_progress: bool = True,
+    ):
         phase = next(
             (dataset for dataset in self.state.datasets if dataset.dataset_id == phase_id),
             None,
         )
         if phase is None or not phase.metadata.get("is_simulated_phase"):
+            if not show_progress:
+                raise ValueError("The fitted CIF phase is no longer available.")
             show_error(self, "Apply Peak Fit", "The fitted CIF phase is no longer available.")
             return
         recalculate = False
@@ -2484,9 +2502,10 @@ class XrdWidget(QWidget):
             )
         self.state.modified = True
         if recalculate:
-            self._recalculate_cif_dataset(phase)
-        else:
-            self.refresh_plot()
+            window = self._peak_fitting_window
+            on_error = window.status.appendPlainText if not show_progress and window is not None else None
+            return self._recalculate_cif_dataset(phase, show_progress=show_progress, on_error=on_error)
+        self.refresh_plot()
 
     def apply_theme(self, theme: str) -> None:
         """Apply the selected theme to the interactive plot scene."""

@@ -8,6 +8,8 @@ struct WorkspaceView: View {
     @State private var filter = ""
     @State private var showCommands = false
     @State private var showCreateGraph = false
+    @State private var showPhaseSearch = false
+    @State private var showPeakFit = false
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
 
@@ -48,11 +50,15 @@ struct WorkspaceView: View {
         }
         .sheet(isPresented: $showCreateGraph) { GraphCreationEditor(model: model) }
         .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
+        .sheet(isPresented: $showPhaseSearch) { PhaseSearchEditor(model: model).interactiveDismissDisabled() }
+        .sheet(isPresented: $showPeakFit) { PeakFitEditor(model: model).interactiveDismissDisabled() }
         .navigationSubtitle(isWelcome ? "" : (isGraph ? "Graph Editor" : "Materials Analysis"))
         .onChange(of: state.path) { _, _ in resetSelection() }
         .onChange(of: state.kind) { _, _ in resetSelection() }
         .onChange(of: state.module) { _, _ in dataset = nil }
         .onChange(of: state.selected) { _, _ in zoom = 1 }
+        .onChange(of: state.phase != nil) { _, opened in showPhaseSearch = opened }
+        .onChange(of: state.fit != nil) { _, opened in showPeakFit = opened }
         .alert("Materials Data Studio", isPresented: Binding(
             get: { model.error != nil }, set: { if !$0 { model.error = nil } }
         )) {
@@ -89,6 +95,17 @@ struct WorkspaceView: View {
                         if !state.hasGraph || model.mayReplace() { model.run("transfer") }
                     }
                     .disabled(model.preview == nil)
+                    if state.module == "xrd" {
+                        toolButton("Phase Search–Match", "waveform.path.ecg.magnifyingglass") {
+                            let values = dataset.map { ["id": $0.id] } ?? [:]
+                            model.run("phase_open", values)
+                        }
+                        .disabled(items.isEmpty)
+                        toolButton("Peak Fitting", "waveform.path.ecg.rectangle") {
+                            model.run("peak_fit_open")
+                        }
+                        .disabled(items.isEmpty)
+                    }
                 }
                 toolButton("Undo", "arrow.uturn.backward") { model.run("undo") }
                     .disabled(state.canUndo != true)

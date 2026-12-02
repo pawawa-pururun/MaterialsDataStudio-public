@@ -54,6 +54,102 @@ struct CifPreview: Decodable, Identifiable {
     var id: String { path }
 }
 
+struct WorkspaceField: Decodable, Identifiable, Equatable {
+    let id: String
+    let label: String
+    let value: Double?
+    let text: String?
+}
+
+struct WorkspaceChoice: Decodable {
+    let items: [WorkspaceItem]
+    let selected: String
+}
+
+struct PhasePeak: Decodable, Identifiable {
+    let id: Int
+    let position: Double
+    let intensity: Double
+    let width: Double?
+    let included: Bool
+}
+
+struct PhaseCandidate: Decodable, Identifiable {
+    let id: String
+    let row: Int
+    let name: String
+    let source: String
+    let spaceGroup: String
+    let score: Double
+    let matches: Int
+    let included: Bool
+}
+
+struct PhaseState: Decodable {
+    let busy: Bool
+    let status: String
+    let details: String
+    let canSearch: Bool
+    let canAdopt: Bool
+    let canRecalculate: Bool
+    let selectedDataset: String
+    let datasets: [WorkspaceItem]
+    let choices: [String: WorkspaceChoice]
+    let observation: [WorkspaceField]
+    let detection: [WorkspaceField]
+    let filters: [WorkspaceField]
+    let search: [WorkspaceField]
+    let peaks: [PhasePeak]
+    let candidates: [PhaseCandidate]
+    let library: [WorkspaceItem]
+    let preview: Data?
+    let previewUnchanged: Bool
+
+    var fields: [WorkspaceField] { observation + detection + filters + search }
+}
+
+struct FitParameter: Decodable, Identifiable {
+    let name: String
+    let label: String
+    let value: Double
+    let lower: Double
+    let upper: Double
+    let unit: String
+    let refine: Bool
+    let status: String
+    let standard_error: Double?
+    var id: String { name }
+}
+
+struct FitReflectionGroup: Decodable, Identifiable {
+    let id: Int
+    let hkl: String
+    let position: Double
+    let area: Double?
+}
+
+struct FitState: Decodable {
+    let busy: Bool
+    let canStop: Bool
+    let hasResult: Bool
+    let backgroundReady: Bool
+    let canUndo: Bool
+    let warnings: [String]
+    let backgroundStatus: String
+    let status: String
+    let progress: Int
+    let progressLabel: String
+    let choices: [String: WorkspaceChoice]
+    let background: [WorkspaceField]
+    let settings: [WorkspaceField]
+    let parameters: [FitParameter]
+    let groups: [FitReflectionGroup]
+    let preview: Data?
+    let previewUnchanged: Bool
+
+    var fields: [WorkspaceField] { background + settings }
+}
+
 struct WorkspaceState: Decodable {
     var kind = "welcome"
     var recents: [String] = []
@@ -63,7 +159,10 @@ struct WorkspaceState: Decodable {
     var path: String?
     var title: String?
     var module: String?
+    var previewUnchanged = false
     var preview: Data?
+    var phase: PhaseState?
+    var fit: FitState?
     var dirty: Bool?
     var canUndo: Bool?
     var canRedo: Bool?

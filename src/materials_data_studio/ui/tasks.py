@@ -37,6 +37,7 @@ class Task(QObject):
         dataset: Dataset | None = None,
         cancelled: Event | None = None,
         on_error: Callable[[str], None] | None = None,
+        show_progress: bool = True,
     ) -> None:
         super().__init__()
         self.owner, self.state, self.dataset = owner, state, dataset
@@ -56,11 +57,12 @@ class Task(QObject):
         self.cancelled = cancelled or Event()
         self.on_error = on_error
         self.accept = accept
-        self.dialog = QProgressDialog(title, "Stop", 0, 0, owner)
-        self.dialog.setWindowTitle(title)
-        self.dialog.setWindowModality(Qt.WindowModality.NonModal)
-        self.dialog.setMinimumDuration(200)
-        self.dialog.canceled.connect(self.cancelled.set)
+        self.dialog = QProgressDialog(title, "Stop", 0, 0, owner) if show_progress else None
+        if self.dialog is not None:
+            self.dialog.setWindowTitle(title)
+            self.dialog.setWindowModality(Qt.WindowModality.NonModal)
+            self.dialog.setMinimumDuration(200)
+            self.dialog.canceled.connect(self.cancelled.set)
         self._owner_destroyed = lambda _object=None, stop=self.cancelled: stop.set()
         owner.destroyed.connect(self._owner_destroyed)
 
@@ -82,7 +84,7 @@ class Task(QObject):
 
     @Slot(int, str)
     def _started(self, _value: int, _message: str) -> None:
-        if self.valid() and isValid(self.dialog):
+        if self.valid() and self.dialog is not None and isValid(self.dialog):
             self.dialog.setValue(0)
 
     def valid(self) -> bool:
@@ -110,7 +112,10 @@ class Task(QObject):
             try:
                 self.accept(result)
             except Exception as exc:
-                show_error(self.owner, "Result could not be applied", str(exc))
+                if self.dialog is None and self.on_error is not None:
+                    self.on_error(str(exc))
+                else:
+                    show_error(self.owner, "Result could not be applied", str(exc))
         elif isValid(self.owner) and not self.cancelled.is_set():
             message = "An obsolete calculation was discarded because its input workspace changed."
             window = self.owner.window()
@@ -130,7 +135,7 @@ class Task(QObject):
 
     @Slot()
     def _finished(self) -> None:
-        if isValid(self.dialog):
+        if self.dialog is not None and isValid(self.dialog):
             self.dialog.canceled.disconnect()
             self.dialog.reset()
             self.dialog.hide()
@@ -208,6 +213,7 @@ def run_task(
     dataset: Dataset | None = None,
     cancelled: Event | None = None,
     on_error: Callable[[str], None] | None = None,
+    show_progress: bool = True,
 ) -> Task:
     global _POOL
     if _POOL is None:
@@ -222,6 +228,7 @@ def run_task(
         dataset=dataset,
         cancelled=cancelled,
         on_error=on_error,
+        show_progress=show_progress,
     )
     _POOL.start(task.worker)
     return task

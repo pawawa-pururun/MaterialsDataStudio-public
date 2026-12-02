@@ -65,8 +65,15 @@ Import synthetic or measured XRD, MPMS and PPMS data in Materials Analysis.
 Use the toolbar to save an MDSS session, export the figure, or transfer the
 active plot into Graph Editor. Edit axis labels and limits in the Inspector,
 perform a Quick Fit, or select a wave or table to edit its cells. Use **Graph Commands** for the shared scientific command engine. Save an
-MDSG document to open it in the existing desktop application. For tools such
-as atom-site editing and XRD phase search, choose **More → Open Existing Desktop Tools**.
+MDSG document to open it in the existing desktop application. In XRD, choose
+**Phase Search–Match**, select an experimental dataset and radiation, then
+detect peaks. Select the peaks to match and specify the reference source and
+filters. Review ranked phases on the diffraction preview and add calculated
+patterns or markers to the analysis. In **Peak Fitting**, select the measured
+dataset and CIF phase, apply the arPLS background, and set the fit range and
+refinement parameters. Compare the observed pattern, fit and residual, then
+export the figure or results. For atom-site editing, choose
+**More → Open Existing Desktop Tools**.
 
 The SwiftUI review build uses the existing Python session and graph codecs,
 analysis routines and figure exports. Apple Silicon with macOS 15 or later is

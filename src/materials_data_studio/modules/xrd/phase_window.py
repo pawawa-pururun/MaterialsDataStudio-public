@@ -86,12 +86,13 @@ class PhaseSearchWindow(QDialog):
             value = freeze(value)
         super().__setattr__(name, value)
 
-    def __init__(self, state: ProjectState, parent: QWidget, *, saved_state: dict[str, Any] | None = None, store: PhaseStore | None = None, refresh_callback=lambda: None, selected_dataset_id: str | None = None):
+    def __init__(self, state: ProjectState, parent: QWidget, *, saved_state: dict[str, Any] | None = None, store: PhaseStore | None = None, refresh_callback=lambda: None, selected_dataset_id: str | None = None, show_progress: bool = True):
         super().__init__(parent)
         self.setWindowTitle("XRD Phase Search–Match")
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
         self.resize(1400, 900)
         self.state, self.refresh_callback = state, refresh_callback
+        self.show_progress = show_progress
         self.service = PhaseSearchService(store or PhaseStore(user_data_directory() / "phase_search"))
         self.engine = ReferenceSearchEngine(self.service)
         self.reference_manager = ReferenceDatabaseManager(self.service.store)
@@ -404,7 +405,7 @@ class PhaseSearchWindow(QDialog):
         button_role(self.cancel_button, "stop")
         self._buttons()
         task = run_task(self, title, lambda: work(self.stop), accept, state=self.state, dataset=dataset, cancelled=self.stop,
-                        on_error=lambda message: self.status.setText(message))
+                        on_error=lambda message: self.status.setText(message), show_progress=self.show_progress)
         task.finished.connect(self._finished)
 
     def _finished(self) -> None:
