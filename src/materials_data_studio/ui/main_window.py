@@ -69,7 +69,8 @@ LOGGER = logging.getLogger(__name__)
 class MainWindow(QMainWindow):
     """Module-independent main application window."""
 
-    def __init__(self, state: ProjectState | None = None, *, defer_initial_module: bool = False) -> None:
+    def __init__(self, state: ProjectState | None = None, *, defer_initial_module: bool = False,
+                 workspace_theme: str | None = None) -> None:
         super().__init__()
         from materials_data_studio.ui.input_wheel_guard import install_input_wheel_guard
         install_input_wheel_guard()
@@ -116,7 +117,10 @@ class MainWindow(QMainWindow):
         settings = create_settings()
         set_active_plot_appearance(load_plot_appearance(settings))
         stored_theme = str(settings.value("appearance/theme", "light"))
-        self.apply_theme(stored_theme)
+        if workspace_theme is None:
+            self.apply_theme(stored_theme)
+        else:
+            self.apply_theme(workspace_theme, persist=False)
         from materials_data_studio.ui.localization import set_language
         set_language(str(settings.value("appearance/language", "en")))
         self._undo_fingerprinter = WorkspaceFingerprinter()
@@ -923,6 +927,22 @@ class MainWindow(QMainWindow):
             datasets, context = snapshot_transfer_context(workspace, dataset_list.datasets())
             blocking_task(widget, "Prepare data waves", lambda: add_checked_dataset_waves(state, datasets, context), allow_cancel=False)
 
+    def igor_transfer_state(self, widget, workspace, plot):
+        from materials_data_studio.plotting.igor_export import graph_export_state_from_plot_spec
+
+        spec = getattr(plot, "_materials_plot_spec", None)
+        if spec is None:
+            raise ValueError("There is no interactive plot to send.")
+        module_name = str(plot.property("materialsIgorModule") or "MDS")
+        state = graph_export_state_from_plot_spec(spec, module_name)
+        self._add_checked_waves(state, widget, workspace)
+        reflection_provider = getattr(widget, "igor_reflection_traces", None)
+        if callable(reflection_provider):
+            reflections = reflection_provider()
+            if isinstance(reflections, list):
+                state.traces.extend(reflections)
+        return state
+
     def send_to_igor(self) -> None:
         """Generate a unique H5XP for the current graph and launch Igor Pro."""
         from materials_data_studio.integrations.igor import (
@@ -930,35 +950,17 @@ class MainWindow(QMainWindow):
             IgorLaunchError,
             IgorTransferService,
         )
-        from materials_data_studio.plotting.igor_export import (
-            graph_export_state_from_plot_spec,
-        )
         from materials_data_studio.plotting.igor_h5xp import IgorExportError
 
         widget, workspace, plot = self._active_interactive_plot()
-        spec = getattr(plot, "_materials_plot_spec", None) if plot is not None else None
-        if spec is None:
+        if getattr(plot, "_materials_plot_spec", None) is None:
             self.statusBar().showMessage("There is no interactive plot to send.", 4000)
             return
-        module = self.active_module()
-        module_name = str(getattr(module, "module_id", "MDS")).upper()
-        workspace_name = type(workspace).__name__.lower()
-        if module_name == "PPMS":
-            if "heatcapacity" in workspace_name or "heat_capacity" in workspace_name:
-                module_name = "HeatCapacity"
-            elif "resistivity" in workspace_name:
-                module_name = "Resistivity"
-        graph_state = graph_export_state_from_plot_spec(spec, module_name)
         try:
-            self._add_checked_waves(graph_state, widget, workspace)
+            graph_state = self.igor_transfer_state(widget, workspace, plot)
         except ValueError as exc:
             show_error(self, "Send to Igor Pro", str(exc))
             return
-        reflection_provider = getattr(widget, "igor_reflection_traces", None)
-        if callable(reflection_provider):
-            reflections = reflection_provider()
-            if isinstance(reflections, list):
-                graph_state.traces.extend(reflections)
         settings = create_settings()
         configured_executable = str(settings.value(IGOR_EXECUTABLE_SETTING, ""))
         try:
@@ -1003,7 +1005,7 @@ class MainWindow(QMainWindow):
         from materials_data_studio.ui.workspace_preferences import show_preferences
         show_preferences(self)
 
-    def apply_theme(self, theme: str) -> None:
+    def apply_theme(self, theme: str, *, persist: bool = True) -> None:
         """Apply a light/dark theme to Qt and embedded plotting scenes."""
         from materials_data_studio.ui.theme import resolve_theme
         normalized = resolve_theme(theme)
@@ -1013,9 +1015,10 @@ class MainWindow(QMainWindow):
             apply_application_theme(application, normalized)
         for action, icon_name in self._quick_actions:
             action.setIcon(toolbar_icon(icon_name, normalized))
-        settings = create_settings()
-        settings.setValue("appearance/theme", theme if theme == "system" else normalized)
-        settings.sync()
+        if persist:
+            settings = create_settings()
+            settings.setValue("appearance/theme", theme if theme == "system" else normalized)
+            settings.sync()
         for module in self.registry.modules():
             widget = getattr(module, "widget", None)
             if widget is not None and hasattr(widget, "apply_theme"):

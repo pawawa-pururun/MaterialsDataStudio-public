@@ -86,12 +86,13 @@ class PhaseSearchWindow(QDialog):
             value = freeze(value)
         super().__setattr__(name, value)
 
-    def __init__(self, state: ProjectState, parent: QWidget, *, saved_state: dict[str, Any] | None = None, store: PhaseStore | None = None, refresh_callback=lambda: None, selected_dataset_id: str | None = None):
+    def __init__(self, state: ProjectState, parent: QWidget, *, saved_state: dict[str, Any] | None = None, store: PhaseStore | None = None, refresh_callback=lambda: None, selected_dataset_id: str | None = None, show_progress: bool = True):
         super().__init__(parent)
         self.setWindowTitle("XRD Phase Search–Match")
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
         self.resize(1400, 900)
         self.state, self.refresh_callback = state, refresh_callback
+        self.show_progress = show_progress
         self.service = PhaseSearchService(store or PhaseStore(user_data_directory() / "phase_search"))
         self.engine = ReferenceSearchEngine(self.service)
         self.reference_manager = ReferenceDatabaseManager(self.service.store)
@@ -404,7 +405,7 @@ class PhaseSearchWindow(QDialog):
         button_role(self.cancel_button, "stop")
         self._buttons()
         task = run_task(self, title, lambda: work(self.stop), accept, state=self.state, dataset=dataset, cancelled=self.stop,
-                        on_error=lambda message: self.status.setText(message))
+                        on_error=lambda message: self.status.setText(message), show_progress=self.show_progress)
         task.finished.connect(self._finished)
 
     def _finished(self) -> None:
@@ -885,17 +886,23 @@ class PhaseSearchWindow(QDialog):
         self.status.setText("Phase annotations added below the measured dataset. Select each child to adjust its style and position.")
         self.changed()
 
-    def open_source(self) -> None:
+    def source_link(self) -> str | None:
         c = self.selected_candidate()
         if c is not None and c.source == "COD" and c.identity.isdigit() and len(c.identity) == 7:
-            QDesktopServices.openUrl(QUrl(f"https://www.crystallography.net/cod/{c.identity}.html"))
+            return f"https://www.crystallography.net/cod/{c.identity}.html"
         elif c is not None and c.source == "Materials Project" and c.identity.startswith("mp-"):
-            QDesktopServices.openUrl(QUrl("https://materialsproject.org/materials/" + c.identity))
+            return "https://materialsproject.org/materials/" + c.identity
+        return None
 
-    def view_cif(self) -> None:
+    def open_source(self) -> None:
+        if url := self.source_link():
+            QDesktopServices.openUrl(QUrl(url))
+
+    def view_cif(self, *, present=None) -> None:
         result = self.selected_result()
         if result is None:
             return
+        display = present or self._show_cif
         if not result.get("cif"):
             candidate = Candidate(**result["candidate"])
             if candidate.source == "Materials Project":
@@ -910,7 +917,7 @@ class PhaseSearchWindow(QDialog):
                         backend.close()
                 def show_mp(text):
                     # Preserve the reference hash; CIF rendering is a separate representation.
-                    self._show_cif({**result, "cif": text})
+                    display({**result, "cif": text})
                 self._job("Read selected MP structure", read_structure, show_mp, dataset=self.dataset())
                 return
             def accept(text):
@@ -918,10 +925,10 @@ class PhaseSearchWindow(QDialog):
                     "cif_provenance": {"source": "COD selected CIF", "content_hash": candidate.content_hash, "retrieved_at": candidate.retrieved_at}}
                 self.results = [updated if row is result else row for row in self.results]
                 self.changed()
-                self._show_cif(updated)
+                display(updated)
             self._job("Fetch selected CIF from COD", lambda stop: self.service.cod.cif(candidate, stop), accept, dataset=self.dataset())
             return
-        self._show_cif(result)
+        display(result)
 
     def _show_cif(self, result) -> None:
         dialog = QDialog(self)

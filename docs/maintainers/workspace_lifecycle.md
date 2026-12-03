@@ -145,3 +145,23 @@ Windows 11の導入版では、タスクバーへピン留めした各タスク�
   recalculations, apart from render work already required to draw the plot.
 - Save compatibility and performance evidence separately from user instructions. Keep
   public screenshots reproducible from shipped demo data or visibly synthetic fixtures.
+
+## SwiftUI review workspace
+
+The Mac review bundle launches SwiftUI and uses the bundled desktop executable
+over stdio for document handling, analysis and rendering. The helper uses offscreen
+Qt for workflows whose plot specifications still come from the analysis modules.
+The existing command-line worker entry points retain their bundle paths.
+
+The interface uses fixed, resizable side panels, a context-specific Inspector and
+a unified toolbar. The scientific preview is rendered on an opaque canvas. Teal
+selection and system symbols carry navigation state, and the zoom controls use the
+system glass material. References
+[Sketch Copenhagen](https://www.sketch.com/blog/a-tour-of-copenhagen/),
+[Sketch on Refero Styles](https://styles.refero.design/style/4caadb3c-3865-4a4d-9e1a-46478ac71078),
+and [Apple's macOS design updates](https://developer.apple.com/videos/play/wwdc2026/289/).
+
+Run `uv run python -m scripts.check_macos_workspace` on Apple Silicon with
+Xcode 26 or later to build and capture populated SwiftUI workspaces. The focused
+workflow uses the macOS 27 runner and retains only PNGs generated from repository
+demo data. Each PNG needs review before inclusion in the public manuals.

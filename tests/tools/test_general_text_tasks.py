@@ -12,7 +12,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QTimer
 from PySide6.QtWidgets import QComboBox, QDialog, QMessageBox, QProgressDialog, QWidget
 from shiboken6 import isValid
 
-from materials_data_studio.tools import graph_wave_dialogs
+from materials_data_studio.tools import graph_wave_dialogs, graph_waves
 from materials_data_studio.tools.graph_actions import import_text
 from materials_data_studio.tools.graph_waves import (
     detect_start,
@@ -134,14 +134,14 @@ def test_text_import_detection_runs_in_worker(qtbot: Any, tmp_path: Path, monkey
     path = tmp_path / "columns.csv"
     path.write_text("Time,Signal\n1,2\n2,3\n", encoding="utf-8")
     gui_thread = get_ident()
-    original = graph_wave_dialogs.detect_start
+    original = graph_waves.detect_start
     calls: list[int] = []
 
     def detect(*args: Any, **kwargs: Any) -> int:
         calls.append(get_ident())
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(graph_wave_dialogs, "detect_start", detect)
+    monkeypatch.setattr(graph_waves, "detect_start", detect)
     dialog = graph_wave_dialogs.TextImportDialog(None, path)
     qtbot.addWidget(dialog)
     assert calls and all(thread != gui_thread for thread in calls)
@@ -187,8 +187,6 @@ def test_large_sparse_quantum_design_file_and_multiline_text(tmp_path: Path) -> 
 
 
 def test_blank_lines_do_not_restart_scan_for_every_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
-    from materials_data_studio.tools import graph_waves
-
     original = graph_waves._numeric
     calls = 0
 

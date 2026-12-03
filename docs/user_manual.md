@@ -141,6 +141,8 @@ Apple Silicon Mac では DMG 内のアプリを Applications にコピーしま�
 通常の解析、グラフ編集、出力と Procedure のソース編集・変換は両方で利用できます。
 Python Procedure の実行は Windows の隔離環境を使います。
 詳しくは [対応環境とビルド手順](cross_platform.md) を参照してください。
+SwiftUIレビュー版の画面構成と設定（⌘,）については
+[Mac版のガイド](cross_platform.md#apple-silicon向けswiftui確認ビルド) を参照してください。
 
 ### 1.2 開発環境から起動する
 

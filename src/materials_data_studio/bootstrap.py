@@ -92,6 +92,15 @@ def main() -> int:
 
         return 0 if prepare_runtime_cache(Path(sys.argv[index + 1]), persistent_cache) else 1
 
+    if sys.argv[1:2] == ["--mds-macos-workspace"]:
+
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+        os.environ.setdefault("OMP_NUM_THREADS", "2")
+        from materials_data_studio.macos_workspace import main as workspace_main
+
+        return workspace_main()
+
     if forward_before_gui():
         return 0
     from materials_data_studio.core.startup_metrics import mark

@@ -1,0 +1,61 @@
+name: SwiftUI workspace check
+
+on:
+  push:
+    branches: [codex/macos-swiftui-workspace]
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Verify a mounted SwiftUI development DMG
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swiftui-workspace-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      UV_PYTHON: '3.12'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: sw_vers && xcodebuild -version && test "$(uname -m)" = arm64
+      - run: uv sync --frozen --extra dev
+      - run: uv run --no-sync pytest -q tests/gui/test_macos_workspace.py
+      - run: uv run --no-sync python -m scripts.check_macos_workspace
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: swiftui-workspace-captures
+          path: .test-tmp/swiftui/*.png
+          include-hidden-files: true
+
+  package:
+    if: inputs.package || contains(github.event.head_commit.message, '[macos-package]')
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      UV_PYTHON: '3.12'
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: sw_vers && xcodebuild -version && test "$(uname -m)" = arm64
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: uv sync --frozen --extra dev
+      - run: uv run --no-sync python -m scripts.build_desktop --swiftui

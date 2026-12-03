@@ -16,7 +16,7 @@ from pathlib import Path
 
 TEXT = {
     "", ".cif", ".csv", ".dat", ".html", ".ipf", ".itx", ".json", ".lock",
-    ".md", ".plist", ".ps1", ".py", ".rs", ".spec", ".svg", ".toml", ".tsv",
+    ".md", ".plist", ".ps1", ".py", ".rs", ".spec", ".strings", ".svg", ".swift", ".toml", ".tsv",
     ".txt", ".xml", ".xy", ".yaml", ".yml",
 }
 ZIP = {".nupkg", ".rasx", ".whl", ".zip"}

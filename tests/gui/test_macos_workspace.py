@@ -1,0 +1,468 @@
+from __future__ import annotations
+
+import base64
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image, ImageChops
+from pymatgen.core import Element
+
+from materials_data_studio.core.recovery import create_recovery_path, save_recovery_snapshot
+from materials_data_studio.core.session import load_session
+from materials_data_studio.macos_workspace import Workspace
+from materials_data_studio.modules.mpms.formula import calculate_molar_mass
+from materials_data_studio.modules.ppms.heat_capacity import fit_low_temperature
+from materials_data_studio.modules.xrd.cif_backend import load_cif
+from materials_data_studio.modules.xrd.peak_fitting.export import export_fit_figure
+from materials_data_studio.modules.xrd.peak_fitting.optimizer import fit_pattern
+from materials_data_studio.modules.xrd.phase_detection import (
+    DOUBLET,
+    DetectionSettings,
+    analyze_peaks,
+)
+from materials_data_studio.modules.xrd.phase_search import experimental_data
+from materials_data_studio.modules.xrd.simulation import display_pattern_data, simulate_cif
+from materials_data_studio.plotting.appearance import load_plot_appearance
+from materials_data_studio.plotting.interactive_export import export_plot_curves, figure_export_spec
+from materials_data_studio.plotting.matplotlib_backend import export_figure
+from materials_data_studio.tools.graph_document import load_graph_document
+from materials_data_studio.tools.graph_export import (
+    GraphicsSettings,
+    data_columns,
+    save_data,
+    save_graphics,
+)
+from materials_data_studio.tools.rasx_converter import convert_rasx_file
+from materials_data_studio.tools.shannon import shannon_radii_for_element
+
+DEMO = Path(__file__).resolve().parents[2] / "docs" / "demo_data"
+
+
+def assert_same_pixels(actual: Path, expected: Path) -> None:
+    with Image.open(actual) as first, Image.open(expected) as second:
+        assert first.size == second.size
+        assert ImageChops.difference(first.convert("RGB"), second.convert("RGB")).getbbox() is None
+
+
+def test_native_graph_text_import_and_exports_match_shared_graph_io(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "graph"})
+    file = tmp_path / "Synthetic example.csv"
+    file.write_text("Index,Signal\n" + "".join(f"{i},{i ** 2}\n" for i in range(6)), encoding="utf8")
+    mapping = workspace.dispatch({"command": "graph_import_open", "path": str(file)})["graphImport"]
+    assert mapping["start"] == 2
+    assert [col["name"] for col in mapping["columns"]] == ["Index", "Signal"]
+    values = {"command": "graph_import_apply", "names": ["axis_x", "signal"], "kinds": ["Number", "Number"]}
+    imported = workspace.dispatch(values)
+    assert not imported.get("graphImport")
+    assert {item["id"] for item in imported["waves"]} == {"root:axis_x", "root:signal"}
+    workspace.dispatch({"command": "graph_import_open", "path": str(file)})
+    with pytest.raises(ValueError, match="already exists"):
+        workspace.dispatch(values)
+    workspace.dispatch({"command": "graph_import_cancel"})
+
+    graph = workspace.dispatch({"command": "graph_command", "source": "Display /N=Example signal vs axis_x"})
+    assert graph["selected"] == "Example"
+    selected = [item["id"] for item in graph["graphExportSeries"]]
+    editor = workspace.editor
+    assert editor is not None
+    actual = tmp_path / "exported.tsv"
+    expected = tmp_path / "expected.tsv"
+    workspace.dispatch({"command": "export", "path": str(actual),
+                        "options": {"series": selected, "displayed": False}})
+    save_data(expected, data_columns(editor.document, "Example", selected, displayed=False), "\t")
+    assert expected.read_bytes() == actual.read_bytes()
+
+    actual_figure = tmp_path / "exported.png"
+    expected_figure = tmp_path / "expected.png"
+    workspace.dispatch({"command": "export", "path": str(actual_figure),
+                        "options": {"customSize": True, "width": 10.16, "height": 7.62,
+                                    "color": False, "dpi": 150}})
+    save_graphics(expected_figure, editor.document, "Example",
+                  GraphicsSettings(format="png", size_inches=(4, 3), dpi=150, color=False))
+    assert_same_pixels(actual_figure, expected_figure)
+
+
+def test_native_preferences_and_export_reuse_shared_appearance(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    before = workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+
+    preferences = workspace.dispatch({"command": "preferences"})["preferences"]
+    assert preferences["theme"] == "system"
+    preferences.update(theme="dark", density="compact", startup="restore")
+    preferences["plot"]["light"]["grid"] = "#A1B2C3"
+    preferences["plot"]["show_axis_labels"] = False
+    after = workspace.dispatch({"command": "preferences_save", "preferences": preferences})
+    assert after["preferences"] == preferences
+    assert after["preview"] != before["preview"]
+    assert load_plot_appearance().light.grid == "#A1B2C3"
+    assert load_plot_appearance().show_axis_labels is False
+    output_after = tmp_path / "after.png"
+    workspace.dispatch({"command": "export", "path": str(output_after),
+                        "options": {"width": 10.0, "height": 8.0, "dpi": 200, "transparent": False}})
+    spec = workspace.analysis_plot()
+    assert spec is not None
+    expected = tmp_path / "expected.png"
+    view_range = workspace.analysis_plot_widget().getViewBox().viewRange()
+    export_figure(expected, figure_export_spec(spec, 10.0, 8.0, 200, False, view_range=view_range),
+                  appearance=load_plot_appearance(), theme="dark")
+    assert_same_pixels(expected, output_after)
+    expected_data = tmp_path / "expected.csv"
+    output_data = tmp_path / "actual.csv"
+    export_plot_curves(expected_data, spec, [0])
+    workspace.dispatch({"command": "export", "path": str(output_data), "options": {"curves": [0]}})
+    assert expected_data.read_bytes() == output_data.read_bytes()
+
+    preferences["plot"]["grid_width"] = -1
+    with pytest.raises(ValueError, match="valid values"):
+        workspace.dispatch({"command": "preferences_save", "preferences": preferences})
+    assert load_plot_appearance().grid_width == after["preferences"]["plot"]["grid_width"]
+
+    session = tmp_path / "Synthetic session.mdss"
+    workspace.dispatch({"command": "save", "path": str(session)})
+    reopened = Workspace()
+    restored = reopened.dispatch({"command": "startup"})
+    assert restored["path"] == str(session)
+    assert restored["density"] == "compact"
+    reset = reopened.dispatch({"command": "preferences_reset"})
+    assert reset["appearance"] == "system"
+    assert reset["preferences"]["startup"] == "welcome"
+    assert load_plot_appearance().show_axis_labels is True
+
+
+def test_analysis_workspace_saves_and_exports_same_figure(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    snapshot = workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    assert str(snapshot["series"][0]) == "xrd_observed"
+    assert base64.b64decode(snapshot["preview"]).startswith(b"\x89PNG")
+    identity = snapshot["items"][0]["id"]
+    workspace.dispatch({"command": "dataset", "id": identity})
+    workspace.dispatch({"command": "xrd_option", "id": "scale", "value": 2.0})
+    analysis = workspace.analysis
+    assert analysis is not None
+    widget = analysis.active_widget()
+    assert widget is not None
+    spec = workspace.analysis_plot()
+    assert spec is not None and spec.curves
+    expected = tmp_path / "qt.png"
+    actual = tmp_path / "swift.png"
+    view_range = workspace.analysis_plot_widget().getViewBox().viewRange()
+    export_figure(expected, figure_export_spec(spec, spec.figure_width_cm, spec.figure_height_cm,
+                                              spec.dpi, spec.transparent, view_range=view_range),
+                  appearance=load_plot_appearance())
+    workspace.dispatch({"command": "export", "path": str(actual)})
+    assert_same_pixels(actual, expected)
+
+    file = tmp_path / "測定 copy.mdss"
+    workspace.dispatch({"command": "save", "path": str(file)})
+    saved = load_session(file)
+    assert saved.datasets[0].metadata["scale"] == 2.0
+    assert len(saved.datasets[0].raw_data["x"]) == len(spec.curves[0].x)
+    workspace.dispatch({"command": "open", "path": str(file)})
+    assert workspace.analysis is not None and workspace.analysis.state.path == file
+
+
+def test_native_phase_search_reuses_detection_and_persists_peaks(qapp, qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    monkeypatch.setattr("materials_data_studio.modules.xrd.phase_window.user_data_directory", lambda: tmp_path)
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    imported = workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    opened = workspace.dispatch({"command": "phase_open", "id": imported["items"][0]["id"]})
+    assert base64.b64decode(opened["phase"]["preview"]).startswith(b"\x89PNG")
+    adapter = workspace.phase
+    assert adapter is not None
+    window = adapter.window
+    assert not window.isVisible() and not window.show_progress
+
+    workspace.dispatch({"command": "phase_detect"})
+    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "phase_poll"})["phase"]["busy"], timeout=30_000)
+    phase = workspace.dispatch({"command": "phase_poll"})["phase"]
+    settings = DetectionSettings(**window.form.detection_values(), doublet=window.form.radiation.currentText() == DOUBLET)
+    expected = analyze_peaks(*experimental_data(window.dataset(), window.form.settings().wavelength), settings)
+    assert phase["canSearch"]
+    assert [{key: value for key, value in peak.items() if key != "id"} for peak in phase["peaks"]] == expected["peaks"]
+    assert phase["previewUnchanged"] and "preview" not in phase
+
+    searches = []
+
+    def search(peaks, query, settings, **sources):
+        searches.append((peaks, query, settings, sources))
+        return [], [], []
+
+    monkeypatch.setattr(window.engine, "search", search)
+    phase = workspace.dispatch({"command": "phase_peak", "row": 0, "included": False})["phase"]
+    assert not phase["peaks"][0]["included"]
+    workspace.dispatch({"command": "phase_choice", "key": "source", "value": "3"})
+    workspace.dispatch({"command": "phase_search"})
+    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "phase_poll"})["phase"]["busy"], timeout=30_000)
+    assert len(searches) == 1
+    peaks, _, _, sources = searches[0]
+    assert not peaks[0]["included"]
+    assert sources["user"] and not sources["mp"] and not sources["cod"]
+
+    assert workspace.dispatch({"command": "phase_close"})["preview"]
+    path = tmp_path / "phase.mdss"
+    workspace.dispatch({"command": "save", "path": str(path)})
+    workspace.dispatch({"command": "open", "path": str(path)})
+    saved = workspace.dispatch({"command": "phase_open"})["phase"]
+    assert saved["peaks"] and not saved["peaks"][0]["included"]
+
+def test_graph_transfer_fit_table_edit_and_export(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    state = workspace.dispatch({"command": "transfer"})
+    editor = workspace.editor
+    assert editor is not None and state["series"]
+    graph = editor.document.graph(state["selected"])
+    assert {"gauss", "lor", "Voigt", "poly:10"} <= set(state["graphFitModels"])
+    command = workspace.dispatch({"command": "graph_command", "source": "Make /D /N=5 SwiftWave"})
+    assert any(wave["name"] == "SwiftWave" for wave in command["waves"])
+    assert all(wave["name"] != "SwiftWave" for wave in workspace.dispatch({"command": "undo"})["waves"])
+    axis = graph.axes[0]
+    workspace.dispatch({"command": "axis", "axis": axis.name, "label": "New axis"})
+    modified_axis = editor.document.graph(graph.name).axes[0]
+    assert modified_axis == replace(axis, label_raw="New axis", limits=None)
+    workspace.dispatch({"command": "undo"})
+    assert editor.document.graph(graph.name) == graph
+    trace = graph.traces[0]
+    workspace.dispatch({"command": "graph_trace", "trace": trace.name, "field": "line_width", "value": 2.0})
+    styled = editor.document.graph(graph.name).traces[0]
+    assert styled == replace(trace, line_width=2.0)
+    workspace.dispatch({"command": "undo"})
+    assert editor.document.graph(graph.name).traces[0] == trace
+    workspace.dispatch({"command": "fit", "trace": graph.traces[0].name, "model": "line"})
+    assert len(editor.document.graph(graph.name).traces) == len(graph.traces) + 1
+
+    wave = editor.document.render_source().waves[0]
+    page = workspace.dispatch({"command": "table", "value": wave.igor_path, "wave": True})["table"]
+    previous = page["rows"][0][0]
+    workspace.dispatch({"command": "cell", "row": 0, "column": 0, "value": "123"})
+    assert editor.document.render_source().waves[0].data[0] == 123
+    assert workspace.dispatch({"command": "undo"})["table"]["rows"][0][0] == previous
+
+    saved = tmp_path / "graph.mdsg"
+    workspace.dispatch({"command": "save", "path": str(saved)})
+    loaded = load_graph_document(saved)
+    assert loaded.graph(graph.name) == editor.document.graph(graph.name)
+    workspace.dispatch({"command": "select", "value": graph.name})
+    expected = tmp_path / "qt-graph.png"
+    actual = tmp_path / "swift-graph.png"
+    save_graphics(expected, loaded, graph.name, GraphicsSettings(format="png"))
+    workspace.dispatch({"command": "export", "path": str(actual)})
+    assert_same_pixels(actual, expected)
+
+
+def test_native_peak_fitting_preserves_shared_result_and_figure(qapp, qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    source = next(DEMO.glob("*.cif"))
+    workspace.dispatch({"command": "import", "path": str(source), "options": {
+        "minimum": 6, "maximum": 95, "wavelength": 1.540598, "radiation": "Custom", "broadened": True, "width": 0.12,
+    }})
+    initial = workspace.dispatch({"command": "peak_fit_open"})["fit"]
+    assert initial["choices"]["phase"]["items"] and initial["parameters"]
+    adapter = workspace.fit
+    assert adapter is not None and not adapter.window.isVisible()
+    workspace.dispatch({"command": "peak_fit_background"})
+    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "peak_fit_poll"})["fit"]["busy"], timeout=30_000)
+    assert workspace.dispatch({"command": "peak_fit_poll"})["fit"]["backgroundReady"]
+    workspace.dispatch({"command": "peak_fit_choose", "key": "intensity_mode", "value": "cif_ratio"})
+    workspace.dispatch({"command": "peak_fit_settings", "numeric": {"le_bail_cycles": 2}})
+    configuration = adapter.window._configuration()
+    expected = fit_pattern(configuration)
+    workspace.dispatch({"command": "peak_fit_run", "confirmed": True})
+    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "peak_fit_poll"})["fit"]["busy"], timeout=45_000)
+    snapshot = workspace.dispatch({"command": "peak_fit_poll"})["fit"]
+    assert snapshot["hasResult"]
+    json.dumps(snapshot, allow_nan=False)
+    fit = adapter.window._result
+    assert fit is not None and fit.statistics == expected.statistics
+    np.testing.assert_array_equal(fit.calculated, expected.calculated)
+    np.testing.assert_array_equal(fit.residual, expected.residual)
+
+    actual_file, expected_file = tmp_path / "native-fit.png", tmp_path / "shared-fit.png"
+    workspace.dispatch({"command": "peak_fit_figure", "path": str(actual_file)})
+    export_fit_figure(expected_file, expected)
+    assert_same_pixels(actual_file, expected_file)
+    data = tmp_path / "fit.csv"
+    workspace.dispatch({"command": "peak_fit_data", "path": str(data)})
+    assert data.is_file() and all(file.is_file() for file in adapter.window.fit_data_companions(data))
+    workspace.dispatch({"command": "peak_fit_close"})
+
+
+def test_native_cif_editor_keeps_original_and_uses_exact_simulation(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    source = next(DEMO.glob("*.cif"))
+    original = source.read_bytes()
+    structure = workspace.dispatch({"command": "import", "path": str(source)})["cifStructure"]
+    cell = structure["cell"]
+    cell["a"] *= 1.01
+    edits = {"cell": cell, "sites": structure["sites"], "spaceGroup": structure["symmetry"]["name"], "settings": structure["settings"]}
+    path = tmp_path / "edited.cif"
+    workspace.dispatch({"command": "cif_edit_save", "path": str(path), **edits})
+    assert original == source.read_bytes() and path.read_bytes() != original
+    applied = workspace.dispatch({"command": "cif_edit_apply", **edits})
+    assert applied["cifStructure"] is None and applied["items"][0]["canEditStructure"]
+    assert workspace.analysis is not None
+    dataset = workspace.analysis.state.datasets[0]
+    settings = structure["settings"]
+    result = simulate_cif(load_cif(path), wavelength_a=settings["wavelength"], radiation=settings["radiation"],
+                          two_theta_range=(settings["minimum"], settings["maximum"]),
+                          fwhm_deg=settings["width"], profile_step_deg=settings["step"])
+    x, y = display_pattern_data(result, settings["radiation"])
+    np.testing.assert_array_equal(dataset.array("x"), x)
+    np.testing.assert_array_equal(dataset.array("intensity"), y)
+    assert dataset.source_bytes == original
+    reopened = workspace.dispatch({"command": "cif_edit_open", "id": dataset.dataset_id})["cifStructure"]
+    assert reopened["cell"]["a"] == cell["a"]
+    restored = workspace.dispatch({"command": "cif_edit_revert"})["cifStructure"]
+    assert restored["cell"]["a"] != cell["a"]
+
+
+def test_native_heat_capacity_fit_reuses_numerics_and_updates_the_plot(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "module", "value": "ppms"})
+    imported = workspace.dispatch({"command": "import", "path": str(DEMO / "ppms_heat_capacity_demo.dat")})
+    workspace.dispatch({"command": "dataset", "id": imported["items"][0]["id"]})
+    assert any(section["id"] == "Low-Temperature Fit" for section in imported["analysisControls"])
+    assert workspace.analysis is not None
+    _, widget, _ = workspace.analysis._active_interactive_plot()
+    dataset = widget.dataset_list.current_dataset()
+    assert dataset is not None
+    segment, _ = widget._current_segment(dataset)
+    indices = segment.indices
+    temperature = widget._data_array(dataset, "temperature_k")[indices]
+    lower, upper = map(float, np.quantile(temperature, (0.05, 0.25)))
+    for key, value in (("low_min", lower), ("low_max", upper), ("low_weighted", False), ("fix_low_gamma", False)):
+        workspace.dispatch({"command": "analysis_setting", "id": key, "value": value})
+    capacity, _ = widget._molar_arrays(dataset)
+    expected = fit_low_temperature(temperature, capacity[indices], minimum_k=widget.low_min.value(),
+                                   maximum_k=widget.low_max.value(),
+                                   atoms_per_formula_unit=float(dataset.metadata.get("atoms_per_formula_unit", 0)) or None)
+    result = workspace.dispatch({"command": "analysis_run", "id": "_run_low_fit"})
+    assert not result["analysisJobBusy"] and result["preview"]
+    np.testing.assert_array_equal(dataset.processed_data["low_t_fit"][indices], expected.fitted_values)
+
+
+def test_native_mpms_worker_returns_curie_weiss_result(qapp, qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "module", "value": "mpms"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "mpms_mt_demo.dc.dat")})
+    assert workspace.analysis is not None
+    widget = workspace.analysis.active_widget()
+    dataset = widget.dataset_list.current_dataset()
+    assert dataset is not None
+    workspace.dispatch({"command": "analysis_run", "id": "_apply_sample_information"})
+    workspace.dispatch({"command": "analysis_run", "id": "_run_fit"})
+    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "analysis_poll"})["analysisJobBusy"], timeout=30_000)
+    assert "curie_weiss_fit" in dataset.analysis_results
+    result = workspace.dispatch({"command": "analysis_poll"})
+    section = next(value for value in result["analysisControls"] if value["id"] == "M–T / Curie–Weiss")
+    assert section["results"] == [widget.fit_result.toPlainText()]
+    residual = workspace.dispatch({"command": "analysis_view", "value": "residual"})
+    assert residual["hasResidual"] and residual["analysisView"] == "residual"
+    assert workspace.analysis_plot() is widget.residual_plot._materials_plot_spec
+
+
+def test_native_desktop_utilities_reuse_the_shared_services(qapp, tmp_path):
+    workspace = Workspace()
+    element = Element.from_Z(26).symbol
+    utility = workspace.dispatch({"command": "utility_molar", "formula": element})["utility"]
+    assert utility["molarMass"] == calculate_molar_mass(element)
+    radii = workspace.dispatch({"command": "utility_radii", "symbol": element})["utility"]["radii"]
+    assert [row["ionic_radius_a"] for row in radii] == [row.ionic_radius_a for row in shannon_radii_for_element(element)]
+    expected_dir = tmp_path / "reference"
+    expected_dir.mkdir()
+    source = DEMO / "xrd_rasx_demo.rasx"
+    expected = convert_rasx_file(source, output_format="xy", output_directory=expected_dir)
+    result = workspace.dispatch({"command": "utility_rasx", "paths": [str(source), str(tmp_path / "missing.rasx")],
+                                 "format": "xy", "directory": str(tmp_path)})["utility"]["conversions"]
+    assert result[0]["points"] == expected.point_count
+    assert Path(result[0]["destination"]).read_bytes() == expected.destination.read_bytes()
+    assert result[1]["error"]
+
+
+def test_native_workbench_previews_and_applies_the_same_recipe(qapp, qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    from materials_data_studio.core.analysis_workflows import run_recipe
+
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    workbook = workspace.dispatch({"command": "workbench_open"})["workbench"]
+    assert len(workbook["selected"]) == 1 and workspace.analysis is not None
+    dataset = workspace.analysis.state.datasets[0]
+    recipe = {"format": "mds-analysis-recipe", "version": 1, "module": "xrd", "name": "Profile settings",
+              "steps": [{"operation": "settings", "parameters": {"scale": 2.0}}]}
+    pending = workspace.dispatch({"command": "workbench_preview", "recipe": json.dumps(recipe)})["workbench"]
+    displayed = [pending]
+
+    def finished():
+        displayed.append(workspace.dispatch({"command": "workbench_poll"})["workbench"])
+        return not displayed[-1]["busy"]
+
+    qtbot.waitUntil(finished, timeout=20_000)
+    assert any(base64.b64decode(reply["preview"]).startswith(b"\x89PNG") for reply in displayed if "preview" in reply)
+    expected = run_recipe(dataset, recipe)
+    assert dataset.metadata["scale"] != expected.metadata["scale"]
+    workspace.dispatch({"command": "workbench_apply", "recipe": json.dumps(recipe)})
+    qtbot.waitUntil(finished, timeout=20_000)
+    assert dataset.metadata["scale"] == expected.metadata["scale"]
+    from materials_data_studio.core.sample_registry import SAMPLE_FIELDS
+
+    sample = dict.fromkeys(SAMPLE_FIELDS, "")
+    sample["id"] = "Example sample"
+    workspace.dispatch({"command": "workbench_save_samples", "samples": [sample], "sample": sample["id"]})
+    assert dataset.metadata["sample_id"] == sample["id"] and dataset.metadata["scale"] == expected.metadata["scale"]
+    assert workspace.dispatch({"command": "workbench_close"})["preview"]
+
+
+def test_native_recovery_keeps_source_and_reopens_an_unsaved_copy(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    assert workspace.analysis is not None
+    recovery = create_recovery_path(process_id=2**31 - 1)
+    save_recovery_snapshot(workspace.analysis.state, recovery)
+    workspace.dispatch({"command": "welcome"})
+    candidates = workspace.dispatch({"command": "recovery_list"})["recovery"]
+    assert [entry["id"] for entry in candidates] == [str(recovery)]
+    recovered = workspace.dispatch({"command": "recovery_restore", "id": str(recovery)})
+    assert recovered["kind"] == "analysis" and recovered["path"] is None
+    assert recovered["hasUnsaved"] and recovery.is_file()
+    workspace.dispatch({"command": "transfer"})
+    workspace.dispatch({"command": "graph_command", "source": "Make /D /N=3 ScratchWave"})
+    workspace.dispatch({"command": "autosave"})
+    graph_copy = workspace.graph_recovery_path
+    assert graph_copy is not None and graph_copy.is_file()
+    assert load_graph_document(graph_copy).render_source().wave("root:ScratchWave") is not None

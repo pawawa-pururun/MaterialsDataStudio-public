@@ -1,0 +1,87 @@
+"""Launch and capture native Mac workspaces with repository-owned synthetic data."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from PIL import Image
+from scripts.build_macos_workspace import ROOT, build_macos_workspace
+
+
+def check(work: Path) -> None:
+    work.mkdir(parents=True, exist_ok=True)
+    env = {
+        **os.environ,
+        "MDS_SETTINGS_DIRECTORY": str(work / "settings"),
+        "MDS_RECOVERY_DIRECTORY": str(work / "recovery"),
+        "MPLCONFIGDIR": str(work / "matplotlib"),
+        "MDS_SWIFTUI_PYTHON": sys.executable,
+    }
+    session = work / "Synthetic diffraction.mdss"
+    graph = work / "Synthetic diffraction.mdsg"
+    magnetization = work / "Synthetic magnetization.mdss"
+    heat = work / "Synthetic heat capacity.mdss"
+    waves = work / "Synthetic waves.csv"
+    waves.write_text("Index,Signal\n" + "".join(f"{i},{i * i}\n" for i in range(12)), encoding="utf8")
+    actions = [
+        {"command": "analysis"},
+        {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "xrd_observed.xy")},
+        {"command": "save", "path": str(session)},
+        {"command": "transfer"},
+        {"command": "save", "path": str(graph)},
+        {"command": "analysis"},
+        {"command": "module", "value": "mpms"},
+        {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "mpms_mt_demo.dc.dat")},
+        {"command": "save", "path": str(magnetization)},
+        {"command": "analysis"},
+        {"command": "module", "value": "ppms"},
+        {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "ppms_heat_capacity_demo.dat")},
+        {"command": "save", "path": str(heat)},
+    ]
+    result = subprocess.run(
+        [sys.executable, "-m", "materials_data_studio", "--mds-macos-workspace"],
+        env=env, input="".join(json.dumps(action) + "\n" for action in actions),
+        text=True, stdout=subprocess.PIPE, timeout=150, check=True,
+    )
+    replies = [json.loads(line) for line in result.stdout.splitlines()]
+    if len(replies) != len(actions) or any("error" in reply for reply in replies):
+        raise RuntimeError(f"Failed to build synthetic documents: {[r.get('error') for r in replies]}")
+    executable = build_macos_workspace(work / "Materials Data Studio.app", debug=True)
+    for name, doc, dark, tool in (
+        ("analysis-light", session, False, ""), ("analysis-dark", session, True, ""),
+        ("graph-light", graph, False, ""), ("graph-dark", graph, True, ""),
+        ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
+        ("mpms-light", magnetization, False, ""), ("heat-capacity-dark", heat, True, ""),
+        ("analysis-workbench", session, True, "workbench_open"),
+        ("recovery-center", session, False, "recovery_list"),
+        ("settings", session, False, "preferences"),
+        ("graph-import", graph, True, "graph_import_open"),
+    ):
+        capture = work / f"{name}.png"
+        capture.unlink(missing_ok=True)
+        start = time.monotonic()
+        subprocess.run(
+            [str(executable)], check=True, timeout=90, cwd=ROOT,
+            env={**env, "MDS_SWIFTUI_TEST_DOCUMENT": str(doc),
+                 "MDS_SWIFTUI_TEST_CAPTURE": str(capture), "MDS_SWIFTUI_TEST_DARK": str(int(dark)),
+                 "MDS_SWIFTUI_TEST_TOOL": tool, "MDS_SWIFTUI_TEST_WAVES": str(waves)},
+        )
+        with Image.open(capture) as image:
+            minimum_width, minimum_height = {
+                "recovery_list": (760, 420), "preferences": (600, 500),
+            }.get(tool, (800 if tool else 820, 520))
+            if image.width < minimum_width or image.height < minimum_height or len(image.convert("RGB").getcolors(128) or []) == 1:
+                raise RuntimeError(f"Invalid or blank native workspace capture: {name}")
+        print(f"{name} rendered in {time.monotonic() - start:.2f} seconds", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, default=ROOT / ".test-tmp" / "swiftui")
+    check(parser.parse_args().work.resolve())

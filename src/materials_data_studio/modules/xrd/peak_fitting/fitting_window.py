@@ -165,13 +165,15 @@ class XrdPeakFittingWindow(QMainWindow):
         self,
         state: ProjectState,
         *,
-        apply_callback: Callable[[str, PeakFitResult, set[str]], None],
+        apply_callback: Callable[[str, PeakFitResult, set[str]], object],
         saved_state: dict[str, Any] | None = None,
         theme: str = "light",
         parent: QWidget | None = None,
+        show_progress: bool = True,
     ) -> None:
         super().__init__(parent)
         self.state = state
+        self.show_progress = show_progress
         self._restoring = True
         self.apply_callback = apply_callback
         self._background_ready = False
@@ -573,7 +575,7 @@ class XrdPeakFittingWindow(QMainWindow):
             self._refresh_plots()
         task = run_task(self, "Apply arPLS Background", lambda: arpls_background(dataset.array("intensity"), **options, cancel_event=cancelled),
                         complete, state=self.state, dataset=dataset, cancelled=cancelled,
-                        on_error=self.background_status.setText)
+                        on_error=self.background_status.setText, show_progress=self.show_progress)
         task.finished.connect(self._background_finished)
 
     def _background_finished(self) -> None:
@@ -709,13 +711,14 @@ class XrdPeakFittingWindow(QMainWindow):
     def _confirm_clear_result(self) -> bool:
         if self._result is None:
             return True
-        response = QMessageBox.question(
-            self,
-            "Clear Incompatible Fit",
-            "Changing the selected dataset or phase clears the current fit result. Continue?",
-        )
-        if response != QMessageBox.StandardButton.Yes:
-            return False
+        if self.show_progress:
+            response = QMessageBox.question(
+                self,
+                "Clear Incompatible Fit",
+                "Changing the selected dataset or phase clears the current fit result. Continue?",
+            )
+            if response != QMessageBox.StandardButton.Yes:
+                return False
         self._result = None
         self._set_result_actions(False)
         return True
@@ -1084,7 +1087,7 @@ class XrdPeakFittingWindow(QMainWindow):
         else:
             self._run_fit()
 
-    def _run_fit(self) -> None:
+    def _run_fit(self, *, confirm: Callable[[list[str]], bool] | None = None) -> None:
         if not self._background_ready or self._background_busy:
             self.background_status.setText("Step 1: apply arPLS background before opening Step 2.")
             return
@@ -1099,14 +1102,14 @@ class XrdPeakFittingWindow(QMainWindow):
             )
             warnings = correlation_safeguards(configuration, len(groups))
             if warnings:
-                response = QMessageBox.question(
-                    self,
-                    "Parameter Correlation Warning",
-                    "\n\n".join(warnings) + "\n\nProceed with the fit?",
-                )
-                if response != QMessageBox.StandardButton.Yes:
+                proceed = confirm(warnings) if confirm else QMessageBox.question(
+                    self, "Parameter Correlation Warning", "\n\n".join(warnings) + "\n\nProceed with the fit?",
+                ) == QMessageBox.StandardButton.Yes
+                if not proceed:
                     return
         except Exception as exc:
+            if not self.show_progress:
+                raise
             show_error(self, "Peak Fitting", str(exc))
             return
         self._pending_fit_state = self.serialize_state()
@@ -1224,7 +1227,8 @@ class XrdPeakFittingWindow(QMainWindow):
         LOGGER.error("Peak fitting failed: %s\n%s", message, traceback_text)
         set_feedback(self.progress_label, "Fit failed", "error")
         self.status.setPlainText(f"Fit failed: {message}")
-        show_error(self, "Peak Fitting Error", message)
+        if self.show_progress:
+            show_error(self, "Peak Fitting Error", message)
 
     def _set_fitting(self, fitting: bool) -> None:
         self.run_button.setText("Stop Fit" if fitting else "Run Fit")
@@ -1600,13 +1604,17 @@ class XrdPeakFittingWindow(QMainWindow):
         dialog = ApplyPeakFitDialog(self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        self.apply_callback(
-            str(self.phase_combo.currentData()), self._result, dialog.selected()
-        )
+        self.apply_result(dialog.selected())
+
+    def apply_result(self, selected: set[str]) -> object:
+        if self._result is None:
+            return None
+        task = self.apply_callback(str(self.phase_combo.currentData()), self._result, selected)
         self.status.appendPlainText(
             "\nSelected fitted values were applied to the in-memory simulation. "
             "Use Save CIF As for a permanent structure file."
         )
+        return task
 
     def _save_fit_data(self) -> None:
         if self._result is None:
@@ -1620,11 +1628,7 @@ class XrdPeakFittingWindow(QMainWindow):
         if not name:
             return
         path = Path(name)
-        companions = [
-            path.with_name(f"{path.stem}_parameters{path.suffix}"),
-            path.with_name(f"{path.stem}_reflections{path.suffix}"),
-            path.with_name(f"{path.stem}_analysis_log.txt"),
-        ]
+        companions = self.fit_data_companions(path)
         existing = [candidate.name for candidate in companions if candidate.exists()]
         if existing:
             response = QMessageBox.question(
@@ -1636,6 +1640,20 @@ class XrdPeakFittingWindow(QMainWindow):
             )
             if response != QMessageBox.StandardButton.Yes:
                 return
+        try:
+            self.save_fit_data(path)
+        except Exception as exc:
+            show_error(self, "Peak Fit Export", str(exc))
+
+    @staticmethod
+    def fit_data_companions(path: Path) -> list[Path]:
+        return [path.with_name(f"{path.stem}_parameters{path.suffix}"),
+                path.with_name(f"{path.stem}_reflections{path.suffix}"),
+                path.with_name(f"{path.stem}_analysis_log.txt")]
+
+    def save_fit_data(self, path: Path) -> None:
+        if self._result is None:
+            return
         context = self._analysis_context()
         metadata = [
             "CIF-constrained whole-pattern peak fitting",
@@ -1643,12 +1661,9 @@ class XrdPeakFittingWindow(QMainWindow):
             f"Source CIF: {context['source_cif']}",
             "Residual definition: observed - calculated",
         ]
-        try:
-            export_fit_data(path, self._result, metadata=metadata)
-            export_analysis_log(companions[-1], self._result, context=context)
-            self.status.appendPlainText(f"\nSaved fit data to {path}.")
-        except Exception as exc:
-            show_error(self, "Peak Fit Export", str(exc))
+        export_fit_data(path, self._result, metadata=metadata)
+        export_analysis_log(self.fit_data_companions(path)[-1], self._result, context=context)
+        self.status.appendPlainText(f"\nSaved fit data to {path}.")
 
     def _analysis_context(self) -> dict[str, Any]:
         dataset, phase = self._dataset(), self._phase()

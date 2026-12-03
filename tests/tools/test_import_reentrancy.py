@@ -14,7 +14,7 @@ from PySide6.QtCore import QMimeData, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QDropEvent
 from PySide6.QtWidgets import QDialog, QWidget
 
-from materials_data_studio.tools import graph_wave_dialogs, graph_window
+from materials_data_studio.tools import graph_wave_dialogs, graph_waves, graph_window
 from materials_data_studio.tools.graph_waves import read_text, text_rows
 from materials_data_studio.ui import tasks
 
@@ -163,7 +163,7 @@ def test_delimiter_change_during_real_worker_never_commits_stale_rows(
     dialog = graph_wave_dialogs.TextImportDialog(None, path)
     qtbot.addWidget(dialog)
     qtbot.waitUntil(lambda: bool(dialog.rows), timeout=5000)
-    original = graph_wave_dialogs.text_rows
+    original = graph_waves.text_rows
     first_started = Event()
     release = Event()
 
@@ -173,7 +173,7 @@ def test_delimiter_change_during_real_worker_never_commits_stale_rows(
             assert release.wait(2)
         return original(source, delimiter, **kwargs)
 
-    monkeypatch.setattr(graph_wave_dialogs, "text_rows", delayed_parse)
+    monkeypatch.setattr(graph_waves, "text_rows", delayed_parse)
     QTimer.singleShot(10, lambda: dialog.delimiter.setCurrentText("Comma"))
     QTimer.singleShot(30, release.set)
     dialog.delimiter.setCurrentText("Tab")

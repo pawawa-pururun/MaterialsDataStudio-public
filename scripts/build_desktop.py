@@ -63,6 +63,24 @@ def run_smoke_tests(executable: Path, work: Path) -> None:
             raise RuntimeError(f"Frozen application {mode} smoke report is not successful: {report}")
 
 
+def check_swiftui_worker(executable: Path, work: Path) -> None:
+    """Verify that the bundled SwiftUI app can use its own scientific worker."""
+    private = work / "swiftui-worker"
+    env = {**os.environ, "MDS_SETTINGS_DIRECTORY": str(private / "settings"),
+           "MDS_RECOVERY_DIRECTORY": str(private / "recovery"), "MPLCONFIGDIR": str(private / "matplotlib"),
+           "MDS_MATPLOTLIB_CACHE_DIRECTORY": str(private / "matplotlib")}
+    commands = ({"command": "refresh"}, {"command": "analysis"},
+                {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "xrd_observed.xy")},
+                {"command": "transfer"})
+    result = subprocess.run([str(executable), "--mds-macos-workspace"], cwd=ROOT, env=env, text=True,
+                            input="".join(json.dumps(command) + "\n" for command in commands),
+                            stdout=subprocess.PIPE, check=True, timeout=120)
+    states = [json.loads(line).get("workspace", {}) for line in result.stdout.splitlines()]
+    if ([state.get("kind") for state in states] != ["welcome", "analysis", "analysis", "graph"]
+            or any(not state.get("preview") for state in states[2:])):
+        raise RuntimeError("The bundled SwiftUI scientific worker could not render both workspaces.")
+
+
 def prepare_user_cache(executable: Path, work: Path) -> bool:
     """Warm this build machine's real user cache without starting the GUI."""
     report = work / "user-cache-preparation.txt"
@@ -83,7 +101,7 @@ def prepare_user_cache(executable: Path, work: Path) -> bool:
 
 
 def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool, version: str,
-                       repository: str | None = None) -> None:
+                       repository: str | None = None, swiftui: bool = False) -> None:
     """Exercise the final image and capture its mounted contents for local review."""
     from materials_data_studio.integrations.macos_release import (
         EXECUTABLE,
@@ -105,6 +123,12 @@ def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool
                 raise ValueError("The macOS disk image contains a different release")
             if repository is not None and bundle_info(app).get(UPDATE_REPOSITORY_KEY) != repository:
                 raise ValueError("The macOS disk image contains a different update repository")
+            if swiftui:
+                from scripts.build_macos_workspace import NATIVE_EXECUTABLE
+
+                if bundle_info(app).get("CFBundleExecutable") != NATIVE_EXECUTABLE:
+                    raise ValueError("The disk image does not launch the native SwiftUI workspace")
+                check_swiftui_worker(app / EXECUTABLE, work)
             run_smoke_tests(app / EXECUTABLE, work)
             worker = subprocess.run([str(app / EXECUTABLE), "--mds-update-worker", "check"],
                                     capture_output=True, text=True, check=True, timeout=30)
@@ -118,12 +142,16 @@ def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool
 
 
 def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache: bool = True,
-          macos_audit: bool = False, macos_dev_version: str = "") -> Path:
+          macos_audit: bool = False, macos_dev_version: str = "", swiftui: bool = False) -> Path:
     from materials_data_studio.version import __version__
 
     machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
     targets = json.loads((ROOT / "packaging/desktop_targets.json").read_text(encoding="utf-8"))
     target = next((t for t in targets if t["platform"] == sys.platform and t["machine"] == machine), None)
+    if swiftui and sys.platform != "darwin":
+        raise ValueError("The SwiftUI workspace can only be built on macOS")
+    if swiftui and macos_audit:
+        raise ValueError("SwiftUI review builds are separate from audited release builds")
     if target is None:
         raise ValueError(f"No desktop target for {sys.platform}/{machine}; use build_windows.ps1 on Windows.")
     version = __version__
@@ -169,11 +197,14 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
     )
     folder = dist / ("Materials Data Studio.app" if sys.platform == "darwin" else "MaterialsDataStudio")
     executable = folder / ("Contents/MacOS/MaterialsDataStudio" if sys.platform == "darwin" else "MaterialsDataStudio")
-    artifact = output / f"MaterialsDataStudio-v{version}-{target['suffix']}"
+    marker = "-swiftui" if swiftui else ""
+    artifact = output / f"MaterialsDataStudio-v{version}{marker}-{target['suffix']}"
     if sys.platform == "darwin":
         identity = os.environ.get("MDS_MAC_SIGN_IDENTITY", "")
         if notary_profile and not identity:
             raise ValueError("Notarization requires MDS_MAC_SIGN_IDENTITY")
+        if swiftui:
+            run([sys.executable, "-m", "scripts.build_macos_workspace", str(folder)])
         if identity:
             run(["codesign", "--verify", "--deep", "--strict", str(folder)])
         notary_options = ["--keychain-profile", notary_profile, "--wait"]
@@ -196,7 +227,8 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
             run(["xcrun", "notarytool", "submit", str(artifact), *notary_options], timeout=1800)
             run(["xcrun", "stapler", "staple", str(artifact)])
             run(["xcrun", "stapler", "validate", str(artifact)])
-        verify_macos_image(artifact, folder.name, work, audit=macos_audit, version=version, repository=repository)
+        verify_macos_image(artifact, folder.name, work, audit=macos_audit, version=version,
+                           repository=repository, swiftui=swiftui)
     else:
         run_smoke_tests(executable, work)
         (folder / "INSTALL.txt").write_text(
@@ -231,13 +263,14 @@ def main() -> None:
     parser.add_argument("--work", type=Path, default=ROOT / ".test-tmp/desktop-build")
     parser.add_argument("--notary-profile", default=os.environ.get("MDS_MAC_NOTARY_PROFILE", ""))
     parser.add_argument("--macos-dev-version", default="", help="Build macOS development version X.Y.Z-dev.N")
+    parser.add_argument("--swiftui", action="store_true", help="Build the native Mac review workspace")
     parser.add_argument("--macos-audit", action="store_true", help="Save the mounted DMG contents for release auditing")
     parser.add_argument("--prepare-user-cache", action=argparse.BooleanOptionalAction,
                         default=not bool(os.environ.get("CI")),
                         help="Prepare this machine's user font cache (default: local builds only)")
     args = parser.parse_args()
     build(args.output, args.work, notary_profile=args.notary_profile, warm_user_cache=args.prepare_user_cache,
-          macos_audit=args.macos_audit, macos_dev_version=args.macos_dev_version)
+          macos_audit=args.macos_audit, macos_dev_version=args.macos_dev_version, swiftui=args.swiftui)
 
 
 if __name__ == "__main__":

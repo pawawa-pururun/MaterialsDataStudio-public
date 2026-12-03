@@ -36,6 +36,9 @@ def main() -> None:
         raise SystemExit(f"Install the pinned toolchain: {install}")
     rustc = Path(found.stdout.strip()).resolve()
     toolchain = rustc.parents[1]
+    # Rust 1.95's Mach-O strip step can misalign the string table. dyld on
+    # macOS 27 rejects that layout (rust-lang/rust#157750, llvm/llvm-project#203678).
+    strip = "none" if sys.platform == "darwin" else "debuginfo"
     linker_options: list[str] = []
     if sys.platform == "win32":
         linker = toolchain / f"lib/rustlib/{triplet}/bin/rust-lld.exe"
@@ -54,9 +57,13 @@ def main() -> None:
         output = Path(directory) / filename
         subprocess.run([
             str(rustc), "--target", triplet, "--crate-type", "cdylib", "-O", "-C", "panic=abort",
-            *linker_options, "-C", "strip=debuginfo", "--remap-path-prefix", f"{ROOT}=.",
+            *linker_options, "-C", f"strip={strip}", "--remap-path-prefix", f"{ROOT}=.",
             "-o", str(output), str(XRD / "native_xrd.rs"),
         ], cwd=ROOT, check=True)
+        if sys.platform == "darwin":
+            from ctypes import CDLL
+
+            CDLL(str(output))
         output.replace(XRD / filename)
 
 

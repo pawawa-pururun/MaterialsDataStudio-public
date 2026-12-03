@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 import copy
-import csv
 import json
-import math
-import os
-import tempfile
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -40,14 +36,15 @@ from PySide6.QtWidgets import (
 
 from materials_data_studio.core.analysis_workflows import (
     capture_recipe,
+    comparison_plot,
     read_recipe,
     result_rows,
     run_recipe,
     validate_recipe,
     write_json_atomic,
+    write_result_rows,
 )
-from materials_data_studio.core.models import ModuleType
-from materials_data_studio.core.processing import invalidate_results
+from materials_data_studio.core.sample_registry import SAMPLE_FIELDS, apply_registry, parse_registry
 from materials_data_studio.ui.action_layout import button_role, set_result_table_density
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.localization import tr
@@ -191,44 +188,17 @@ class AnalysisWorkbench(QDialog):
         filename, _ = QFileDialog.getSaveFileName(self, "Export analysis results", "analysis-results.csv", "CSV (*.csv)")
         if filename:
             rows = copy.deepcopy(self.rows)
-            headers = list(RESULT_COLUMNS)
-            def save():
-                path = Path(filename)
-                descriptor, temporary = tempfile.mkstemp(prefix=".mds-results-", suffix=".csv", dir=path.parent)
-                try:
-                    with os.fdopen(descriptor, "w", encoding="utf-8-sig", newline="") as stream:
-                        writer = csv.DictWriter(stream, fieldnames=headers)
-                        writer.writeheader()
-                        writer.writerows(rows)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    os.replace(temporary, path)
-                finally:
-                    Path(temporary).unlink(missing_ok=True)
             try:
-                blocking_task(self, "Export analysis results", save, allow_cancel=False)
+                blocking_task(self, "Export analysis results", lambda: write_result_rows(Path(filename), rows), allow_cancel=False)
             except Exception as exc:
                 QMessageBox.warning(self, "Export analysis results", str(exc))
 
     def compare(self):
-        import numpy as np
-
-        from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
         from materials_data_studio.tools.graph_workflows import from_plot_spec
         try:
             method, parameter = self.parameter.currentText().split(" / ", 1)
             field = self.condition.currentText()
-            pairs = []
-            for dataset in self.selected():
-                candidates = [row for row in result_rows([dataset]) if row["method"] == method and row["parameter"] == parameter]
-                conditions = {**dataset.metadata, **dataset.metadata.get("measurement_conditions", {})}
-                if candidates and field in conditions:
-                    pairs.append((float(conditions[field]), float(candidates[0]["value"])))
-            if not pairs:
-                raise ValueError("No matching finite parameter/condition pairs. Add scalar measurement conditions in Sample Registry first.")
-            pairs.sort()
-            x, y = np.array(pairs, dtype=float).T
-            doc = from_plot_spec(PlotSpec(field, parameter, [CurveSpec(x, y, method)]))
+            doc = from_plot_spec(comparison_plot(self.selected(), method, parameter, field))
             self.owner.open_native_graph(doc)
         except Exception as exc:
             QMessageBox.warning(self, "Parameter comparison", str(exc))
@@ -556,56 +526,15 @@ class AnalysisWorkbench(QDialog):
             self.samples.setItem(row, col, QTableWidgetItem(str(value)))
 
     def apply_sample(self):
-        from materials_data_studio.modules.mpms.formula import calculate_molar_mass
         try:
-            registry = {}
-            for row in range(self.samples.rowCount()):
-                values = [item.text().strip() if (item := self.samples.item(row, col)) is not None else "" for col in range(8)]
-                sample_id = values[0]
-                if not sample_id or sample_id in registry:
-                    raise ValueError("Sample IDs must be nonempty and unique")
-                sample = {"formula": values[1], "notes": values[6], "conditions": json.loads(values[7] or "{}")}
-                if not isinstance(sample["conditions"], dict) or any(not isinstance(v, (str, int, float, bool)) for v in sample["conditions"].values()):
-                    raise ValueError("Conditions must be a JSON object of scalar values")
-                if any(isinstance(v, (int, float)) and not math.isfinite(v) for v in sample["conditions"].values()):
-                    raise ValueError("Numeric conditions must be finite")
-                for key, text in zip(("mass_mg", "width_mm", "thickness_mm", "contact_length_mm"), values[2:6], strict=True):
-                    if text:
-                        number = float(text)
-                        if not math.isfinite(number) or number <= 0:
-                            raise ValueError("Mass and dimensions must be positive")
-                        sample[key] = number
-                if values[1]:
-                    sample["molar_mass_g_mol"] = calculate_molar_mass(values[1])
-                registry[sample_id] = sample
+            rows = [{key: item.text() if (item := self.samples.item(row, column)) is not None else ""
+                     for column, key in enumerate(SAMPLE_FIELDS)} for row in range(self.samples.rowCount())]
+            registry = parse_registry(rows)
             current = self.samples.currentRow()
             selected_item = self.samples.item(current, 0) if current >= 0 else None
             selected_id = selected_item.text().strip() if selected_item is not None else None
             self.owner.undo_history.checkpoint(force=True)
-            self.state.axis_settings["sample_registry"] = registry
-            if selected_id:
-                sample = registry[selected_id]
-                for dataset in self.selected():
-                    dataset.metadata["sample_id"] = selected_id
-                    dataset.metadata["sample_defaults"] = copy.deepcopy(sample)
-                    dataset.metadata["measurement_conditions"] = copy.deepcopy(sample["conditions"])
-                    if self.override_sample.isChecked():
-                        invalidate_results(dataset, "Sample defaults explicitly applied")
-                        for key in ("formula", "molar_mass_g_mol"):
-                            if key in sample:
-                                dataset.metadata[key] = sample[key]
-                        if "mass_mg" in sample:
-                            dataset.metadata.update(sample_mass_mg=sample["mass_mg"], sample_weight_mg=sample["mass_mg"])
-                            if sample.get("molar_mass_g_mol"):
-                                dataset.metadata["sample_moles"] = sample["mass_mg"] * 1e-3 / sample["molar_mass_g_mol"]
-                        for setting in dataset.metadata.get("bridge_settings", {}).values():
-                            for source_key, target_key in (("width_mm", "width_cm"), ("thickness_mm", "thickness_cm"), ("contact_length_mm", "length_cm")):
-                                if source_key in sample:
-                                    setting[target_key] = sample[source_key] / 10
-                        if dataset.module_type == ModuleType.MPMS or dataset.metadata.get("ppms_kind") == "heat_capacity":
-                            from materials_data_studio.core.measurement_branches import share_sample
-                            share_sample(self.state, dataset)
-            self.state.modified = True
+            apply_registry(self.state, self.selected(), registry, selected_id, override=self.override_sample.isChecked())
             self.owner.refresh_analysis_modules()
             self.refresh_results()
         except Exception as exc:

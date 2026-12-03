@@ -1,0 +1,233 @@
+import AppKit
+import SwiftUI
+
+struct CifStructureEditor: View {
+    @ObservedObject var model: WorkspaceModel
+    @State private var section = "cell"
+    @State private var cell: [String: Double]
+    @State private var group: String
+    @State private var changed = "a"
+    @State private var sites: [CifSiteDraft]
+    @State private var settings: CifSimulationSettings
+    @State private var broadened: Bool
+    @State private var width: Double
+
+    init(structure: CifStructure, model: WorkspaceModel) {
+        self.model = model
+        _cell = State(initialValue: structure.cell)
+        _group = State(initialValue: structure.symmetry.name)
+        _sites = State(initialValue: structure.sites.map(CifSiteDraft.init))
+        _settings = State(initialValue: structure.settings)
+        _broadened = State(initialValue: structure.settings.width != nil)
+        _width = State(initialValue: structure.settings.width ?? 0.15)
+    }
+
+    var body: some View {
+        if let structure = model.workspace.cifStructure {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Label("CIF Structure", systemImage: "cube.transparent")
+                        .font(.headline)
+                    Spacer()
+                    Text(structure.name).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .padding(14)
+                .background(.bar)
+                Divider()
+                HSplitView {
+                    List(selection: $section) {
+                        Label("Unit Cell", systemImage: "cube").tag("cell")
+                        Label("Atom Sites", systemImage: "point.3.connected.trianglepath.dotted").tag("sites")
+                        Label("Simulation", systemImage: "waveform.path.ecg").tag("simulation")
+                    }
+                    .listStyle(.sidebar)
+                    .frame(minWidth: 155, idealWidth: 172, maxWidth: 210)
+                    content(structure)
+                        .frame(minWidth: 550, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+                Divider()
+                HStack {
+                    Button("Revert Changes") { model.run("cif_edit_revert", completion: load) }
+                    Button("Save Edited CIF As…") {
+                        if let path = model.destination(suffix: "cif") { submit("save", values: ["path": path]) }
+                    }
+                    Spacer()
+                    Button("Cancel") { model.run("cif_edit_close") }.keyboardShortcut(.cancelAction)
+                    Button("Simulate") { submit("apply") }.buttonStyle(.borderedProminent)
+                }
+                .padding(14)
+            }
+            .frame(minWidth: 720, idealWidth: 880, minHeight: 450, idealHeight: 550)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .disabled(model.busy)
+            .alert("CIF Structure", isPresented: Binding(
+                get: { model.error != nil }, set: { if !$0 { model.error = nil } }
+            )) { Button("OK", role: .cancel) { model.error = nil } } message: { Text(model.error ?? "") }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ structure: CifStructure) -> some View {
+        switch section {
+        case "sites": siteTable
+        case "simulation": simulation(structure)
+        default: unitCell(structure)
+        }
+    }
+
+    private func unitCell(_ structure: CifStructure) -> some View {
+        Form {
+            Section("Symmetry") {
+                TextField("Space Group (H-M)", text: $group)
+                    .onSubmit { submit("review") }
+                LabeledContent("International Number", value: String(structure.symmetry.number))
+                LabeledContent("Crystal System", value: structure.symmetry.crystal_system.capitalized)
+                Button("Apply Symmetry") { submit("review") }
+            }
+            Section("Lattice Parameters") {
+                ForEach(["a", "b", "c", "alpha", "beta", "gamma"], id: \.self) { key in
+                    TextField(LocalizedStringKey("\(key) (\(key.count == 1 ? "Å" : "°"))"), value: Binding(
+                        get: { cell[key] ?? 0 }, set: { value in cell[key] = value; changed = key }
+                    ), format: .number.precision(.fractionLength(0...8)))
+                    .disabled(!structure.editable.contains(key))
+                }
+            }
+            if !structure.warnings.isEmpty {
+                Text("The structure includes sites with partial occupancy.").foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var siteTable: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView([.vertical, .horizontal]) {
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                    GridRow {
+                        ForEach(["Label", "Species", "x", "y", "z", "Occupancy", "U/B iso"], id: \.self) {
+                            Text(LocalizedStringKey($0)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach($sites) { $site in
+                        GridRow {
+                            TextField("Label", text: $site.label).labelsHidden().frame(width: 90)
+                            TextField("Species", text: $site.species).labelsHidden().frame(width: 62)
+                            siteField("x", value: $site.x)
+                            siteField("y", value: $site.y)
+                            siteField("z", value: $site.z)
+                            siteField("Occupancy", value: $site.occupancy)
+                            siteField("U/B iso", value: $site.displacement)
+                            Menu {
+                                Button("Duplicate Site") {
+                                    var duplicate = site
+                                    duplicate.id = UUID()
+                                    duplicate.label += "_copy"
+                                    sites.append(duplicate)
+                                }
+                                Button("Remove Site", role: .destructive) { sites.removeAll { $0.id == site.id } }
+                            } label: { Image(systemName: "ellipsis.circle") }
+                            .accessibilityLabel("Atom Site Actions")
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                        }
+                    }
+                }
+                .padding(15)
+            }
+            Button("Add Site", systemImage: "plus") {
+                sites.append(CifSiteDraft(label: "Site\(sites.count + 1)"))
+            }
+            .padding(.horizontal, 15).padding(.bottom, 13)
+        }
+    }
+
+    private func siteField(_ label: LocalizedStringKey, value: Binding<String>) -> some View {
+        TextField(label, text: value).labelsHidden().monospacedDigit().frame(width: 66)
+    }
+
+    private func simulation(_ structure: CifStructure) -> some View {
+        Form {
+            Picker("Radiation", selection: $settings.radiation) {
+                ForEach(structure.presets.keys.sorted(), id: \.self) { Text($0).tag($0) }
+            }
+            TextField("Wavelength (Å)", value: $settings.wavelength, format: .number)
+            TextField("Minimum 2θ (°)", value: $settings.minimum, format: .number)
+            TextField("Maximum 2θ (°)", value: $settings.maximum, format: .number)
+            Toggle("Gaussian broadened profile", isOn: $broadened)
+            if broadened {
+                TextField("FWHM (°)", value: $width, format: .number)
+                TextField("Profile Step (°)", value: $settings.step, format: .number)
+            }
+            TextField("Relative Scale", value: $settings.scale, format: .number)
+            TextField("Vertical Offset", value: $settings.offset, format: .number)
+        }
+        .formStyle(.grouped)
+        .onChange(of: settings.radiation) { _, value in
+            if let preset = structure.presets[value] ?? nil { settings.wavelength = preset }
+        }
+    }
+
+    private func submit(_ action: String, values: [String: Any] = [:]) {
+        let rows = sites.compactMap(\.request)
+        guard rows.count == sites.count else {
+            model.error = String(localized: "Enter valid coordinates, occupancy and displacement for all atom sites.")
+            return
+        }
+        var request = values
+        request["spaceGroup"] = group
+        request["cell"] = cell
+        request["changed"] = changed
+        request["sites"] = rows
+        request["settings"] = ["radiation": settings.radiation, "wavelength": settings.wavelength,
+                               "minimum": settings.minimum, "maximum": settings.maximum,
+                               "width": broadened ? width as Any : NSNull(), "step": settings.step,
+                               "scale": settings.scale, "offset": settings.offset] as [String: Any]
+        model.run("cif_edit_\(action)", request, completion: action == "review" ? load : nil)
+    }
+
+    private func load(_ success: Bool) {
+        guard success, let structure = model.workspace.cifStructure else { return }
+        cell = structure.cell
+        group = structure.symmetry.name
+        sites = structure.sites.map(CifSiteDraft.init)
+    }
+}
+
+private struct CifSiteDraft: Identifiable {
+    var id = UUID()
+    var label: String
+    var species = ""
+    var x = "0"
+    var y = "0"
+    var z = "0"
+    var occupancy = "1"
+    var displacement = ""
+
+    init(label: String) {
+        self.label = label
+    }
+
+    init(_ site: CifSite) {
+        label = site.label
+        species = site.species
+        x = String(site.fract_x)
+        y = String(site.fract_y)
+        z = String(site.fract_z)
+        occupancy = String(site.occupancy)
+        displacement = site.displacement.map { String($0) } ?? ""
+    }
+
+    var request: [String: Any]? {
+        let optionalDisplacement = displacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        let thermal = finite(optionalDisplacement)
+        guard let fx = finite(x), let fy = finite(y), let fz = finite(z), let amount = finite(occupancy),
+              optionalDisplacement.isEmpty || thermal != nil else { return nil }
+        return ["label": label, "species": species, "fract_x": fx, "fract_y": fy, "fract_z": fz,
+                "occupancy": amount, "displacement": thermal.map { $0 as Any } ?? NSNull()]
+    }
+
+    private func finite(_ value: String) -> Double? {
+        guard let number = Double(value.trimmingCharacters(in: .whitespacesAndNewlines)), number.isFinite else { return nil }
+        return number
+    }
+}

@@ -1,0 +1,173 @@
+import AppKit
+import Darwin
+import SwiftUI
+
+@MainActor
+final class ApplicationDelegate: NSObject, NSApplicationDelegate {
+    weak var model: WorkspaceModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model else { return .terminateNow }
+        return !model.busy && !model.toolIsBusy && model.mayReplace() ? .terminateNow : .terminateCancel
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+@main
+struct MaterialsDataStudioApp: App {
+    @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
+    @StateObject private var model = WorkspaceModel()
+
+    private func openManual(_ name: String) {
+        let repository = "https://github.com/pawawa-pururun/MaterialsDataStudio-public"
+        if let url = URL(string: repository + "/blob/main/docs/" + name) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    #if DEBUG
+    private func captureTestWindow(success: Bool) {
+        guard let output = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_CAPTURE"] else { return }
+        guard success, model.workspace.kind != "welcome", model.preview != nil else {
+            failTestCapture(model.error ?? "The workspace did not render a scientific preview.")
+        }
+        Task { @MainActor in
+            NSApp.activate()
+            try? await Task.sleep(for: .milliseconds(650))
+            let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
+            let expectsSettings = tool == "preferences"
+            let expectsSheet = tool?.isEmpty == false && !expectsSettings
+            var sheet = NSApp.windows.compactMap(\.attachedSheet).first(where: \.isVisible)
+            for _ in 0..<8 where expectsSheet && sheet == nil {
+                try? await Task.sleep(for: .milliseconds(250))
+                sheet = NSApp.windows.compactMap(\.attachedSheet).first(where: \.isVisible)
+            }
+            let active = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey })
+            guard let window = expectsSheet ? sheet : active,
+                  let content = window.contentView else {
+                failTestCapture("The SwiftUI workspace window is unavailable.")
+            }
+            let view = content.superview ?? content
+            view.displayIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                failTestCapture("AppKit could not capture the workspace window.")
+            }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            guard let data = bitmap.representation(using: .png, properties: [:]) else {
+                failTestCapture("AppKit could not encode the workspace capture.")
+            }
+            do {
+                try data.write(to: URL(fileURLWithPath: output), options: .atomic)
+                exit(EXIT_SUCCESS)
+            } catch {
+                failTestCapture(error.localizedDescription)
+            }
+        }
+    }
+
+    private func failTestCapture(_ reason: String) -> Never {
+        FileHandle.standardError.write(Data((reason + "\n").utf8))
+        exit(EXIT_FAILURE)
+    }
+
+    private func openTestDocument(_ path: String) {
+        model.run("open", ["path": path]) { success in
+            let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
+            if success && tool == "preferences" { return }
+            if success, let tool, !tool.isEmpty {
+                let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_WAVES"]
+                model.run(tool, tool == "graph_import_open" ? ["path": path ?? ""] : [:]) { opened in
+                    let ready = model.phasePreview != nil || model.fitPreview != nil
+                        || model.workspace.workbench != nil || model.workspace.recovery != nil
+                        || model.workspace.graphImport != nil
+                    captureTestWindow(success: opened && ready)
+                }
+            } else {
+                captureTestWindow(success: success)
+            }
+        }
+    }
+    #endif
+
+    @MainActor
+    private func autosaveWhileDirty() async {
+        while !Task.isCancelled && model.workspace.hasUnsaved {
+            try? await Task.sleep(for: .seconds(60))
+            if !Task.isCancelled && !model.toolIsOpen && !model.toolIsBusy {
+                model.run("autosave")
+            }
+        }
+    }
+
+    var body: some Scene {
+        Window("Materials Data Studio", id: "workspace") {
+            WorkspaceView(model: model)
+                .frame(minWidth: 820, minHeight: 520)
+                .tint(.teal)
+                .controlSize(model.interfaceSize)
+                .preferredColorScheme(model.colorScheme)
+                .onOpenURL { model.open($0) }
+                .task(id: model.workspace.hasUnsaved) { await autosaveWhileDirty() }
+                .task {
+                    delegate.model = model
+                    #if DEBUG
+                    if ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DARK"] == "1" {
+                        NSApp.appearance = NSAppearance(named: .darkAqua)
+                    }
+                    if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DOCUMENT"] {
+                        openTestDocument(path)
+                    } else {
+                        model.run("startup")
+                    }
+                    #else
+                    model.run("startup")
+                    #endif
+                }
+        }
+        .defaultSize(width: 1260, height: 800)
+        .windowToolbarStyle(.unified)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Analysis") { if model.mayReplace() { model.run("analysis") } }
+                    .keyboardShortcut("n")
+                Button("New Graph Document") { if model.mayReplace() { model.run("graph") } }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Open…") { model.openDocument() }.keyboardShortcut("o")
+                Divider()
+                Button("Save") { model.save() }.keyboardShortcut("s")
+                    .disabled(model.workspace.kind == "welcome" || model.busy)
+                Button("Save As…") { model.save(asNew: true) }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(model.workspace.kind == "welcome" || model.busy)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") { model.run("undo") }.keyboardShortcut("z")
+                    .disabled(model.workspace.canUndo != true || model.busy)
+                Button("Redo") { model.run("redo") }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(model.workspace.canRedo != true || model.busy)
+            }
+            CommandGroup(replacing: .help) {
+                Button("User Manual (English)") { openManual("user_manual_en.md") }
+                Button("User Manual (Japanese)") { openManual("user_manual.md") }
+                Divider()
+                Button("Graph Editor Manual (English)") { openManual("graph_viewer_manual_en.md") }
+                Button("Graph Editor Manual (Japanese)") { openManual("graph_viewer_manual.md") }
+            }
+        }
+        Settings { settings }
+    }
+
+    private var settings: some View {
+        WorkspacePreferences(model: model)
+            .preferredColorScheme(model.colorScheme)
+            #if DEBUG
+            .onChange(of: model.workspace.preferences != nil) { _, ready in
+                if ready && ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"] == "preferences" {
+                    captureTestWindow(success: true)
+                }
+            }
+            #endif
+    }
+}

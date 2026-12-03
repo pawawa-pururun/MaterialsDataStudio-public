@@ -54,7 +54,7 @@ def selected_files() -> list[str]:
         if name in OMIT:
             continue
         keep = (name in ROOT_FILES or name in FIXTURES or name in images or
-                name.startswith(("src/", "tests/", "resources/", "scripts/", "packaging/", ".github/", ".githooks/", "docs/demo_data/", "docs/maintainers/")) or
+                name.startswith(("src/", "tests/", "resources/", "scripts/", "packaging/", "macos/", ".github/", ".githooks/", "docs/demo_data/", "docs/maintainers/")) or
                 (name.startswith("docs/") and name[5:] in DOC_FILES))
         if keep and (ROOT / name).is_file():
             chosen.append(name)

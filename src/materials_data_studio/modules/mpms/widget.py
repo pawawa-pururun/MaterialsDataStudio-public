@@ -453,10 +453,12 @@ class MpmsWidget(QWidget):
         set_residual_available(self.residual_plot, bool(residual_curves))
         self.refresh_plot()
 
-    def _calculate_mass(self) -> None:
+    def _calculate_mass(self, *, on_error=None) -> None:
         try:
             self.molar_mass.setValue(calculate_molar_mass(self.formula.text()))
         except ValueError as exc:
+            if on_error is not None:
+                raise
             show_error(self, "Formula Error", str(exc))
 
     def _apply_sample_information(self) -> None:
@@ -684,12 +686,16 @@ class MpmsWidget(QWidget):
             transparent=self.transparent.isChecked(),
         )
 
-    def _run_fit(self) -> None:
+    def _run_fit(self, *, on_error=None):
         dataset = self.dataset_list.current_dataset()
         if dataset is None:
+            if on_error is not None:
+                raise ValueError("Select an MPMS dataset first.")
             show_warning(self, "Curie-Weiss Fit", "Select an MPMS dataset first.")
             return
         if self.mt_mode.currentData() != "chi_inverse":
+            if on_error is not None:
+                raise ValueError("Switch to χ⁻¹–T mode to fit Curie–Weiss parameters.")
             show_warning(
                 self,
                 "Curie-Weiss Fit",
@@ -728,7 +734,7 @@ class MpmsWidget(QWidget):
                 "branch": branch,
             }
             cancelled = Event()
-            run_task(
+            return run_task(
                 self,
                 "Curie–Weiss fit",
                 lambda: fit_curie_weiss(fit_t, fit_y, **options, cancel_event=cancelled),
@@ -736,8 +742,12 @@ class MpmsWidget(QWidget):
                 state=self.state,
                 dataset=dataset,
                 cancelled=cancelled,
+                on_error=on_error,
+                show_progress=on_error is None,
             )
         except Exception as exc:
+            if on_error is not None:
+                raise
             show_error(self, "Curie-Weiss Fit Error", str(exc))
 
     def _finish_curie_fit(

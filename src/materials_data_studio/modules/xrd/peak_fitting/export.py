@@ -289,6 +289,11 @@ def export_fit_figure(
     path: Path, result: PeakFitResult, *, transparent: bool = False
 ) -> None:
     """Export observed/calculated/background and residual in linked axes."""
+    figure = build_fit_figure(result)
+    figure.savefig(path, transparent=transparent, format=path.suffix.removeprefix("."))
+
+
+def build_fit_figure(result: PeakFitResult):
     from matplotlib.figure import Figure
 
     figure = Figure(figsize=(7.0, 6.0), dpi=300)
@@ -316,4 +321,4 @@ def export_fit_figure(
     main.tick_params(direction="in", top=True, right=True)
     residual_axis.tick_params(direction="in", top=True, right=True)
     figure.tight_layout()
-    figure.savefig(path, transparent=transparent, format=path.suffix.removeprefix("."))
+    return figure

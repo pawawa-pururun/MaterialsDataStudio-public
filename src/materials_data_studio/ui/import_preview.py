@@ -27,6 +27,22 @@ from materials_data_studio.tools.graph_waves import column_names, detect_start, 
 from materials_data_studio.ui.tasks import run_task
 
 
+def parse_mapped_xrd_rows(rows, selected):
+    """Apply the same explicit column roles and units in both frontends."""
+    from materials_data_studio.modules.xrd.parser import _parse_xrd_lines
+
+    if selected["sigma"] in {selected["x"], selected["y"]}:
+        raise ValueError("Sigma must be a separate column or None")
+    lines = ["\t".join(row) for row in rows[selected["start"] - 1:]]
+    result = _parse_xrd_lines(
+        lines, delimiter="\t", x_column=selected["x"], y_column=selected["y"],
+        sigma_column=selected["sigma"], force_two_columns=True,
+    )
+    if selected["axis"] == "radians":
+        result.x = np.rad2deg(result.x)
+    return result
+
+
 class ImportPreview(QDialog):
     def __init__(self, path: Path, payload: bytes, parent=None):
         super().__init__(parent)
@@ -138,15 +154,7 @@ class ImportPreview(QDialog):
         return {"delimiter": self.delimiter.currentText(), "start": self.start.value(), "x": self.x_column.currentData(), "y": self.y_column.currentData(), "sigma": self.sigma.currentData(), "axis": self.axis.currentData(), "y_unit": self.y_unit.text()}
 
     def arrays(self):
-        from materials_data_studio.modules.xrd.parser import _parse_xrd_lines
-        selected = self.options()
-        if selected["sigma"] in {selected["x"], selected["y"]}:
-            raise ValueError("Sigma must be a separate column or None")
-        lines = ["\t".join(row) for row in self.rows[self.start.value() - 1:]]
-        result = _parse_xrd_lines(lines, delimiter="\t", x_column=selected["x"], y_column=selected["y"], sigma_column=selected["sigma"], force_two_columns=True)
-        if selected["axis"] == "radians":
-            result.x = np.rad2deg(result.x)
-        return result
+        return parse_mapped_xrd_rows(self.rows, self.options())
 
     @staticmethod
     def template_values():

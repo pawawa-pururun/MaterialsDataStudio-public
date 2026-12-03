@@ -1,0 +1,1148 @@
+"""Local stdio adapter for the native Mac workspace.
+
+Document state and figure rendering are owned by the existing desktop code.
+This process runs with the offscreen Qt platform and never presents a window.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+import os
+import re
+import sys
+import tempfile
+from dataclasses import replace
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from matplotlib.figure import Figure
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtWidgets import QApplication
+
+from materials_data_studio.config import APP_NAME, ORGANIZATION_NAME
+from materials_data_studio.core.models import ModuleType
+from materials_data_studio.core.recent_documents import recent_documents, remember_document
+from materials_data_studio.core.recovery import (
+    discard_recovery,
+    find_graph_recovery_paths,
+    find_recovery_candidates,
+    recovery_directory,
+)
+from materials_data_studio.core.session import load_session, save_session
+from materials_data_studio.core.settings import create_settings
+from materials_data_studio.core.startup_routing import LAST_SETTING, WORKSPACES, workspace_for
+from materials_data_studio.macos_analysis_controls import (
+    REPORT_ERRORS,
+    describe,
+    sections,
+    set_option,
+)
+from materials_data_studio.macos_cif_workspace import CifWorkspace
+from materials_data_studio.macos_fit_workspace import FitWorkspace
+from materials_data_studio.macos_graph_io import GraphTextImport, export_graph
+from materials_data_studio.macos_phase_workspace import PhaseWorkspace
+from materials_data_studio.macos_preferences import (
+    read_preferences,
+    reset_preferences,
+    save_preferences,
+)
+from materials_data_studio.macos_utilities import run_utility
+from materials_data_studio.macos_workbench import Workbench
+from materials_data_studio.modules.xrd.peak_fitting.export import build_fit_figure
+from materials_data_studio.modules.xrd.peak_fitting.models import PeakFitResult
+from materials_data_studio.modules.xrd.widget import XrdWidget
+from materials_data_studio.plotting.appearance import (
+    active_plot_appearance,
+    load_plot_appearance,
+    set_active_plot_appearance,
+)
+from materials_data_studio.plotting.matplotlib_backend import build_figure, export_figure
+from materials_data_studio.plotting.plot_spec import PlotSpec
+from materials_data_studio.tools.command_engine import CommandEngine, execute_document_command
+from materials_data_studio.tools.command_services import DocumentServices
+from materials_data_studio.tools.graph_document import (
+    EditableGraphDocument,
+    load_graph_document,
+    save_graph_document,
+)
+from materials_data_studio.tools.graph_history import GraphEditorController
+from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
+from materials_data_studio.ui.main_window import MainWindow
+from materials_data_studio.ui.recovery_center import recovery_summary
+from materials_data_studio.ui.tasks import Task
+
+PREVIOUS_NATIVE_DOCUMENT = "workspaces/macos_previous_document"
+
+
+def render_preview(figure: Figure) -> str:
+    buffer = BytesIO()
+    figure.savefig(buffer, format="png", dpi=figure.dpi)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+class Workspace:
+    def __init__(self) -> None:
+        self.analysis: MainWindow | None = None
+        self.editor: GraphEditorController | None = None
+        self.selection = ""
+        self.table_name = ""
+        self.table_start = 0
+        self.commands: CommandEngine | None = None
+        self.command_output: list[str] = []
+        self.table_is_wave = False
+        self.kind = "welcome"
+        self.import_preview: dict[str, Any] | None = None
+        self.cif_structure: CifWorkspace | None = None
+        self.phase: PhaseWorkspace | None = None
+        self.phase_plot: PlotSpec | None = None
+        self.fit: FitWorkspace | None = None
+        self.fit_plot: PlotSpec | PeakFitResult | None = None
+        self.analysis_job: Task | None = None
+        self.analysis_feedback = ""
+        self.analysis_view = "main"
+        self.graph_fit_summary: str | None = None
+        self.workbench: Workbench | None = None
+        self.workbench_preview: PlotSpec | None = None
+        self.graph_recovered = False
+        self.graph_recovery_path: Path | None = None
+        self.graph_recovery_state = None
+        self.graph_import: GraphTextImport | None = None
+        self.system_theme = "light"
+        self.refresh_preferences()
+
+    def refresh_preferences(self) -> None:
+        preferences = read_preferences()
+        self.theme = preferences["theme"]
+        self.density = preferences["density"]
+        self.plot_theme = preferences["plotTheme"]
+        self.startup_mode = preferences["startup"]
+        set_active_plot_appearance(load_plot_appearance())
+        application = QApplication.instance()
+        if application is not None:
+            application.setProperty("materialsPlotTheme", self.plot_theme)
+            application.setProperty("materialsDensity", self.density)
+        if self.analysis is not None:
+            self.analysis.apply_theme(self.effective_theme, persist=False)
+
+    @property
+    def effective_theme(self) -> str:
+        return self.system_theme if self.theme == "system" else self.theme
+
+    @property
+    def analysis_plot_theme(self) -> str:
+        return self.effective_theme if self.plot_theme == "application" else self.plot_theme
+
+    def open_startup_workspace(self) -> None:
+        settings = create_settings()
+        previous = str(settings.value(LAST_SETTING, "welcome"))
+        mode = self.startup_mode
+        if mode == "restore":
+            raw_path = str(settings.value(PREVIOUS_NATIVE_DOCUMENT, ""))
+            path = Path(raw_path)
+            if path.is_absolute() and path.is_file() and workspace_for(path) == previous:
+                self.open(path)
+                return
+        if mode in {"last", "restore"}:
+            mode = previous
+        if mode == "analysis":
+            self.start_analysis()
+        elif mode == "graph":
+            self.start_graph()
+
+    def phase_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+        assert self.analysis is not None
+        if action == "open":
+            widget = self.analysis.active_widget()
+            if not isinstance(widget, XrdWidget):
+                raise ValueError("Phase Search–Match is available in the XRD workspace.")
+            self.phase = PhaseWorkspace(widget, request.get("id"))
+        if self.phase is None:
+            raise ValueError("Open Phase Search–Match first.")
+        if action == "close":
+            if self.phase.window._busy:
+                raise ValueError("Stop the current calculation before closing Phase Search–Match.")
+            self.phase.window.close()
+            self.phase = None
+            self.phase_plot = None
+            return self.snapshot()
+        if action != "open":
+            self.phase.act(action, request)
+        QCoreApplication.processEvents()
+        phase = self.phase.snapshot()
+        if self.phase.pending_checkpoint and not phase["busy"]:
+            self.analysis.undo_history.checkpoint()
+            self.phase.pending_checkpoint = False
+        spec = getattr(self.phase.window.plot, "_materials_plot_spec", None)
+        phase["previewUnchanged"] = spec is self.phase_plot
+        if spec is not self.phase_plot:
+            self.phase_plot = spec
+            if spec and spec.curves:
+                figure = build_figure(spec)
+                figure.set_dpi(145)
+                FigureCanvasAgg(figure)
+                phase["preview"] = render_preview(figure)
+        return {**self.snapshot(include_preview=False), "phase": phase}
+
+    def fit_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+        assert self.analysis is not None
+        if action == "open":
+            widget = self.analysis.active_widget()
+            if not isinstance(widget, XrdWidget):
+                raise ValueError("Peak Fitting is available in the XRD workspace.")
+            self.fit = FitWorkspace(widget)
+        if self.fit is None:
+            raise ValueError("Open Peak Fitting first.")
+        if action == "close":
+            if self.fit.busy:
+                raise ValueError("Wait for the current calculation before closing Peak Fitting.")
+            self.fit.window.close()
+            self.fit = None
+            self.fit_plot = None
+            return self.snapshot()
+        if action != "open":
+            self.fit.act(action, request)
+        QCoreApplication.processEvents()
+        fit = self.fit.snapshot()
+        if self.fit.pending_checkpoint and not fit["busy"]:
+            self.analysis.undo_history.checkpoint()
+            self.fit.pending_checkpoint = False
+        window = self.fit.window
+        plot = window._result or getattr(window.main_plot, "_materials_plot_spec", None)
+        fit["previewUnchanged"] = plot is self.fit_plot
+        if plot is not self.fit_plot:
+            self.fit_plot = plot
+            if isinstance(plot, PeakFitResult) or (plot is not None and plot.curves):
+                figure = build_fit_figure(plot) if isinstance(plot, PeakFitResult) else build_figure(plot)
+                figure.set_dpi(145)
+                FigureCanvasAgg(figure)
+                fit["preview"] = render_preview(figure)
+        return {**self.snapshot(include_preview=False), "fit": fit}
+
+    def start_analysis(self, path: Path | None = None) -> None:
+        from materials_data_studio.core.project_state import ProjectState
+
+        state = load_session(path) if path else ProjectState()
+        # A session may contain legacy auxiliary viewers. Keep their state for
+        # round trips without opening their Qt windows inside the helper.
+        views, state.pxp_documents = state.pxp_documents, {}
+        try:
+            window = MainWindow(state, defer_initial_module=True, workspace_theme=self.effective_theme)
+        finally:
+            state.pxp_documents = views
+        for module in window.registry.modules():
+            module.restore_state(state.module_states.get(module.module_id, {}))
+        window.active_widget()
+        window.undo_history.reset(clean=True)
+        if self.analysis is not None:
+            self.cif_structure = None
+            self.phase = None
+            self.phase_plot = None
+            self.fit = None
+            self.fit_plot = None
+            self.workbench = None
+            self.workbench_preview = None
+            self.analysis.deleteLater()
+        self.analysis = window
+        self.kind = "analysis"
+        self.analysis_view = "main"
+
+    def start_graph(self, path: Path | None = None) -> None:
+        from materials_data_studio.tools.graph_h5xp import load_h5xp
+        from materials_data_studio.tools.graph_waves import empty_document
+        from materials_data_studio.tools.pxp_backend import Igor2Backend
+
+        suffix = path.suffix.lower() if path else ""
+        if path is None:
+            document = empty_document()
+        elif suffix == ".mdsg":
+            document = load_graph_document(path)
+        elif suffix == ".h5xp":
+            document = load_h5xp(path)
+        else:
+            document = EditableGraphDocument.from_pxp(Igor2Backend().open(path))
+        self.open_graph_document(document, path if suffix == ".mdsg" else None)
+
+    def open_graph_document(self, document: EditableGraphDocument, path: Path | None = None) -> None:
+        self.table_name = ""
+        self.graph_import = None
+        self.graph_recovered = False
+        self.graph_recovery_path = None
+        self.graph_recovery_state = None
+        self.editor = GraphEditorController(document, saved=path is not None)
+        self.editor.path = path
+        self.selection = document.current.graphs[0].name if document.current.graphs else ""
+        self.commands = CommandEngine(DocumentServices(document))
+        self.command_output.clear()
+        self.graph_fit_summary = None
+        self.kind = "graph"
+
+    def open(self, path: Path) -> None:
+        match path.suffix.lower():
+            case ".mdss" | ".mdsession":
+                self.start_analysis(path)
+            case ".mdsg" | ".h5xp" | ".pxp":
+                self.start_graph(path)
+            case _:
+                raise ValueError("Choose an MDS session, graph document, or Igor experiment.")
+        remember_document(path)
+
+    def import_data(self, path: Path, options: dict[str, Any] | None = None) -> None:
+        from materials_data_studio.core.source_io import import_source
+        from materials_data_studio.modules.mpms.parser import parse_mpms_dc
+        from materials_data_studio.modules.ppms.widget import _parse_source
+        from materials_data_studio.modules.xrd.parser import parse_xrd_rasx, parse_xrd_text
+
+        window = self.analysis
+        assert window is not None
+        widget: Any = window.active_widget()
+        assert widget is not None
+        match window.state.active_module:
+            case ModuleType.XRD:
+                if path.suffix.lower() == ".cif":
+                    self.simulate_cif(path, options)
+                    return
+                parser = parse_xrd_rasx if path.suffix.lower() == ".rasx" else parse_xrd_text
+                source = import_source(path, parser)
+                if source.result.ambiguous and path.suffix.lower() != ".rasx":
+                    from materials_data_studio.tools.graph_waves import (
+                        column_names,
+                        detect_start,
+                        text_rows,
+                    )
+                    from materials_data_studio.ui.import_preview import parse_mapped_xrd_rows
+
+                    delimiter = options["delimiter"] if options else "Auto"
+                    rows = text_rows(source.data.decode("utf-8-sig", errors="replace"), delimiter)
+                    if options is None:
+                        start = detect_start(rows)
+                        width = max((len(row) for row in rows[start:start + 100]), default=2)
+                        names = column_names(rows, start) if start < len(rows) else []
+                        self.import_preview = {"path": str(path), "start": start + 1,
+                                               "columns": [names[i] if i < len(names) and names[i]
+                                                           else f"Column {i + 1}" for i in range(width)],
+                                               "rows": rows[start:start + 5]}
+                        return
+                    parsed = parse_mapped_xrd_rows(rows, options)
+                    widget._finish_text_import(path, source, mapped=(parsed, options))
+                    self.import_preview = None
+                else:
+                    widget._finish_text_import(path, source)
+            case ModuleType.MPMS:
+                widget._finish_import(path, import_source(path, parse_mpms_dc))
+            case ModuleType.PPMS:
+                source = import_source(path, _parse_source)
+                kind, parsed = source.result
+                target = {"heat_capacity": widget.heat_capacity, "resistivity": widget.resistivity,
+                          "generic": widget.generic}[kind]
+                target._add_result(path, parsed, source)
+                widget.tabs.setCurrentWidget(target)
+        window.undo_history.checkpoint()
+
+    def simulate_cif(self, path: Path, options: dict[str, Any] | None) -> None:
+        assert self.analysis is not None
+        widget = self.analysis.active_widget()
+        assert isinstance(widget, XrdWidget)
+        structure = CifWorkspace(None, path, widget.wavelength_preset.currentText(), widget.wavelength.value())
+        if options is None:
+            self.cif_structure = structure
+            return
+        settings = {**structure.settings, **options, "width": options["width"] if options["broadened"] else None}
+        structure.apply(widget, {"settings": settings})
+        self.analysis.undo_history.checkpoint()
+        self.cif_structure = None
+
+    def cif_action(self, action: str, request: dict[str, Any]) -> None:
+        assert self.analysis is not None
+        widget = self.analysis.active_widget()
+        if not isinstance(widget, XrdWidget):
+            raise ValueError("Switch to XRD to edit a CIF structure.")
+        if action == "open":
+            dataset = next(d for d in self.analysis.state.datasets if d.dataset_id == request["id"])
+            self.cif_structure = CifWorkspace(dataset, None, widget.wavelength_preset.currentText(), widget.wavelength.value())
+        elif action == "close":
+            self.cif_structure = None
+        elif self.cif_structure is None:
+            raise ValueError("Open a CIF structure first.")
+        elif action == "revert":
+            self.cif_structure.document.revert()
+        elif action == "review":
+            self.cif_structure.document = self.cif_structure.edited_document(request)
+        elif action == "save":
+            self.cif_structure.save_as(request)
+        elif action == "apply":
+            self.cif_structure.apply(widget, request)
+            self.analysis.undo_history.checkpoint()
+            self.cif_structure = None
+        else:
+            raise ValueError("Unknown CIF structure action.")
+
+    def analysis_plot(self) -> PlotSpec | None:
+        return getattr(self.analysis_plot_widget(), "_materials_plot_spec", None)
+
+    def analysis_plot_widget(self) -> Any:
+        assert self.analysis is not None
+        _, widget, plot = self.analysis._active_interactive_plot()
+        if self.analysis_view == "residual" and self.residual_plot(widget) is not None:
+            return getattr(widget, "residual_widget", None) or getattr(widget, "residual_plot", None)
+        return plot
+
+    @staticmethod
+    def residual_plot(widget: Any) -> PlotSpec | None:
+        residual = getattr(widget, "residual_widget", None) or getattr(widget, "residual_plot", None)
+        spec = getattr(residual, "_materials_plot_spec", None)
+        return spec if spec is not None and spec.curves else None
+
+    def analysis_fields(self) -> dict[str, Any]:
+        assert self.analysis is not None
+        _, widget, _ = self.analysis._active_interactive_plot()
+        subviews: dict[str, Any] = {}
+        for group, tabs in (
+            ("workspace", getattr(self.analysis.active_widget(), "tabs", None)),
+            ("plot", getattr(widget, "plot_tabs", None)),
+        ):
+            if tabs is not None:
+                subviews[group] = {"labels": [tabs.tabText(i) for i in range(tabs.count())],
+                                   "index": tabs.currentIndex()}
+        return subviews
+
+    def analysis_action(self, action: str, request: dict[str, Any]) -> None:
+        assert self.analysis is not None
+        window = self.analysis
+        if action == "module":
+            module = ModuleType(request["value"])
+            index = next(i for i, item in enumerate(window.registry.modules()) if item.module_id == module.value)
+            window.module_tabs.setCurrentIndex(index)
+            self.analysis_view = "main"
+        elif action == "tab":
+            widget, workspace, _ = window._active_interactive_plot()
+            tabs = {"workspace": getattr(widget, "tabs", None),
+                    "plot": getattr(workspace, "plot_tabs", None)}[request["group"]]
+            if tabs is None or not 0 <= request["index"] < tabs.count():
+                raise ValueError("Analysis view is unavailable.")
+            tabs.setCurrentIndex(request["index"])
+            self.analysis_view = "main"
+        elif action == "analysis_view":
+            _, widget, _ = window._active_interactive_plot()
+            value = request["value"]
+            if value not in {"main", "residual"} or (value == "residual" and self.residual_plot(widget) is None):
+                raise ValueError("This plot is unavailable.")
+            self.analysis_view = value
+        elif action == "visibility":
+            dataset = next(d for d in window.state.datasets if d.dataset_id == request["id"])
+            dataset.visible = request["visible"] is True
+            window.state.modified = True
+            window.refresh_analysis_modules()
+        elif action == "dataset":
+            _, workspace, _ = window._active_interactive_plot()
+            data_list = getattr(workspace, "dataset_list", None)
+            if data_list is None:
+                raise ValueError("No dataset navigator is available in this view.")
+            from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItemIterator
+
+            view = data_list.list_widget
+            if isinstance(view, QTreeWidget):
+                iterator = QTreeWidgetItemIterator(view)
+                while (node := iterator.value()) is not None:
+                    if node.data(0, Qt.ItemDataRole.UserRole) == request["id"]:
+                        view.setCurrentItem(node)
+                        self.analysis_view = "main"
+                        return
+                    iterator += 1
+            else:
+                for index in range(view.count()):
+                    item = view.item(index)
+                    if item.data(Qt.ItemDataRole.UserRole) == request["id"]:
+                        view.setCurrentItem(item)
+                        self.analysis_view = "main"
+                        return
+            raise ValueError("This dataset is unavailable in the selected view.")
+        elif action == "xrd_option":
+            from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox
+
+            if window.state.active_module != ModuleType.XRD:
+                raise ValueError("Switch to XRD to edit a diffraction setting.")
+            widget = window.active_widget()
+            name = request["id"]
+            supported = {"display_axis", "log_y_axis", "normalization", "stacking",
+                         "stacking_offset", "scale", "offset", "wavelength"}
+            if name not in supported:
+                raise ValueError("Unknown diffraction setting.")
+            control = getattr(widget, name)
+            if not control.isEnabled():
+                raise ValueError("This setting is disabled for the selected dataset.")
+            value = request["value"]
+            if isinstance(control, QComboBox) and type(value) is int and 0 <= value < control.count():
+                control.setCurrentIndex(value)
+            elif isinstance(control, QCheckBox) and isinstance(value, bool):
+                control.setChecked(value)
+            elif (isinstance(control, QDoubleSpinBox) and type(value) in {int, float}
+                  and control.minimum() <= value <= control.maximum()):
+                control.setValue(value)
+            else:
+                raise ValueError("Enter a value within the supported range.")
+        elif action in {"recipe", "background", "clear_background"}:
+            from materials_data_studio.core.analysis_workflows import read_recipe, run_recipe
+
+            dataset = next(d for d in window.state.datasets if d.dataset_id == request["id"])
+            recipe = read_recipe(Path(request["path"])) if action == "recipe" else {
+                "format": "mds-analysis-recipe", "version": 1, "module": dataset.module_type.value,
+                "name": "XRD Background", "steps": [{"operation": action}],
+            }
+            result = run_recipe(dataset, recipe)
+            window.accept_recipe(dataset, result)
+        else:
+            raise ValueError(f"Unknown analysis command: {action}")
+        window.undo_history.checkpoint()
+
+    def analysis_control_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        assert self.analysis is not None
+        window = self.analysis
+        _, widget, _ = window._active_interactive_plot()
+        if action == "analysis_stop" and self.analysis_job is not None:
+            self.analysis_job.cancelled.set()
+        if action == "analysis_run":
+            key = request["id"]
+            if not any(key == name for section in sections(widget) for name, _ in section.buttons):
+                raise ValueError("This analysis operation is unavailable.")
+            if widget.dataset_list.current_dataset() is None:
+                raise ValueError("Select a dataset in the navigator first.")
+            self.analysis_feedback = ""
+            operation = getattr(widget, key)
+            if key in REPORT_ERRORS:
+                task = operation(on_error=self.set_analysis_feedback)
+            else:
+                task = operation()
+            if isinstance(task, Task):
+                self.analysis_job = task
+                task.finished.connect(self.finish_analysis_job)
+            else:
+                window.undo_history.checkpoint()
+        elif action == "analysis_setting":
+            set_option(widget, request["id"], request["value"])
+            window.undo_history.checkpoint()
+        was_busy = self.analysis_job is not None
+        QCoreApplication.processEvents()
+        return self.snapshot(include_preview=(not self.analysis_job and (was_busy or action != "analysis_poll")))
+
+    def set_analysis_feedback(self, text: str) -> None:
+        self.analysis_feedback = text
+
+    def finish_analysis_job(self) -> None:
+        assert self.analysis is not None and self.analysis_job is not None
+        if self.analysis_job.cancelled.is_set():
+            self.analysis_feedback = "Analysis stopped."
+        self.analysis_job = None
+        self.analysis.undo_history.checkpoint()
+
+    def xrd_options(self) -> list[dict[str, Any]]:
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox
+
+        assert self.analysis is not None
+        if self.analysis.state.active_module != ModuleType.XRD:
+            return []
+        widget = self.analysis.active_widget()
+        result = []
+        for name, label in (
+            ("display_axis", "Display axis"), ("log_y_axis", "Logarithmic intensity"),
+            ("stacking", "Stacking"), ("stacking_offset", "Stack offset"),
+            ("normalization", "Normalization"), ("scale", "Scale"),
+            ("offset", "Offset"), ("wavelength", "Wavelength (Å)"),
+        ):
+            control = getattr(widget, name)
+            if not control.isEnabled() or control.isHidden():
+                continue
+            field: dict[str, Any] = {"id": name, "label": label}
+            if isinstance(control, QComboBox):
+                field.update(index=control.currentIndex(),
+                             choices=[control.itemText(i) for i in range(control.count())])
+            elif isinstance(control, QCheckBox):
+                field["enabled"] = control.isChecked()
+            elif isinstance(control, QDoubleSpinBox):
+                field.update(number=control.value(), minimum=control.minimum(),
+                             maximum=control.maximum())
+            result.append(field)
+        return result
+
+    def graph_fit(self, request: dict[str, Any]) -> None:
+        from materials_data_studio.tools.graph_fit import cursor_limits, quick_fit, trace_values
+        from materials_data_studio.tools.graph_fit_dialog import fit_state
+
+        assert self.editor is not None
+        doc = self.editor.document
+        x, y, sigma = trace_values(doc, self.selection, request["trace"])
+        model = request["model"]
+        limits = request.get("limits") or cursor_limits(doc, self.selection, request["trace"])
+        lo, hi = limits or (None, None)
+        weighted = request.get("weighted") is True
+        if weighted and sigma is None:
+            raise ValueError("Choose a trace with Y-error bars to use uncertainty weights.")
+        result = quick_fit(x, y, model, lo, hi, sigma if weighted else None)
+        after = fit_state(doc, self.selection, request["trace"], result, request.get("report") is True)
+        self.editor.commit(doc.current, after, f"Quick Fit {model}")
+        self.graph_fit_summary = result.summary()
+
+    def table_model(self) -> Any:
+        from materials_data_studio.tools.graph_tables import TableModel
+        from materials_data_studio.tools.pxp_model import PxpTable
+
+        assert self.editor is not None
+        document = self.editor.document
+        source = document.render_source()
+        if self.table_is_wave:
+            wave = source.wave(self.table_name)
+            if wave is None or len(wave.shape) > 2:
+                raise ValueError("The selected wave is unavailable or has more than two dimensions.")
+            table = PxpTable(wave.name, (wave.igor_path,))
+        else:
+            table = next((t for t in source.table_definitions if t.name == self.table_name), None)
+            if table is None:
+                raise ValueError("The selected table is unavailable.")
+        return TableModel(document, table, editable=True)
+
+    def table_data(self) -> dict[str, Any]:
+        model = self.table_model()
+        columns = min(64, model.columnCount())
+        count = model.rowCount()
+        start = max(0, min(self.table_start, max(0, (count - 1) // 50) * 50))
+        return {
+            "name": self.table_name, "start": start, "total": count,
+            "columnCount": model.columnCount(),
+            "columns": [model.headerData(i, Qt.Orientation.Horizontal) for i in range(columns)],
+            "rows": [[str(model.data(model.index(row, col))) for col in range(columns)]
+                     for row in range(start, min(start + 50, count))],
+        }
+
+    def edit_cell(self, request: dict[str, Any]) -> None:
+        from materials_data_studio.tools.graph_waves import put_waves
+
+        model = self.table_model()
+        if not model.setData(model.index(request["row"], request["column"]), request["value"]):
+            raise ValueError("This cell is read-only or the value is invalid.")
+        assert self.editor is not None
+        doc = self.editor.document
+        self.editor.commit(doc.current, put_waves(doc, model.changes(), overwrite=True), "Edit Table Cell")
+
+    def import_graph_data(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        from materials_data_studio.tools.graph_waves import append_itx_waves
+        from materials_data_studio.tools.igor_itx import read_itx
+
+        if self.editor is None:
+            raise ValueError("Open a graph document first.")
+        editor, document = self.editor, self.editor.document
+        if action == "open":
+            path = Path(request["path"])
+            if path.suffix.lower() == ".itx":
+                editor.commit(document.current, append_itx_waves(document, read_itx(path)), "Load Igor Text waves")
+                return self.snapshot(include_preview=False)
+            self.graph_import = GraphTextImport(path)
+        elif action == "apply" and self.graph_import is not None:
+            updated = self.graph_import.apply(document, request)
+            editor.commit(document.current, updated, "Load general text waves")
+            self.graph_import = None
+            return self.snapshot()
+        elif action == "cancel":
+            self.graph_import = None
+            return self.snapshot(include_preview=False)
+        elif action != "preview":
+            raise ValueError("Unknown graph import operation.")
+        if self.graph_import is None:
+            raise ValueError("Select a text file to preview first.")
+        preview = self.graph_import.preview(request)
+        return {**self.snapshot(include_preview=False), "graphImport": preview}
+
+    def transfer_plot(self) -> None:
+        from materials_data_studio.plotting.igor_export import GraphExportState
+        from materials_data_studio.tools.graph_workflows import from_plot_spec
+
+        assert self.analysis is not None
+        widget, workspace, _ = self.analysis._active_interactive_plot()
+        spec = self.analysis_plot()
+        if spec is None or not spec.curves:
+            raise ValueError("Import or select a dataset first.")
+        state = GraphExportState("MDS", "", "", "", [])
+        self.analysis._add_checked_waves(state, widget, workspace)
+        self.open_graph_document(from_plot_spec(spec, extra_waves=state.waves))
+
+    def workbench_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        assert self.analysis is not None
+        if action == "open":
+            self.workbench = Workbench(self.analysis)
+        if self.workbench is None:
+            raise ValueError("Open Analysis Workbench first.")
+        if action == "close":
+            if self.workbench.jobs:
+                raise ValueError("Stop the current recipe or wait for it to finish before closing.")
+            self.workbench = None
+            self.workbench_preview = None
+            return self.snapshot()
+        plot = self.workbench.act(action, request) if action != "open" else None
+        if plot is not None:
+            from materials_data_studio.tools.graph_workflows import from_plot_spec
+
+            self.workbench = None
+            self.workbench_preview = None
+            self.open_graph_document(from_plot_spec(plot))
+            return self.snapshot()
+        QCoreApplication.processEvents()
+        workbench = self.workbench.snapshot()
+        spec = self.workbench.preview
+        workbench["previewUnchanged"] = spec is self.workbench_preview
+        if spec is not self.workbench_preview:
+            self.workbench_preview = spec
+            if spec is not None:
+                workbench["preview"] = render_preview(build_figure(spec))
+        return {**self.snapshot(include_preview=False), "workbench": workbench}
+
+    def graph_command(self, source: str) -> None:
+        assert self.editor is not None and self.commands is not None
+        services = self.commands.services
+        if self.selection:
+            services.context.update(graph=self.selection, selected_kind="graph")
+        else:
+            services.context.pop("graph", None)
+        output = execute_document_command(self.editor, self.commands, source)
+        self.command_output.extend(line[:12_000] for line in ["> " + source, output.message or "OK", *output.warnings])
+        self.command_output = self.command_output[-60:]
+        self.table_name = ""
+        self.validate_selection()
+
+    def graph_trace(self, request: dict[str, Any]) -> None:
+        assert self.editor is not None
+        graph = self.editor.document.graph(self.selection)
+        index = next((i for i, trace in enumerate(graph.traces) if trace.name == request["trace"]), -1)
+        if index < 0:
+            raise ValueError("The trace is no longer available.")
+        field, value = request["field"], request["value"]
+        if field == "visible" and isinstance(value, bool):
+            option, argument = "hide", str(int(not value))
+        elif field == "color" and isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            option, argument = "rgb", "(" + ",".join(str(int(value[i:i + 2], 16) * 257) for i in (1, 3, 5)) + ")"
+        elif field == "mode" and type(value) is int and value in {0, 2, 3, 4, 5, 6}:
+            option, argument = "mode", str(value)
+        elif field in {"line_width", "marker_size"} and isinstance(value, (int, float)) and not isinstance(value, bool) and .01 <= value <= 100:
+            option, argument = {"line_width": "lsize", "marker_size": "msize"}[field], str(float(value))
+        else:
+            raise ValueError("Choose a valid trace appearance setting.")
+        self.graph_command(f"ModifyGraph {option}[{index}]={argument}")
+
+    def validate_selection(self) -> None:
+        if self.editor is None:
+            return
+        graphs = self.editor.document.current.graphs
+        if self.selection not in {graph.name for graph in graphs}:
+            self.selection = graphs[0].name if graphs else ""
+
+    def graph_axis(self, request: dict[str, Any]) -> None:
+        assert self.editor is not None
+        graph = self.editor.document.graph(self.selection)
+        name = request["axis"]
+        limits = request.get("limits")
+        if limits is not None:
+            if len(limits) != 2 or not all(math.isfinite(value) for value in limits) or limits[0] == limits[1]:
+                raise ValueError("Enter two different, finite axis limits.")
+            limits = tuple(limits)
+        if name not in {axis.name for axis in graph.axes}:
+            raise ValueError("Axis is unavailable.")
+        axes = tuple(replace(axis, label_raw=request["label"], limits=limits)
+                     if axis.name == name else axis for axis in graph.axes)
+        self.editor.edit_graph(replace(graph, axes=axes), "Edit Axis")
+
+    def autosave(self) -> None:
+        if self.analysis is not None:
+            self.analysis._save_recovery_copy()
+        editor = self.editor
+        if editor is None or not self.graph_has_changes:
+            return
+        state = editor.document.current
+        if self.graph_recovery_state is state and self.graph_recovery_path and self.graph_recovery_path.exists():
+            return
+        if self.graph_recovery_path is None:
+            self.graph_recovery_path = recovery_directory() / f"graph-recovery-{os.getpid()}-{uuid4().hex}.mdsg"
+        self.graph_recovery_path.parent.mkdir(parents=True, exist_ok=True)
+        save_graph_document(self.graph_recovery_path, editor.document)
+        self.graph_recovery_state = state
+
+    @property
+    def graph_has_changes(self) -> bool:
+        return bool(self.editor and self.editor.dirty and (self.editor.history.count() or self.graph_recovered))
+
+    def recovery_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
+        if action == "close":
+            return self.snapshot(include_preview=False)
+        paths = [*(entry.path for entry in find_recovery_candidates()), *find_graph_recovery_paths()]
+        if action == "restore" or action == "delete":
+            path = next((item for item in paths if str(item) == request["id"]), None)
+            if path is None:
+                raise ValueError("The selected recovery file is no longer available.")
+            if action == "restore":
+                if path.suffix.lower() == ".mdss":
+                    self.start_analysis(path)
+                    assert self.analysis is not None
+                    self.analysis.state.path = None
+                    self.analysis.state.recovery_source = path
+                    self.analysis.state.modified = True
+                    self.analysis.undo_history.reset(clean=False)
+                else:
+                    self.open_graph_document(load_graph_document(path))
+                    self.graph_recovered = True
+                return self.snapshot()
+            allowed = {recovery_directory().resolve(), (Path(tempfile.gettempdir()) / "MaterialsDataStudio-graph-recovery").resolve()}
+            if request.get("confirmed") is not True or path.resolve().parent not in allowed:
+                raise ValueError("Confirm deletion of an application-owned recovery file.")
+            path.unlink(missing_ok=True)
+            paths.remove(path)
+        elif action != "list":
+            raise ValueError("Unknown recovery operation.")
+        entries = []
+        for path in paths:
+            try:
+                info = path.stat()
+            except FileNotFoundError:
+                continue
+            entries.append({"id": str(path), "kind": "analysis" if path.suffix.lower() == ".mdss" else "graph",
+                            "name": path.name, "summary": recovery_summary(path), "bytes": info.st_size,
+                            "modified": info.st_mtime})
+        return {**self.snapshot(include_preview=False), "recovery": entries}
+
+    def save(self, path: Path) -> None:
+        if self.kind == "analysis" and path.suffix.lower() == ".mdss":
+            assert self.analysis is not None
+            window = self.analysis
+            window.state.module_states = {module.module_id: module.serialize_state()
+                                          for module in window.registry.modules()}
+            save_session(window.state, path)
+            window.undo_history.mark_clean()
+            window._discard_recovery_copy()
+        elif self.kind == "graph" and path.suffix.lower() == ".mdsg":
+            assert self.editor is not None
+            self.editor.save(path)
+            self.graph_recovered = False
+            discard_recovery(self.graph_recovery_path)
+            self.graph_recovery_state = None
+        else:
+            raise ValueError("Choose .mdss for an analysis session or .mdsg for a graph document.")
+        remember_document(path)
+
+    def export(self, path: Path, options: dict[str, Any]) -> None:
+        if self.kind == "analysis":
+            self.export_analysis(path, options)
+        elif self.kind == "graph" and (self.selection or path.suffix.lower() == ".h5xp"):
+            assert self.editor is not None
+            export_graph(path, self.editor.document, self.selection, options)
+        else:
+            raise ValueError("Select a graph to export.")
+
+    def export_analysis(self, path: Path, options: dict[str, Any]) -> None:
+        from materials_data_studio.plotting.interactive_export import (
+            export_plot_curves,
+            figure_export_spec,
+        )
+
+        spec = self.analysis_plot()
+        if spec is None or not spec.curves:
+            raise ValueError("There is no analysis plot to export.")
+        suffix = path.suffix.lower()
+        if suffix in {".csv", ".tsv"}:
+            indices = options.get("curves", list(range(len(spec.curves))))
+            if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(spec.curves) for i in indices):
+                raise ValueError("Select valid curves to export.")
+            export_plot_curves(path, spec, indices)
+        elif suffix == ".h5xp":
+            from materials_data_studio.plotting.igor_export import graph_export_state_from_plot_spec
+            from materials_data_studio.plotting.igor_h5xp import IgorH5xpExporter
+
+            module = str(self.analysis_plot_widget().property("materialsIgorModule") or "Graph")
+            state = graph_export_state_from_plot_spec(spec, module)
+            IgorH5xpExporter().export_graph(state, path)
+        else:
+            width = float(options.get("width", spec.figure_width_cm))
+            height = float(options.get("height", spec.figure_height_cm))
+            dpi = int(options.get("dpi", spec.dpi))
+            transparent = bool(options.get("transparent", spec.transparent)) and suffix not in {".jpg", ".jpeg"}
+            if not (2.0 <= width <= 100.0 and 2.0 <= height <= 100.0 and 50 <= dpi <= 2400):
+                raise ValueError("Choose dimensions from 2 to 100 cm and a resolution from 50 to 2400 DPI.")
+            figure = figure_export_spec(spec, width, height, dpi, transparent,
+                                        view_range=self.analysis_plot_widget().getViewBox().viewRange())
+            export_figure(path, figure, appearance=active_plot_appearance(), theme=self.analysis_plot_theme)
+
+    def send_to_igor(self) -> None:
+        from materials_data_studio.integrations.igor import (
+            IGOR_EXECUTABLE_SETTING,
+            IgorLaunchError,
+            IgorTransferService,
+        )
+
+        executable = str(create_settings().value(IGOR_EXECUTABLE_SETTING, ""))
+        service = IgorTransferService()
+        try:
+            if self.kind == "analysis" and self.analysis is not None:
+                widget, workspace, _ = self.analysis._active_interactive_plot()
+                state = self.analysis.igor_transfer_state(widget, workspace, self.analysis_plot_widget())
+                service.send(state, executable)
+            elif self.kind == "graph" and self.editor is not None:
+                service.send_document(self.editor.document, executable)
+            else:
+                raise ValueError("Open a plot or graph document first.")
+        except IgorLaunchError as error:
+            raise ValueError(f"{error}\n\nThe generated experiment was retained at:\n{error.experiment_path}") from error
+
+    def preview(self) -> str | None:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+        if self.kind == "analysis":
+            from materials_data_studio.plotting.interactive_export import figure_export_spec
+
+            spec = self.analysis_plot()
+            if spec is None or not spec.curves:
+                return None
+            visible = figure_export_spec(spec, spec.figure_width_cm, spec.figure_height_cm, 145, False,
+                                         view_range=self.analysis_plot_widget().getViewBox().viewRange())
+            figure = build_figure(visible, appearance=active_plot_appearance(), theme=self.analysis_plot_theme)
+            FigureCanvasAgg(figure)
+        elif self.kind == "graph" and self.selection:
+            assert self.editor is not None
+            document = self.editor.document
+            graph = document.graph(self.selection)
+            width, height = IgorMatplotlibRenderer.export_size(graph)
+            dpi = min(145, 1700 / max(width, height))
+            figure = Figure(figsize=(width, height), dpi=dpi)
+            FigureCanvasAgg(figure)
+            IgorMatplotlibRenderer().render(figure, document, self.selection)
+        else:
+            return None
+        return render_preview(figure)
+
+    def snapshot(self, *, include_preview: bool = True) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            "kind": self.kind,
+            "importPreview": self.import_preview,
+            "cifStructure": self.cif_structure.snapshot() if self.cif_structure else None,
+            "recents": [item.path for item in recent_documents()],
+            "hasAnalysis": self.analysis is not None,
+            "hasGraph": self.editor is not None,
+            "hasUnsaved": bool((self.analysis and self.analysis.state.modified)
+                               or self.graph_has_changes),
+            "appearance": self.theme,
+            "density": self.density,
+            "previewUnchanged": not include_preview,
+            "preview": self.preview() if include_preview and not (self.kind == "graph" and self.table_name) else None,
+        }
+        if self.kind == "analysis":
+            assert self.analysis is not None
+            window = self.analysis
+            state = window.state
+            spec = self.analysis_plot()
+            _, active, _ = window._active_interactive_plot()
+            navigator = getattr(active, "dataset_list", None)
+            visible_datasets = navigator.datasets() if navigator is not None else state.datasets
+            selected_dataset = navigator.current_dataset() if navigator is not None else None
+            residual = self.residual_plot(active)
+            result.update(
+                path=str(state.path) if state.path else None,
+                module=state.active_module.value, dirty=state.modified,
+                canUndo=window.undo_stack.canUndo(), canRedo=window.undo_stack.canRedo(),
+                tabs=self.analysis_fields(), options=self.xrd_options(),
+                analysisControls=describe(active), analysisJobBusy=self.analysis_job is not None,
+                analysisFeedback=self.analysis_feedback,
+                analysisSelected=selected_dataset.dataset_id if selected_dataset else None,
+                analysisView="residual" if residual is not None and self.analysis_view == "residual" else "main",
+                hasResidual=residual is not None,
+                items=[{"id": d.dataset_id, "name": d.display_name, "visible": d.visible,
+                        "canEditStructure": bool(d.metadata.get("is_simulated_phase") and d.metadata.get("edited_cif")),
+                        "detail": str(d.metadata.get("sample_name", ""))}
+                       for d in visible_datasets if d.module_type == state.active_module
+                       and not d.metadata.get("measurement_container")],
+                series=[curve.label for curve in spec.curves] if spec else [],
+                exportOptions={"width": spec.figure_width_cm, "height": spec.figure_height_cm,
+                               "dpi": spec.dpi, "transparent": spec.transparent} if spec and spec.curves else None,
+            )
+        if self.kind == "graph":
+            from materials_data_studio.tools.graph_fit import MODELS
+
+            assert self.editor is not None
+            editor = self.editor
+            document = editor.document
+            graph = document.graph(self.selection) if self.selection else None
+            appearance = document.current.layout.get(self.selection, {}).get("view", {}).get("traces", {})
+            images = document.current.layout.get(self.selection, {}).get("view", {}).get("images", {})
+            size = IgorMatplotlibRenderer.export_size(graph) if graph else None
+            result.update(
+                path=str(editor.path) if editor.path else None,
+                title=document.source.basename,
+                dirty=editor.dirty, canUndo=editor.history.canUndo(), canRedo=editor.history.canRedo(),
+                items=[{"id": item.name, "name": item.name} for item in document.current.graphs],
+                selected=self.selection, table=self.table_data() if self.table_name else None,
+                commandOutput=self.command_output,
+                graphFitModels=[*MODELS, *(f"poly:{i}" for i in range(2, 11)), *(f"poly_XOffset:{i}" for i in range(2, 11))],
+                graphFitSummary=self.graph_fit_summary,
+                axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
+                      for axis in graph.axes] if graph else [],
+                series=[trace.name for trace in graph.traces] if graph else [],
+                exportOptions={"width": size[0] * 2.54, "height": size[1] * 2.54,
+                               "dpi": 300, "transparent": False} if size else None,
+                graphExportSeries=([
+                    {"id": f"trace:{trace.name}", "name": trace.name,
+                     "visible": appearance.get(trace.name, {}).get("visible", True)} for trace in graph.traces
+                ] + [
+                    {"id": f"image:{image.wave}", "name": image.wave,
+                     "visible": images.get(image.wave, {}).get("visible", not image.hidden)} for image in graph.images
+                ]) if graph else [],
+                traces=[{"id": trace.name, "mode": trace.mode, "visible": appearance.get(trace.name, {}).get("visible", True),
+                         "color": appearance.get(trace.name, {}).get("color") or ("#" + "".join(f"{round(channel / 257):02x}"
+                                                                                           for channel in trace.color_igor) if trace.color_igor else None),
+                         "lineWidth": trace.line_width, "markerSize": trace.marker_size,
+                         "axis": trace.axis, "wave": trace.y_wave} for trace in graph.traces] if graph else [],
+                waves=[{"id": wave.igor_path, "name": wave.name,
+                        "detail": " × ".join(map(str, wave.shape))}
+                       for wave in (document.current.waves if document.current.waves is not None
+                                    else document.source.waves)],
+                tables=[{"id": table.name, "name": table.name, "detail": str(len(table.columns))}
+                        for table in document.render_source().table_definitions],
+            )
+        return result
+
+    def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
+        action = request["command"]
+        system_theme = request.get("systemTheme")
+        if system_theme in ("light", "dark"):
+            self.system_theme = system_theme
+        if self.analysis_job is not None and action not in {"analysis_poll", "analysis_stop"}:
+            raise ValueError("Wait for the analysis or stop it before editing the workspace.")
+        if self.graph_import is not None and not action.startswith("graph_import_"):
+            raise ValueError("Finish or cancel the active wave import first.")
+        if action in {"analysis_setting", "analysis_run", "analysis_poll", "analysis_stop"} and self.kind == "analysis":
+            return self.analysis_control_action(action, request)
+        if action.startswith("utility_"):
+            return {**self.snapshot(include_preview=False), "utility": run_utility(action, request)}
+        if action.startswith("graph_import_") and self.kind == "graph":
+            return self.import_graph_data(action.removeprefix("graph_import_"), request)
+        if action.startswith("workbench_") and self.kind == "analysis":
+            return self.workbench_action(action.removeprefix("workbench_"), request)
+        if action == "autosave":
+            self.autosave()
+            QCoreApplication.processEvents()
+            return self.snapshot(include_preview=False)
+        if action.startswith("recovery_"):
+            return self.recovery_action(action.removeprefix("recovery_"), request)
+        if action.startswith("phase_") and self.kind == "analysis":
+            return self.phase_action(action.removeprefix("phase_"), request)
+        if action.startswith("peak_fit_") and self.kind == "analysis":
+            return self.fit_action(action.removeprefix("peak_fit_"), request)
+        if action == "open":
+            self.open(Path(request["path"]))
+        elif action == "startup":
+            self.open_startup_workspace()
+        elif action == "preferences":
+            return {**self.snapshot(include_preview=False), "preferences": read_preferences()}
+        elif action in {"preferences_save", "preferences_reset"}:
+            preferences = (save_preferences(request["preferences"]) if action == "preferences_save"
+                           else reset_preferences())
+            self.refresh_preferences()
+            return {**self.snapshot(), "preferences": preferences}
+        elif action == "welcome":
+            self.kind = "welcome"
+        elif action == "analysis":
+            self.start_analysis()
+        elif action == "graph":
+            self.start_graph()
+        elif action == "transfer" and self.kind == "analysis":
+            self.transfer_plot()
+        elif action == "resume" and request["value"] in {"analysis", "graph"}:
+            if ((request["value"] == "analysis" and self.analysis is None)
+                    or (request["value"] == "graph" and self.editor is None)):
+                raise ValueError("This workspace has no open document.")
+            self.kind = request["value"]
+        elif action == "import" and self.kind == "analysis":
+            self.import_data(Path(request["path"]), request.get("options"))
+        elif action == "cancel_import":
+            self.import_preview = None
+            self.cif_structure = None
+        elif action.startswith("cif_edit_") and self.kind == "analysis":
+            self.cif_action(action.removeprefix("cif_edit_"), request)
+            if self.cif_structure is not None:
+                return self.snapshot(include_preview=False)
+        elif action in {"module", "tab", "analysis_view", "visibility", "recipe", "dataset", "xrd_option", "background", "clear_background"} and self.kind == "analysis":
+            self.analysis_action(action, request)
+        elif action == "select" and self.kind == "graph" and self.editor is not None:
+            self.editor.document.graph(request["value"])
+            self.selection = request["value"]
+            self.graph_fit_summary = None
+            self.table_name = ""
+        elif action == "table" and self.kind == "graph" and self.editor is not None:
+            previous = self.table_name, self.table_is_wave, self.table_start
+            self.table_name, self.table_is_wave, self.table_start = request["value"], request["wave"], 0
+            try:
+                self.table_model()
+            except Exception:
+                self.table_name, self.table_is_wave, self.table_start = previous
+                raise
+        elif action == "table_page" and self.table_name:
+            self.table_start = max(0, request["start"])
+        elif action == "cell" and self.table_name:
+            self.edit_cell(request)
+        elif action == "graph_command" and self.kind == "graph":
+            self.graph_command(request["source"])
+        elif action == "graph_trace" and self.kind == "graph":
+            self.graph_trace(request)
+        elif action == "fit" and self.kind == "graph":
+            self.graph_fit(request)
+        elif action == "axis" and self.kind == "graph":
+            self.graph_axis(request)
+        elif action == "save":
+            self.save(Path(request["path"]))
+        elif action == "export":
+            self.export(Path(request["path"]), request.get("options", {}))
+        elif action == "send_to_igor":
+            self.send_to_igor()
+            return self.snapshot(include_preview=False)
+        elif action in {"undo", "redo"} and self.kind in {"analysis", "graph"}:
+            if self.kind == "graph":
+                assert self.editor is not None
+                history = self.editor.history
+                self.graph_fit_summary = None
+            else:
+                assert self.analysis is not None
+                history = self.analysis.undo_stack
+            (history.undo if action == "undo" else history.redo)()
+            self.validate_selection()
+        elif action != "refresh":
+            raise ValueError("That action is unavailable in this workspace.")
+        QCoreApplication.processEvents()
+        if (action in {"startup", "open", "analysis", "graph", "transfer", "resume", "save"}
+                and self.kind in WORKSPACES):
+            settings = create_settings()
+            path = self.analysis.state.path if self.kind == "analysis" and self.analysis else (
+                self.editor.path if self.editor else None
+            )
+            settings.setValue(LAST_SETTING, self.kind)
+            settings.setValue(PREVIOUS_NATIVE_DOCUMENT, str(path) if path else "")
+        return self.snapshot()
+
+
+def main() -> int:
+    QCoreApplication.setApplicationName(APP_NAME)
+    QCoreApplication.setOrganizationName(ORGANIZATION_NAME)
+    application = QApplication([])
+    application.setStyle("Fusion")
+    workspace = Workspace()
+    output = sys.stdout
+    sys.stdout = sys.stderr
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+            if not isinstance(request, dict):
+                raise ValueError("Expected a request object.")
+            response = {"workspace": workspace.dispatch(request)}
+        except Exception as error:
+            response = {"error": str(error) or type(error).__name__}
+        output.write(json.dumps(response, allow_nan=False) + "\n")
+        output.flush()
+    return 0
