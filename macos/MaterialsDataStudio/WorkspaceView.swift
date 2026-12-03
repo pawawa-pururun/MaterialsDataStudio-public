@@ -3,12 +3,14 @@ import SwiftUI
 
 struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
+    @Binding var showInspector: Bool
     #if DEBUG
     @Environment(\.openSettings) private var openSettings
     #endif
-    @State private var showNavigator = true
-    @State private var showInspector = true
+    @State private var columns: NavigationSplitViewVisibility = .all
     @State private var filter = ""
+    @State private var selectedRecent: String?
+    @State private var tableIsWave: Bool?
     @State private var showCommands = false
     @State private var showCreateGraph = false
     @State private var showPlotExport = false
@@ -29,6 +31,11 @@ struct WorkspaceView: View {
 
     var body: some View {
         trackedLayout
+            .background {
+                DocumentEditedIndicator(isEdited: !isWelcome && state.dirty == true)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
             .task(id: shouldPollAnalysis) { await pollAnalysis() }
             .alert("Materials Data Studio", isPresented: errorPresented) {
                 Button("OK", role: .cancel) { model.error = nil }
@@ -36,6 +43,12 @@ struct WorkspaceView: View {
                 Text(model.error ?? "")
             }
             #if DEBUG
+            .onAppear {
+                if ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_HIDE_PANELS"] == "1" {
+                    columns = .detailOnly
+                    showInspector = false
+                }
+            }
             .onChange(of: model.preview != nil) { _, ready in
                 if ready && ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"] == "preferences" {
                     openSettings()
@@ -58,27 +71,34 @@ struct WorkspaceView: View {
         }
     }
 
+    @ViewBuilder
     private var workspaceLayout: some View {
-        Group {
-            if isWelcome {
-                welcome
-            } else {
-                HSplitView {
-                    if showNavigator {
-                        navigator.frame(minWidth: 176, idealWidth: 218, maxWidth: 310)
-                    }
-                    canvas.frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
-                        .layoutPriority(1)
-                    if showInspector {
-                        inspector.frame(minWidth: 222, idealWidth: 270, maxWidth: 350)
-                    }
-                }
+        if isWelcome {
+            welcome
+                .navigationTitle("Materials Data Studio")
+                .toolbar { secondaryCommands }
+        } else {
+            NavigationSplitView(columnVisibility: $columns) {
+                navigator
+                    .navigationSplitViewColumnWidth(min: 184, ideal: 232, max: 320)
+            } detail: {
+                workspaceDetail
+                    .navigationTitle(model.name)
+                    .toolbar { workspaceToolbar }
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .toolbar { toolbar }
-        .navigationTitle(isWelcome ? "Materials Data Studio" : model.name)
-        .navigationSubtitle(isWelcome ? "" : (isGraph ? "Graph Editor" : "Materials Analysis"))
+    }
+
+    private var workspaceDetail: some View {
+        // Keep the inspector in the detail pane. Attaching a SwiftUI inspector
+        // to the navigation split can trigger an AppKit constraint loop on macOS 27.
+        HSplitView {
+            canvas.frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
+            if showInspector {
+                inspector.frame(minWidth: 240, idealWidth: 280, maxWidth: 400)
+            }
+        }
     }
 
     private var documentSheets: some View {
@@ -143,6 +163,8 @@ struct WorkspaceView: View {
     private func resetSelection() {
         syncSelectedDataset()
         filter = ""
+        selectedRecent = nil
+        tableIsWave = nil
         zoom = 1
     }
 
@@ -151,20 +173,16 @@ struct WorkspaceView: View {
     }
 
     @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
+    private var workspaceToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
-            if !isWelcome {
-                toolButton("Workspaces", "square.grid.2x2") { model.run("welcome") }
-                toolButton("Toggle Navigator", "sidebar.left") { showNavigator.toggle() }
-            }
+            toolButton("Workspaces", "rectangle.grid.2x2") { model.run("welcome") }
         }
-        ToolbarItemGroup(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .automatic) {
             if state.analysisJobBusy == true {
                 ProgressView().controlSize(.small).accessibilityLabel("Running Analysis")
                 toolButton("Stop Analysis", "stop.circle") { model.run("analysis_stop") }
-            } else if isWelcome {
-                toolButton("Open Document", "folder") { model.openDocument() }
             } else {
+                if model.busy { ProgressView().controlSize(.small).accessibilityLabel("Processing") }
                 if isGraph {
                     Menu {
                         Button("Load Waves…") { model.importGraphData() }
@@ -193,10 +211,6 @@ struct WorkspaceView: View {
                         .disabled(items.isEmpty)
                     }
                 }
-                toolButton("Undo", "arrow.uturn.backward") { model.run("undo") }
-                    .disabled(state.canUndo != true)
-                toolButton("Redo", "arrow.uturn.forward") { model.run("redo") }
-                    .disabled(state.canRedo != true)
                 Menu {
                     Button("Save Document") { model.save() }
                     Button("Save Document As…") { model.save(asNew: true) }
@@ -210,8 +224,18 @@ struct WorkspaceView: View {
                 }
                 .help("Save and export")
                 .disabled(model.busy)
-                toolButton("Toggle Inspector", "sidebar.right") { showInspector.toggle() }
             }
+        }
+        secondaryCommands
+        ToolbarItem(placement: .primaryAction) {
+            Button("Inspector", systemImage: "sidebar.trailing") { showInspector.toggle() }
+                .help("Show or hide the inspector (Control-Command-I)")
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var secondaryCommands: some ToolbarContent {
+        ToolbarItem(placement: .automatic) {
             Menu {
                 if isGraph {
                     Button("Graph Commands…") { showCommands = true }
@@ -230,7 +254,7 @@ struct WorkspaceView: View {
                     .disabled(model.busy || model.toolIsBusy)
                 Button("Open Existing Desktop Tools") { model.openDesktopTools() }
             } label: {
-                Label("More", systemImage: "ellipsis.circle")
+                Label("More", systemImage: "ellipsis")
             }
             .help("More")
         }
@@ -243,163 +267,146 @@ struct WorkspaceView: View {
     }
 
     private var welcome: some View {
-        HSplitView {
-            VStack(alignment: .leading, spacing: 28) {
-                VStack(alignment: .leading, spacing: 15) {
-                    Image(systemName: "waveform.path")
-                        .font(.system(size: 31, weight: .medium))
-                        .foregroundStyle(.teal)
-                        .frame(width: 66, height: 66)
-                        .background(.teal.opacity(0.10), in: RoundedRectangle(cornerRadius: 17))
-                        .accessibilityHidden(true)
-                    Text("Materials\nData Studio")
-                        .font(.system(size: 37, weight: .semibold))
-                        .tracking(-1.6)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Analyze measurements and prepare scientific figures.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: 40) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Materials Data Studio").font(.largeTitle.weight(.semibold))
+                Text("Analyze measurements and prepare scientific figures.")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    welcomeAction("Materials Analysis") { model.openWorkspace("analysis") }
+                    welcomeAction("Graph Editor") { model.openWorkspace("graph") }
+                    welcomeAction("Open Document…") { model.openDocument() }
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    welcomeAction("Materials Analysis", "waveform.path") { model.openWorkspace("analysis") }
-                    welcomeAction("Graph Editor", "chart.xyaxis.line") { model.openWorkspace("graph") }
-                    Divider().padding(.vertical, 5)
-                    welcomeAction("Open Document…", "folder") { model.openDocument() }
-                }
-                Spacer(minLength: 16)
                 if model.busy { ProgressView().controlSize(.small).accessibilityLabel("Opening workspace") }
             }
-            .padding(32)
-            .frame(minWidth: 282, idealWidth: 326, maxWidth: 380, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .frame(width: 260, alignment: .leading)
 
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Recent Documents").font(.title2.weight(.semibold))
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Recent Documents").font(.headline)
                 if state.recents.isEmpty {
-                    ContentUnavailableView("No Recent Documents", systemImage: "clock",
-                                           description: Text("Open an MDS session or an Igor experiment to get started."))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Text("No Recent Documents").foregroundStyle(.secondary)
                 } else {
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(state.recents, id: \.self) { path in
-                                let url = URL(fileURLWithPath: path)
-                                row(url.lastPathComponent, icon: "doc", detail: url.deletingLastPathComponent().lastPathComponent) {
-                                    model.open(url)
-                                }
-                                Divider().padding(.leading, 34)
-                            }
-                        }
+                    List(state.recents, id: \.self, selection: $selectedRecent) { path in
+                        let url = URL(fileURLWithPath: path)
+                        navigatorLabel(url.lastPathComponent, detail: url.deletingLastPathComponent().lastPathComponent)
+                            .tag(path)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .disabled(model.busy)
+                    .onChange(of: selectedRecent) { _, path in
+                        guard let path else { return }
+                        model.open(URL(fileURLWithPath: path))
+                        selectedRecent = nil
                     }
                 }
-                Spacer(minLength: 0)
             }
-            .padding(32)
-            .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .padding(40)
+        .frame(maxWidth: 820, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity)
     }
 
-    private func welcomeAction(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    private func welcomeAction(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 11) {
-                Image(systemName: icon).foregroundStyle(.teal).frame(width: 20)
-                Text(LocalizedStringKey(title)).fontWeight(.medium)
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
+            Text(LocalizedStringKey(title))
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bordered)
         .disabled(model.busy)
     }
 
-    private var navigator: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: isGraph ? "chart.xyaxis.line" : "waveform.path")
-                    .foregroundStyle(.teal)
-                Text(model.name).font(.callout.weight(.semibold)).lineLimit(1).help(model.name)
-                Spacer(minLength: 0)
-                if state.dirty == true { Circle().fill(.teal).frame(width: 5, height: 5).accessibilityLabel("Unsaved changes") }
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 13)
+    private enum NavigatorSelection: Hashable {
+        case graph(String)
+        case dataset(String)
+        case table(String, wave: Bool)
+    }
 
-            if !isGraph {
-                HStack(spacing: 6) {
-                    ForEach(["xrd", "mpms", "ppms"], id: \.self) { module in
-                        Button(module.uppercased()) { model.run("module", ["value": module]) }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.borderless)
-                            .padding(.vertical, 5)
-                            .padding(.horizontal, 7)
-                            .foregroundStyle(state.module == module ? Color.teal : Color.secondary)
-                            .background(state.module == module ? Color.teal.opacity(0.13) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 5))
-                            .accessibilityAddTraits(state.module == module ? .isSelected : [])
-                    }
-                }
-                .padding(.horizontal, 12)
-            }
-
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(isGraph ? "Filter experiment" : "Filter datasets", text: $filter)
-                    .textFieldStyle(.plain)
-                    .accessibilityIdentifier("navigator-search")
-                if !filter.isEmpty {
-                    Button("Clear", systemImage: "xmark.circle.fill") { filter = "" }
-                        .labelStyle(.iconOnly).buttonStyle(.plain)
-                }
-            }
-            .font(.callout)
-            .padding(7)
-            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
-            .padding(.horizontal, 12)
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 3) {
-                    sectionLabel(isGraph ? "Graphs" : "Datasets")
-                    ForEach(filtered(items)) { item in
-                        if isGraph {
-                            row(item.name, icon: "chart.xyaxis.line", selected: item.id == state.selected) {
-                                model.run("select", ["value": item.id])
-                            }
-                        } else {
-                            HStack(spacing: 2) {
-                                Button {
-                                    model.run("visibility", ["id": item.id, "visible": item.visible != true])
-                                } label: {
-                                    Image(systemName: item.visible == true ? "eye" : "eye.slash")
-                                        .frame(width: 19).foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(item.visible == true ? "Hide \(item.name)" : "Show \(item.name)")
-                                row(item.name, icon: "waveform", selected: dataset?.id == item.id) {
-                                    dataset = item
-                                    model.run("dataset", ["id": item.id])
-                                }
-                            }
-                        }
-                    }
-                    if items.isEmpty {
-                        Text(isGraph ? "No graphs in this document" : "Import measurements to get started")
-                            .font(.callout).foregroundStyle(.secondary).padding(8)
-                    }
-                    if isGraph {
-                        inventory("Waves", state.waves ?? [], "waveform.path", wave: true)
-                        inventory("Tables", state.tables ?? [], "tablecells", wave: false)
-                    }
-                }
-                .padding(.horizontal, 10)
-            }
-            .disabled(model.busy)
+    private var currentNavigatorSelection: NavigatorSelection? {
+        if !isGraph { return dataset.map { .dataset($0.id) } }
+        if let table = state.table {
+            let isWave = tableIsWave ?? (state.waves?.contains { $0.id == table.name } == true)
+            return .table(table.name, wave: isWave)
         }
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor))
+        return state.selected.flatMap { $0.isEmpty ? nil : .graph($0) }
+    }
+
+    private var navigatorSelection: Binding<NavigatorSelection?> {
+        Binding(get: { currentNavigatorSelection }, set: { selection in
+            guard let selection, selection != currentNavigatorSelection, !model.busy else { return }
+            switch selection {
+            case let .graph(id):
+                model.run("select", ["value": id])
+            case let .dataset(id):
+                dataset = items.first { $0.id == id }
+                model.run("dataset", ["id": id])
+            case let .table(id, wave):
+                model.run("table", ["value": id, "wave": wave]) { success in
+                    if success { tableIsWave = wave }
+                }
+            }
+        })
+    }
+
+    private var navigator: some View {
+        List(selection: navigatorSelection) {
+            Section(LocalizedStringKey(isGraph ? "Graphs" : "Datasets")) {
+                ForEach(filtered(items)) { item in
+                    if isGraph {
+                        navigatorLabel(item.name)
+                            .tag(NavigatorSelection.graph(item.id))
+                    } else {
+                        datasetRow(item)
+                            .tag(NavigatorSelection.dataset(item.id))
+                    }
+                }
+                if items.isEmpty {
+                    Text(isGraph ? "No graphs in this document" : "Import measurements to get started")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if isGraph {
+                inventory("Waves", state.waves ?? [], wave: true)
+                inventory("Tables", state.tables ?? [], wave: false)
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !isGraph { analysisModules.padding(.horizontal, 12).padding(.bottom, 8) }
+        }
+        .searchable(text: $filter, placement: .sidebar,
+                    prompt: Text(isGraph ? "Filter experiment" : "Filter datasets"))
+        .disabled(model.busy)
+    }
+
+    private var analysisModules: some View {
+        Picker("Analysis Module", selection: Binding(get: { state.module ?? "xrd" }, set: {
+            model.run("module", ["value": $0])
+        })) {
+            Text("XRD").tag("xrd")
+            Text("MPMS").tag("mpms")
+            Text("PPMS").tag("ppms")
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+    }
+
+    private func datasetRow(_ item: WorkspaceItem) -> some View {
+        HStack(spacing: 8) {
+            navigatorLabel(item.name)
+            Spacer(minLength: 0)
+            Button {
+                model.run("visibility", ["id": item.id, "visible": item.visible != true])
+            } label: {
+                Image(systemName: item.visible == true ? "eye" : "eye.slash")
+                    .frame(width: 24, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help(item.visible == true ? "Hide \(item.name)" : "Show \(item.name)")
+            .accessibilityLabel(item.visible == true ? "Hide \(item.name)" : "Show \(item.name)")
+        }
     }
 
     private func filtered(_ values: [WorkspaceItem]) -> [WorkspaceItem] {
@@ -409,65 +416,47 @@ struct WorkspaceView: View {
     }
 
     @ViewBuilder
-    private func inventory(_ title: String, _ values: [WorkspaceItem], _ icon: String, wave: Bool) -> some View {
-        if !filtered(values).isEmpty {
-            DisclosureGroup {
-                ForEach(filtered(values)) { item in
-                    row(item.name, icon: icon, detail: item.detail, selected: state.table?.name == item.id) {
-                        model.run("table", ["value": item.id, "wave": wave])
-                    }
+    private func inventory(_ title: String, _ values: [WorkspaceItem], wave: Bool) -> some View {
+        let matches = filtered(values)
+        if !matches.isEmpty {
+            Section(LocalizedStringKey(title)) {
+                ForEach(matches) { item in
+                    navigatorLabel(item.name, detail: item.detail)
+                        .tag(NavigatorSelection.table(item.id, wave: wave))
                 }
-            } label: {
-                Text(LocalizedStringKey(title)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 9)
         }
     }
 
-    private func sectionLabel(_ title: String) -> some View {
-        Text(LocalizedStringKey(title)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            .padding(.horizontal, 8).padding(.vertical, 5)
-    }
-
-    private func row(_ name: String, icon: String, detail: String? = nil, selected: Bool = false,
-                     action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon).foregroundStyle(selected ? Color.teal : Color.secondary).frame(width: 17)
-                Text(name).lineLimit(1).fontWeight(selected ? .semibold : .regular)
-                Spacer(minLength: 2)
-                if let detail { Text(detail).foregroundStyle(.secondary).lineLimit(1) }
+    private func navigatorLabel(_ name: String, detail: String? = nil) -> some View {
+        HStack(spacing: 8) {
+            Text(name).lineLimit(1)
+                .layoutPriority(1)
+            if let detail, !detail.isEmpty {
+                Spacer(minLength: 0)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            .font(.callout)
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(selected ? Color.teal.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .help(name)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var canvas: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(state.table?.name ?? (isGraph ? (state.selected?.isEmpty == false ? state.selected ?? "" : "Graph Editor")
-                     : (state.module ?? "xrd").uppercased()))
+            if let title = state.table?.name ?? (isGraph ? state.selected : nil), !title.isEmpty {
+                Text(title)
                     .font(.headline).lineLimit(1)
-                Spacer()
-                if model.busy { ProgressView().controlSize(.small).accessibilityLabel("Processing") }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .accessibilityAddTraits(.isHeader)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            Divider()
             if let table = state.table {
                 DataTable(page: table, model: model).id(table.name)
             } else {
                 plotCanvas
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var plotCanvas: some View {
@@ -507,36 +496,24 @@ struct WorkspaceView: View {
     }
 
     private var zoomBar: some View {
-        let controls = HStack(spacing: 11) {
+        ControlGroup {
             Button("Zoom Out", systemImage: "minus") { zoom = max(1, zoom - 0.25) }
                 .disabled(zoom <= 1)
+                .help("Zoom Out")
             Button { zoom = 1 } label: { Text("\(Int(zoom * 100))%").monospacedDigit() }
                 .accessibilityLabel("Reset zoom")
+                .help("Reset zoom")
             Button("Zoom In", systemImage: "plus") { zoom = min(4, zoom + 0.25) }
                 .disabled(zoom >= 4)
+                .help("Zoom In")
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 13).padding(.vertical, 6)
-        return Group {
-            if #available(macOS 26.0, *) {
-                controls.glassEffect(.regular.interactive(), in: .capsule)
-            } else {
-                controls.background(.regularMaterial, in: Capsule())
-            }
-        }
+        .fixedSize()
     }
 
     private var inspector: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 15) {
-                HStack {
-                    Text("Inspector").font(.headline)
-                    Spacer()
-                    Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-                Divider()
+            VStack(alignment: .leading, spacing: 16) {
                 if let table = state.table {
                     Text("\(table.total) rows · \(table.columnCount) columns")
                         .font(.callout).foregroundStyle(.secondary)
@@ -607,7 +584,7 @@ struct WorkspaceView: View {
                         }
                     }
                     if let dataset {
-                        VStack(alignment: .leading, spacing: 9) {
+                        VStack(alignment: .leading, spacing: 8) {
                             Text("Dataset").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             Text(dataset.name).font(.callout.weight(.medium)).textSelection(.enabled)
                             if state.module == "xrd" {
@@ -627,17 +604,18 @@ struct WorkspaceView: View {
                     }
                 }
                 if let series = state.series, !series.isEmpty {
-                    Divider()
-                    Text("Series").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    ForEach(Array(series.enumerated()), id: \.offset) { _, label in
-                        Label(label, systemImage: "waveform").font(.callout).lineLimit(2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Series").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        ForEach(Array(series.enumerated()), id: \.offset) { _, label in
+                            Text(label).font(.callout).lineLimit(2)
+                        }
                     }
                 }
             }
-            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor))
         .disabled(model.busy || state.analysisJobBusy == true)
     }
 
@@ -653,6 +631,34 @@ struct WorkspaceView: View {
             }
             .pickerStyle(.menu)
         }
+    }
+}
+
+private struct DocumentEditedIndicator: NSViewRepresentable {
+    let isEdited: Bool
+
+    final class WindowView: NSView {
+        var isEdited = false {
+            didSet { if oldValue != isEdited { updateWindow() } }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateWindow()
+        }
+
+        private func updateWindow() {
+            Task { @MainActor [weak self] in
+                guard let self, let window, window.isDocumentEdited != isEdited else { return }
+                window.isDocumentEdited = isEdited
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> WindowView { WindowView() }
+
+    func updateNSView(_ view: WindowView, context: Context) {
+        view.isEdited = isEdited
     }
 }
 

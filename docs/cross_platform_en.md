@@ -59,7 +59,9 @@ Build the Mac review workspace with Xcode 26 or later and
 `swiftui` and launch Materials Data Studio. The Welcome screen opens recent
 documents and switches between Materials Analysis and Graph Editor. Both
 workspaces keep the source list on the left, the figure or data table in the
-center, and editing controls in the Inspector.
+center, and editing controls in the Inspector. Filter the source list using its
+search field. Drag the pane boundaries to resize them. Use the toolbar or
+the View menu to show and hide the sidebar and Inspector.
 
 Import synthetic or measured XRD, MPMS and PPMS data in Materials Analysis.
 Use the toolbar to save an MDSS session, export the figure, or transfer the

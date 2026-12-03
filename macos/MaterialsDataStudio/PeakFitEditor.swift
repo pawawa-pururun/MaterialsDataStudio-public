@@ -13,7 +13,7 @@ struct PeakFitEditor: View {
         if let fit = model.workspace.fit {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Label("Peak Fitting", systemImage: "waveform.path.ecg.rectangle").font(.headline)
+                    Text("Peak Fitting").font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if fit.busy {
                         ProgressView().controlSize(.small)
@@ -22,9 +22,7 @@ struct PeakFitEditor: View {
                     Button("Done") { model.run("peak_fit_close") { if $0 { dismiss() } } }
                         .disabled(fit.busy || model.busy)
                 }
-                .padding(14)
-                .background(.bar)
-                Divider()
+                .padding(16)
                 HSplitView {
                     inspector(fit)
                         .frame(minWidth: 302, idealWidth: 352, maxWidth: 450, maxHeight: .infinity)
@@ -41,7 +39,7 @@ struct PeakFitEditor: View {
                         ProgressView(value: Double(fit.progress), total: 100).frame(width: 92)
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 9)
+                .padding(.horizontal, 16).padding(.vertical, 8)
             }
             .frame(minWidth: 820, idealWidth: 1050, minHeight: 580, idealHeight: 715)
             .background(Color(nsColor: .windowBackgroundColor))

@@ -69,8 +69,12 @@ def tag_has_pr_evidence(repository: str, ref: str = "HEAD") -> bool:
         for run in runs["workflow_runs"]:
             if (run["head_sha"] != head or run["event"] != "pull_request" or run["conclusion"] != "success"
                     or run["head_repository"]["full_name"] != repository
-                    or run["path"].split("@")[0] != ".github/workflows/ci.yml"
-                    or not any(item["number"] == pr["number"] for item in run["pull_requests"])):
+                    or run["path"].split("@")[0] != ".github/workflows/ci.yml"):
+                continue
+            # GitHub can omit these links after a fork PR is merged. The
+            # exact PR head and the verified tree artifact still bind the run.
+            linked_prs = run["pull_requests"]
+            if linked_prs and not any(item["number"] == pr["number"] for item in linked_prs):
                 continue
             jobs = api(repository, f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs")["jobs"]
             passed = {job["name"] for job in jobs if job["conclusion"] == "success"}

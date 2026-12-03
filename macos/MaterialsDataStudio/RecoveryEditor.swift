@@ -10,15 +10,14 @@ struct RecoveryEditor: View {
         if let entries = model.workspace.recovery {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Label("Recovery Center", systemImage: "clock.arrow.circlepath").font(.headline)
+                    Text("Recovery Center").font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if model.busy { ProgressView().controlSize(.small) }
                     Button("Done") { model.run("recovery_close") }.disabled(model.busy)
                 }
-                .padding(14).background(.bar)
-                Divider()
+                .padding(16)
                 if entries.isEmpty {
-                    ContentUnavailableView("No Recovery Copies", systemImage: "clock.arrow.circlepath")
+                    Text("No Recovery Copies").foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Table(entries, selection: $selected) {
@@ -45,7 +44,7 @@ struct RecoveryEditor: View {
                         .buttonStyle(.borderedProminent)
                     }
                 }
-                .padding(14).disabled(model.busy)
+                .padding(16).disabled(model.busy)
             }
             .frame(minWidth: 760, idealWidth: 905, minHeight: 420, idealHeight: 525)
             .background(Color(nsColor: .windowBackgroundColor))

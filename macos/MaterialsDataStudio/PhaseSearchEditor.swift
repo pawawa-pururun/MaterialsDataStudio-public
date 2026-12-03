@@ -15,8 +15,7 @@ struct PhaseSearchEditor: View {
         if let phase = model.workspace.phase {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Label("Phase Search–Match", systemImage: "waveform.path.ecg")
-                        .font(.headline)
+                    Text("Phase Search–Match").font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if phase.busy {
                         ProgressView().controlSize(.small)
@@ -25,9 +24,7 @@ struct PhaseSearchEditor: View {
                     Button("Done") { model.run("phase_close") { if $0 { dismiss() } } }
                         .disabled(phase.busy || model.busy)
                 }
-                .padding(14)
-                .background(.bar)
-                Divider()
+                .padding(16)
                 HSplitView {
                     inspector(phase)
                         .frame(minWidth: 290, idealWidth: 330, maxWidth: 420, maxHeight: .infinity)
@@ -40,7 +37,7 @@ struct PhaseSearchEditor: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
                     .textSelection(.enabled)
             }
             .frame(minWidth: 810, idealWidth: 1020, minHeight: 560, idealHeight: 675)

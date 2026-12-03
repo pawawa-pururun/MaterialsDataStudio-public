@@ -99,7 +99,7 @@ struct GraphTextImportEditor: View {
             }
             .padding(4)
         }
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color(nsColor: .textBackgroundColor))
         .accessibilityLabel("Text Preview")
     }
 

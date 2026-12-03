@@ -6,20 +6,18 @@ struct GraphEditingControls: View {
     @State private var openEditor: GraphAddition?
 
     var body: some View {
-        Menu {
-            Button("Append Trace…", systemImage: "waveform.path") { openEditor = .trace }
+        Menu("Edit Graph") {
+            Button("Append Trace…") { openEditor = .trace }
                 .disabled(!waves.contains(where: { $0.waveRank == 1 }))
-            Button("Append Image…", systemImage: "photo") { openEditor = .image }
+            Button("Append Image…") { openEditor = .image }
                 .disabled(!waves.contains(where: \.canDisplayAsImage))
-            Button("Add Annotation…", systemImage: "text.bubble") { openEditor = .annotation }
+            Button("Add Annotation…") { openEditor = .annotation }
             Divider()
-            Button("Show Legend", systemImage: "list.bullet.rectangle") { run("Legend") }
+            Button("Show Legend") { run("Legend") }
                 .disabled(model.workspace.traces?.isEmpty != false)
             Button("Hide Legend") { run("Legend/K") }
-            Button("Fit Axes to Data", systemImage: "arrow.up.left.and.arrow.down.right") { fitAxes() }
+            Button("Fit Axes to Data") { fitAxes() }
                 .disabled(model.workspace.axes?.isEmpty != false)
-        } label: {
-            Label("Edit Graph", systemImage: "slider.horizontal.3")
         }
         .sheet(item: $openEditor) { editor in
             GraphAdditionEditor(operation: editor, waves: waves, model: model)

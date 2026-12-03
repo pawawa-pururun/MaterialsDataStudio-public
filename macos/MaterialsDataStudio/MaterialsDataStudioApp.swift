@@ -18,6 +18,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 struct MaterialsDataStudioApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
     @StateObject private var model = WorkspaceModel()
+    @State private var showInspector = true
 
     private func openManual(_ name: String) {
         let repository = "https://github.com/pawawa-pururun/MaterialsDataStudio-public"
@@ -28,14 +29,18 @@ struct MaterialsDataStudioApp: App {
 
     #if DEBUG
     private func captureTestWindow(success: Bool) {
-        guard let output = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_CAPTURE"] else { return }
-        guard success, model.workspace.kind != "welcome", model.preview != nil else {
+        let options = ProcessInfo.processInfo.environment
+        guard let output = options["MDS_SWIFTUI_TEST_CAPTURE"] else { return }
+        let expectsWelcome = options["MDS_SWIFTUI_TEST_WELCOME"] == "1"
+        let ready = expectsWelcome ? model.workspace.kind == "welcome"
+            : model.workspace.kind != "welcome" && model.preview != nil
+        guard success, ready else {
             failTestCapture(model.error ?? "The workspace did not render a scientific preview.")
         }
         Task { @MainActor in
             NSApp.activate()
             try? await Task.sleep(for: .milliseconds(650))
-            let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
+            let tool = options["MDS_SWIFTUI_TEST_TOOL"]
             let expectsSettings = tool == "preferences"
             let expectsSheet = tool?.isEmpty == false && !expectsSettings
             var sheet = NSApp.windows.compactMap(\.attachedSheet).first(where: \.isVisible)
@@ -47,6 +52,13 @@ struct MaterialsDataStudioApp: App {
             guard let window = expectsSheet ? sheet : active,
                   let content = window.contentView else {
                 failTestCapture("The SwiftUI workspace window is unavailable.")
+            }
+            if options["MDS_SWIFTUI_TEST_NARROW"] == "1" {
+                window.setContentSize(NSSize(width: 820, height: 560))
+                try? await Task.sleep(for: .milliseconds(300))
+                guard abs(window.contentLayoutRect.width - 820) < 2 else {
+                    failTestCapture("The workspace did not fit its supported minimum width.")
+                }
             }
             let view = content.superview ?? content
             view.displayIfNeeded()
@@ -102,9 +114,8 @@ struct MaterialsDataStudioApp: App {
 
     var body: some Scene {
         Window("Materials Data Studio", id: "workspace") {
-            WorkspaceView(model: model)
+            WorkspaceView(model: model, showInspector: $showInspector)
                 .frame(minWidth: 820, minHeight: 520)
-                .tint(.teal)
                 .controlSize(model.interfaceSize)
                 .preferredColorScheme(model.colorScheme)
                 .onOpenURL { model.open($0) }
@@ -117,6 +128,8 @@ struct MaterialsDataStudioApp: App {
                     }
                     if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DOCUMENT"] {
                         openTestDocument(path)
+                    } else if ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_WELCOME"] == "1" {
+                        model.run("welcome", completion: captureTestWindow)
                     } else {
                         model.run("startup")
                     }
@@ -128,6 +141,13 @@ struct MaterialsDataStudioApp: App {
         .defaultSize(width: 1260, height: 800)
         .windowToolbarStyle(.unified)
         .commands {
+            SidebarCommands()
+            ToolbarCommands()
+            CommandGroup(after: .sidebar) {
+                Button(showInspector ? "Hide Inspector" : "Show Inspector") { showInspector.toggle() }
+                    .keyboardShortcut("i", modifiers: [.control, .command])
+                    .disabled(model.workspace.kind == "welcome")
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Analysis") { if model.mayReplace() { model.run("analysis") } }
                     .keyboardShortcut("n")
@@ -139,6 +159,8 @@ struct MaterialsDataStudioApp: App {
                     .disabled(model.workspace.kind == "welcome" || model.busy)
                 Button("Save As…") { model.save(asNew: true) }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(model.workspace.kind == "welcome" || model.busy)
+                Button("Workspaces") { model.run("welcome") }
                     .disabled(model.workspace.kind == "welcome" || model.busy)
             }
             CommandGroup(replacing: .undoRedo) {

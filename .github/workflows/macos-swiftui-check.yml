@@ -9,16 +9,33 @@ on:
         description: Verify a mounted SwiftUI development DMG
         type: boolean
         default: false
+      development_version:
+        description: Development version for a downloadable DMG
+        type: string
+        default: ''
+      source_sha:
+        description: Exact source commit to test and package
+        type: string
+        default: ''
+      release_run:
+        description: Successful SwiftUI build run ID to publish as a development prerelease
+        type: string
+        default: ''
+      release_artifact_digest:
+        description: SHA-256 digest of the verified Actions artifact, including the sha256 prefix
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: swiftui-workspace-${{ github.ref }}
-  cancel-in-progress: true
+  group: swiftui-workspace-${{ github.ref }}${{ inputs.release_run != '' && format('-release-{0}', inputs.development_version) || '' }}
+  cancel-in-progress: ${{ inputs.release_run == '' }}
 
 jobs:
   native:
+    if: inputs.release_run == ''
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -29,6 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - run: sw_vers && xcodebuild -version && test "$(uname -m)" = arm64
@@ -50,12 +68,101 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '15.0'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
+      DEVELOPMENT_VERSION: ${{ inputs.development_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - run: sw_vers && xcodebuild -version && test "$(uname -m)" = arm64
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: uv sync --frozen --extra dev
-      - run: uv run --no-sync python -m scripts.build_desktop --swiftui
+      - name: Build and verify the SwiftUI DMG
+        shell: bash
+        run: |
+          build_args=(--swiftui)
+          if [ -n "$DEVELOPMENT_VERSION" ]; then
+            build_args+=(--macos-dev-version "$DEVELOPMENT_VERSION")
+          fi
+          uv run --no-sync python -m scripts.build_desktop "${build_args[@]}"
+          if [ -n "$DEVELOPMENT_VERSION" ]; then
+            (cd release_assets && shasum -a 256 -c "MaterialsDataStudio-v$DEVELOPMENT_VERSION-swiftui-macos-arm64.dmg.sha256")
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: github.event_name == 'workflow_dispatch' && inputs.development_version != ''
+        with:
+          name: MaterialsDataStudio-macos-swiftui-${{ inputs.development_version }}
+          path: |
+            release_assets/MaterialsDataStudio-v${{ inputs.development_version }}-swiftui-macos-arm64.dmg
+            release_assets/MaterialsDataStudio-v${{ inputs.development_version }}-swiftui-macos-arm64.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  prepare-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_run != ''
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    env:
+      UV_PYTHON: '3.12'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      DEVELOPMENT_VERSION: ${{ inputs.development_version }}
+      SOURCE_COMMIT: ${{ inputs.source_sha }}
+      EXISTING_RUN: ${{ inputs.release_run }}
+      ARTIFACT_DIGEST: ${{ inputs.release_artifact_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv sync --frozen --extra dev
+      - name: Audit the existing DMG and assemble release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --no-sync python -m scripts.macos_development_ci prepare \
+            --version "$DEVELOPMENT_VERSION" --assets "$RUNNER_TEMP/mac-release" \
+            --from-run "$EXISTING_RUN" --source-commit "$SOURCE_COMMIT" \
+            --swiftui-artifact-digest "$ARTIFACT_DIGEST"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: verified-macos-development-assets
+          path: ${{ runner.temp }}/mac-release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish-release:
+    needs: prepare-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    env:
+      UV_PYTHON: '3.12'
+      DEVELOPMENT_VERSION: ${{ inputs.development_version }}
+      SOURCE_COMMIT: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv sync --frozen
+      - name: Publish the verified SwiftUI development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name verified-macos-development-assets --dir "$RUNNER_TEMP/mac-release"
+          uv run --no-sync python -m scripts.macos_development_ci publish \
+            --version "$DEVELOPMENT_VERSION" --assets "$RUNNER_TEMP/mac-release" \
+            --source-commit "$SOURCE_COMMIT" --swiftui

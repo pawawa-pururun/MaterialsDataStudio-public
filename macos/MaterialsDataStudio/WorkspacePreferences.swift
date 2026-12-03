@@ -73,7 +73,6 @@ struct WorkspacePreferences: View {
             }
         }
         .frame(width: 600, height: 500)
-        .tint(.teal)
         .onAppear { apply("preferences") }
         .alert("Settings", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) { message = nil }

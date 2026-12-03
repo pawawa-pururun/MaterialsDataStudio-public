@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 
 from scripts import build_desktop, ci_test_plan, prepare_corresponding_sources
@@ -78,9 +79,61 @@ def restore_build(name: str, commit: str, version: str, run_id: str, folder: Pat
         raise ValueError("The selected run does not contain the named development version")
     release.validate_checksum_pair(folder, {dmg: release.digest(folder / dmg), checksum: ""}, dmg)
     build_desktop.verify_macos_image(folder / dmg, BUNDLE_NAME, folder, audit=True, version=version)
+
+
+def restore_swiftui_build(name: str, commit: str, version: str, run_id: str, folder: Path, digest: str) -> None:
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", run_id) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("Provide a successful SwiftUI run ID and its artifact's SHA-256 digest")
+    run = release.api(f"repos/{name}/actions/runs/{run_id}")
+    workflow = ".github/workflows/macos-swiftui-check.yml"
+    if (run["conclusion"], run["event"], run["head_branch"], run["path"].split("@")[0]) != (
+        "success", "workflow_dispatch", "codex/macos-swiftui-workspace", workflow,
+    ):
+        raise ValueError("The source run must be a successful manually dispatched SwiftUI build")
+    subprocess.run(["git", "diff", "--quiet", commit, run["head_sha"], "--", ".", f":(exclude){workflow}"],
+                   cwd=ROOT, check=True)
+    jobs = release.api(f"repos/{name}/actions/runs/{run_id}/attempts/{run['run_attempt']}/jobs")["jobs"]
+    package = next((job for job in jobs if job["name"] == "package" and job["conclusion"] == "success"), None)
+    if package is None:
+        raise ValueError("The SwiftUI package job did not succeed")
+    log = release.gh("run", "view", run_id, "--job", str(package["id"]), "--log", "--repo", name)
+    if f"git checkout --progress --force {commit}" not in log:
+        raise ValueError("The SwiftUI package job did not check out the release commit")
+
+    artifact_name = f"MaterialsDataStudio-macos-swiftui-{version}"
+    artifacts = release.api(f"repos/{name}/actions/runs/{run_id}/artifacts?name={artifact_name}")["artifacts"]
+    if len(artifacts) != 1 or artifacts[0]["digest"] != digest or artifacts[0]["expired"]:
+        raise ValueError("The SwiftUI Actions artifact is unavailable or its digest differs")
+    archive = folder / "verified-swiftui-artifact.zip"
+    with archive.open("wb") as stream:
+        subprocess.run(["gh", "api", f"repos/{name}/actions/artifacts/{artifacts[0]['id']}/zip"],
+                       cwd=ROOT, stdout=stream, check=True)
+    if "sha256:" + release.digest(archive) != digest:
+        raise ValueError("The downloaded SwiftUI artifact differs from the verified archive")
+    dmg = dmg_name(version)
+    original = dmg.replace("-macos-arm64.dmg", "-swiftui-macos-arm64.dmg")
+    with zipfile.ZipFile(archive) as source:
+        if sorted(source.namelist()) != sorted((original, original + ".sha256")):
+            raise ValueError("The SwiftUI archive must contain its versioned DMG and checksum")
+        for filename in source.namelist():
+            with source.open(filename) as item, (folder / filename).open("wb") as destination:
+                shutil.copyfileobj(item, destination)
+    archive.unlink()
+    checksum = release.digest(folder / original)
+    release.validate_checksum_pair(folder, {original: checksum, original + ".sha256": ""}, original)
+    # The update catalog recognizes the canonical name. Keep the DMG bytes intact.
+    (folder / original).rename(folder / dmg)
+    (folder / (original + ".sha256")).unlink()
+    (folder / (dmg + ".sha256")).write_text(f"{checksum}  {dmg}\n", encoding="ascii")
+    build_desktop.verify_macos_image(folder / dmg, BUNDLE_NAME, folder, audit=True, version=version,
+                                     repository=name, swiftui=True)
+
+
+def record_restored_build(commit: str, version: str, folder: Path) -> None:
+    dmg = dmg_name(version)
     corresponding = folder / f"MaterialsDataStudio-v{version}-CorrespondingSources.zip"
     prepare_corresponding_sources.prepare(bundle_output=corresponding)
-    files = (dmg, checksum, dmg + ".audit.tar.gz", corresponding.name)
+    files = (dmg, dmg + ".sha256", dmg + ".audit.tar.gz", corresponding.name)
     (folder / "macos-development-build.json").write_text(json.dumps({
         "version": version, "source_commit": commit,
         "files": {item: release.digest(folder / item) for item in files},
@@ -97,18 +150,25 @@ def actions_audit(commit: str) -> PrivacyAudit:
                         upstream_sources={item["name"]: item["sha256"] for item in pinned})
 
 
-def prepare(name: str, version: str, output: Path, run_id: str, source_commit: str) -> None:
+def prepare(name: str, version: str, output: Path, run_id: str, source_commit: str, *,
+            swiftui_digest: str = "") -> None:
     if os.uname().sysname != "Darwin" or os.uname().machine != "arm64":
         raise ValueError("Preparation requires an Apple Silicon runner")
-    commit = read_source(name, run_id)
+    commit = source_commit if swiftui_digest else read_source(name, run_id)
     require_main_source(commit)
     if commit != source_commit:
         raise ValueError("Build source differs from the checked commit")
     output.mkdir(parents=True)
     staging = output.parent / "macos-local-audit"
     staging.mkdir()
-    if run_id:
+    if swiftui_digest:
+        if not ci_test_plan.tag_has_pr_evidence(name, commit):
+            raise ValueError("The SwiftUI release needs successful PR checks for the exact source tree")
+        restore_swiftui_build(name, commit, version, run_id, staging, swiftui_digest)
+        record_restored_build(commit, version, staging)
+    elif run_id:
         restore_build(name, commit, version, run_id, staging)
+        record_restored_build(commit, version, staging)
     else:
         build_desktop.build(staging, ROOT / ".test-tmp/desktop-build", macos_dev_version=version,
                             macos_audit=True, warm_user_cache=False)
@@ -124,7 +184,7 @@ def prepare(name: str, version: str, output: Path, run_id: str, source_commit: s
     }), encoding="utf-8")
 
 
-def publish(name: str, version: str, folder: Path, source_commit: str) -> None:
+def publish(name: str, version: str, folder: Path, source_commit: str, *, swiftui: bool = False) -> None:
     manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
     commit = manifest["source_commit"]
     expected = manifest["assets"]
@@ -150,9 +210,11 @@ def publish(name: str, version: str, folder: Path, source_commit: str) -> None:
         release.verify_remote(name, current["id"], expected)
         print("Verified existing immutable prerelease: " + current["html_url"])
         return
+    english = "macOS development build with the native SwiftUI workspace" if swiftui else "macOS development build"
+    japanese = "SwiftUIワークスペースを搭載したmacOS開発版" if swiftui else "macOS開発版"
     body = development.signed_release_notes(
-        f"## English\n\nmacOS development build {version} from `{commit[:12]}`. Install the Apple Silicon DMG.\n\n"
-        f"## 日本語\n\nコミット `{commit[:12]}` から作成したmacOS開発版 {version} です。Apple Silicon用DMGを使用してください。",
+        f"## English\n\n{english} {version} from `{commit[:12]}`. Install the Apple Silicon DMG.\n\n"
+        f"## 日本語\n\nコミット `{commit[:12]}` から作成した{japanese} {version} です。Apple Silicon用DMGを使用してください。",
         version,
     )
     draft = development.stage(name, version, commit, folder, body, current, expected)
@@ -167,6 +229,8 @@ def main() -> None:
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--source-commit", default="")
     parser.add_argument("--from-run", default="")
+    parser.add_argument("--swiftui-artifact-digest", default="")
+    parser.add_argument("--swiftui", action="store_true")
     args = parser.parse_args()
     version = release_version(args.version)
     if "-dev." not in version:
@@ -182,9 +246,10 @@ def main() -> None:
     elif args.assets is None or not args.source_commit:
         parser.error("--assets and --source-commit are required")
     elif args.action == "prepare":
-        prepare(name, version, args.assets.resolve(), args.from_run, args.source_commit)
+        prepare(name, version, args.assets.resolve(), args.from_run, args.source_commit,
+                swiftui_digest=args.swiftui_artifact_digest)
     else:
-        publish(name, version, args.assets.resolve(), args.source_commit)
+        publish(name, version, args.assets.resolve(), args.source_commit, swiftui=args.swiftui)
 
 
 if __name__ == "__main__":
