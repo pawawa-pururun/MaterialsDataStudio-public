@@ -175,7 +175,9 @@ Linuxでは互換ランチャーの明示設定かH5XPへの書き出しを利�
 Xcode 26以降を使い、`uv run python -m scripts.build_desktop --swiftui`を実行します。
 名前に`swiftui`が付いたDMGを開き、Materials Data Studioを起動します。ウェルカム
 画面から最近の文書、Materials Analysis、Graph Editorを開けます。作業画面では左で
-対象を選び、中央で図や表を確認し、右のインスペクタで設定します。
+対象を選び、中央で図や表を確認し、右のインスペクタで設定します。左の検索欄で一覧を絞り込めます。
+ペインの境界をドラッグすると幅を変更できます。サイドバーとインスペクタはツールバーまたは
+「表示」メニューから開閉できます。
 
 Materials AnalysisでXRD・MPMS・PPMSデータを取り込み、ツールバーからMDSSに保存、
 図の書き出し、表示中のプロットのGraph Editorへの転送を行えます。Graph Editorでは

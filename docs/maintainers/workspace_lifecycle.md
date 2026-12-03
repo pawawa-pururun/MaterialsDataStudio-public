@@ -153,10 +153,12 @@ over stdio for document handling, analysis and rendering. The helper uses offscr
 Qt for workflows whose plot specifications still come from the analysis modules.
 The existing command-line worker entry points retain their bundle paths.
 
-The interface uses fixed, resizable side panels, a context-specific Inspector and
-a unified toolbar. The scientific preview is rendered on an opaque canvas. Teal
-selection and system symbols carry navigation state, and the zoom controls use the
-system glass material. References
+SwiftUI's split view, sidebar list, and Inspector own the workspace pane boundaries,
+row selection, resizing, and toolbar placement. macOS supplies the window materials
+and accent colors. The scientific preview is opaque and zoom uses a system control
+group. Follow the [BAMA macOS design skill](https://github.com/daveebbelaar/bama)
+and [Apple Design skill](https://github.com/dickwu/apple-design-skill) when reviewing
+toolbar placement, interaction states, and visual hierarchy. Additional references
 [Sketch Copenhagen](https://www.sketch.com/blog/a-tour-of-copenhagen/),
 [Sketch on Refero Styles](https://styles.refero.design/style/4caadb3c-3865-4a4d-9e1a-46478ac71078),
 and [Apple's macOS design updates](https://developer.apple.com/videos/play/wwdc2026/289/).

@@ -54,8 +54,11 @@ def check(work: Path) -> None:
         raise RuntimeError(f"Failed to build synthetic documents: {[r.get('error') for r in replies]}")
     executable = build_macos_workspace(work / "Materials Data Studio.app", debug=True)
     for name, doc, dark, tool in (
+        ("welcome-light", None, False, ""), ("welcome-dark", None, True, ""),
         ("analysis-light", session, False, ""), ("analysis-dark", session, True, ""),
         ("graph-light", graph, False, ""), ("graph-dark", graph, True, ""),
+        ("analysis-narrow", session, False, ""), ("graph-narrow", graph, True, ""),
+        ("graph-panels-hidden", graph, False, ""),
         ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
         ("mpms-light", magnetization, False, ""), ("heat-capacity-dark", heat, True, ""),
         ("analysis-workbench", session, True, "workbench_open"),
@@ -66,9 +69,16 @@ def check(work: Path) -> None:
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)
         start = time.monotonic()
+        scene = {
+            "MDS_SWIFTUI_TEST_WELCOME": str(int(doc is None)),
+            "MDS_SWIFTUI_TEST_NARROW": str(int(name.endswith("-narrow"))),
+            "MDS_SWIFTUI_TEST_HIDE_PANELS": str(int(name.endswith("-hidden"))),
+        }
+        if doc is not None:
+            scene["MDS_SWIFTUI_TEST_DOCUMENT"] = str(doc)
         subprocess.run(
             [str(executable)], check=True, timeout=90, cwd=ROOT,
-            env={**env, "MDS_SWIFTUI_TEST_DOCUMENT": str(doc),
+            env={**env, **scene,
                  "MDS_SWIFTUI_TEST_CAPTURE": str(capture), "MDS_SWIFTUI_TEST_DARK": str(int(dark)),
                  "MDS_SWIFTUI_TEST_TOOL": tool, "MDS_SWIFTUI_TEST_WAVES": str(waves)},
         )
