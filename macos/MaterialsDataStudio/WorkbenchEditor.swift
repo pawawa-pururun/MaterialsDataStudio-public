@@ -18,7 +18,7 @@ struct WorkbenchEditor: View {
         if let workbench = model.workspace.workbench {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Label("Analysis Workbench", systemImage: "rectangle.split.3x1").font(.headline)
+                    Text("Analysis Workbench").font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if workbench.busy {
                         ProgressView().controlSize(.small)
@@ -26,8 +26,7 @@ struct WorkbenchEditor: View {
                     }
                     Button("Done") { model.run("workbench_close") }.disabled(workbench.busy || model.busy)
                 }
-                .padding(14).background(.bar)
-                Divider()
+                .padding(16)
                 HSplitView {
                     navigator(workbench)
                         .frame(minWidth: 185, idealWidth: 250, maxWidth: 345)
@@ -46,7 +45,7 @@ struct WorkbenchEditor: View {
                         default: results(workbench)
                         }
                     }
-                    .padding(14)
+                    .padding(16)
                     .frame(minWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
                     .layoutPriority(1)
                 }

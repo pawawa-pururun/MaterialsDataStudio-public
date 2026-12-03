@@ -26,14 +26,11 @@ struct CifStructureEditor: View {
         if let structure = model.workspace.cifStructure {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Label("CIF Structure", systemImage: "cube.transparent")
-                        .font(.headline)
+                    Text("CIF Structure").font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Text(structure.name).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .padding(14)
-                .background(.bar)
-                Divider()
+                .padding(16)
                 HSplitView {
                     List(selection: $section) {
                         Label("Unit Cell", systemImage: "cube").tag("cell")
@@ -55,7 +52,7 @@ struct CifStructureEditor: View {
                     Button("Cancel") { model.run("cif_edit_close") }.keyboardShortcut(.cancelAction)
                     Button("Simulate") { submit("apply") }.buttonStyle(.borderedProminent)
                 }
-                .padding(14)
+                .padding(16)
             }
             .frame(minWidth: 720, idealWidth: 880, minHeight: 450, idealHeight: 550)
             .background(Color(nsColor: .windowBackgroundColor))

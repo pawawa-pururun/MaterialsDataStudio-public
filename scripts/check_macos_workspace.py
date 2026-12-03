@@ -57,7 +57,7 @@ def check(work: Path) -> None:
         ("welcome-light", None, False, ""), ("welcome-dark", None, True, ""),
         ("analysis-light", session, False, ""), ("analysis-dark", session, True, ""),
         ("graph-light", graph, False, ""), ("graph-dark", graph, True, ""),
-        ("analysis-narrow", session, False, ""), ("graph-narrow", graph, True, ""),
+        ("analysis-narrow", session, False, ""), ("graph-ja-narrow", graph, True, ""),
         ("graph-panels-hidden", graph, False, ""),
         ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
         ("mpms-light", magnetization, False, ""), ("heat-capacity-dark", heat, True, ""),
@@ -76,8 +76,13 @@ def check(work: Path) -> None:
         }
         if doc is not None:
             scene["MDS_SWIFTUI_TEST_DOCUMENT"] = str(doc)
+        arguments = [str(executable)]
+        if name.endswith("-narrow"):
+            arguments += ["-AppleShowScrollBars", "Always"]
+        if name == "graph-ja-narrow":
+            arguments += ["-AppleLanguages", "(ja)"]
         subprocess.run(
-            [str(executable)], check=True, timeout=90, cwd=ROOT,
+            arguments, check=True, timeout=90, cwd=ROOT,
             env={**env, **scene,
                  "MDS_SWIFTUI_TEST_CAPTURE": str(capture), "MDS_SWIFTUI_TEST_DARK": str(int(dark)),
                  "MDS_SWIFTUI_TEST_TOOL": tool, "MDS_SWIFTUI_TEST_WAVES": str(waves)},

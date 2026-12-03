@@ -31,7 +31,11 @@ struct WorkspaceView: View {
 
     var body: some View {
         trackedLayout
-            .background { DocumentEditedIndicator(isEdited: !isWelcome && state.dirty == true).allowsHitTesting(false) }
+            .background {
+                DocumentEditedIndicator(isEdited: !isWelcome && state.dirty == true)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
             .task(id: shouldPollAnalysis) { await pollAnalysis() }
             .alert("Materials Data Studio", isPresented: errorPresented) {
                 Button("OK", role: .cancel) { model.error = nil }
@@ -79,11 +83,10 @@ struct WorkspaceView: View {
                     .navigationSplitViewColumnWidth(min: 184, ideal: 232, max: 320)
             } detail: {
                 canvas
-                    .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 360)
                     .navigationTitle(model.name)
                     .toolbar { workspaceToolbar }
             }
-            .navigationSplitViewStyle(.balanced)
             .inspector(isPresented: $showInspector) {
                 inspector
                     .inspectorColumnWidth(min: 240, ideal: 280, max: 400)
@@ -637,12 +640,19 @@ private struct DocumentEditedIndicator: NSViewRepresentable {
 
     final class WindowView: NSView {
         var isEdited = false {
-            didSet { window?.isDocumentEdited = isEdited }
+            didSet { if oldValue != isEdited { updateWindow() } }
         }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            window?.isDocumentEdited = isEdited
+            updateWindow()
+        }
+
+        private func updateWindow() {
+            Task { @MainActor [weak self] in
+                guard let self, let window, window.isDocumentEdited != isEdited else { return }
+                window.isDocumentEdited = isEdited
+            }
         }
     }
 

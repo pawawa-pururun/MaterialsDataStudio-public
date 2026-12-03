@@ -13,14 +13,6 @@ enum UtilityKind: String, CaseIterable, Identifiable {
         case .rasx: "RASX Converter"
         }
     }
-
-    var icon: String {
-        switch self {
-        case .molarMass: "scalemass"
-        case .radii: "atom"
-        case .rasx: "arrow.left.arrow.right"
-        }
-    }
 }
 
 struct UtilityEditor: View {
@@ -41,13 +33,12 @@ struct UtilityEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Label(kind.title, systemImage: kind.icon).font(.headline)
+                Text(kind.title).font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
                 Button("Done") { dismiss() }.disabled(model.busy)
             }
-            .padding(14).background(.bar)
-            Divider()
+            .padding(16)
             Group {
                 switch kind {
                 case .molarMass: molecularWeight
@@ -55,7 +46,8 @@ struct UtilityEditor: View {
                 case .rasx: rasxConverter
                 }
             }
-            .padding(14)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
             .disabled(model.busy)
         }
         .frame(minWidth: 620, idealWidth: 700, minHeight: 400, idealHeight: 480)

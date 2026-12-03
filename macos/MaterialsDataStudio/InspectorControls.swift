@@ -386,7 +386,7 @@ struct GraphCommands: View {
                     .padding(8)
             }
             .frame(height: 190)
-            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+            .background(Color(nsColor: .textBackgroundColor))
             TextField("Command", text: $source)
                 .font(.system(.body, design: .monospaced))
                 .accessibilityIdentifier("graph-command")
