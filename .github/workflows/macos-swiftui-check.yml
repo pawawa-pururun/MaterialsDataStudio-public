@@ -9,6 +9,14 @@ on:
         description: Verify a mounted SwiftUI development DMG
         type: boolean
         default: false
+      development_version:
+        description: Development version for a downloadable DMG
+        type: string
+        default: ''
+      source_sha:
+        description: Exact source commit to test and package
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -29,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - run: sw_vers && xcodebuild -version && test "$(uname -m)" = arm64
@@ -50,12 +59,34 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '15.0'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
+      DEVELOPMENT_VERSION: ${{ inputs.development_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - run: sw_vers && xcodebuild -version && test "$(uname -m)" = arm64
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: uv sync --frozen --extra dev
-      - run: uv run --no-sync python -m scripts.build_desktop --swiftui
+      - name: Build and verify the SwiftUI DMG
+        shell: bash
+        run: |
+          build_args=(--swiftui)
+          if [ -n "$DEVELOPMENT_VERSION" ]; then
+            build_args+=(--macos-dev-version "$DEVELOPMENT_VERSION")
+          fi
+          uv run --no-sync python -m scripts.build_desktop "${build_args[@]}"
+          if [ -n "$DEVELOPMENT_VERSION" ]; then
+            (cd release_assets && shasum -a 256 -c "MaterialsDataStudio-v$DEVELOPMENT_VERSION-swiftui-macos-arm64.dmg.sha256")
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: github.event_name == 'workflow_dispatch' && inputs.development_version != ''
+        with:
+          name: MaterialsDataStudio-macos-swiftui-${{ inputs.development_version }}
+          path: |
+            release_assets/MaterialsDataStudio-v${{ inputs.development_version }}-swiftui-macos-arm64.dmg
+            release_assets/MaterialsDataStudio-v${{ inputs.development_version }}-swiftui-macos-arm64.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
