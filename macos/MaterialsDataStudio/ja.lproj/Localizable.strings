@@ -9,6 +9,8 @@
 "Toggle Navigator" = "ナビゲータの表示を切り替え";
 "Toggle Inspector" = "インスペクタの表示を切り替え";
 "Show or hide the inspector (Control-Command-I)" = "インスペクタを表示または非表示にします（Control-Command-I）";
+"Show Inspector" = "インスペクタを表示";
+"Hide Inspector" = "インスペクタを非表示";
 "Analysis Module" = "解析モジュール";
 "Save" = "保存";
 "Save As…" = "別名で保存…";

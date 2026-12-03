@@ -153,9 +153,10 @@ over stdio for document handling, analysis and rendering. The helper uses offscr
 Qt for workflows whose plot specifications still come from the analysis modules.
 The existing command-line worker entry points retain their bundle paths.
 
-SwiftUI's split view, sidebar list, and Inspector own the workspace pane boundaries,
-row selection, resizing, and toolbar placement. macOS supplies the window materials
-and accent colors. The scientific preview is opaque and zoom uses a system control
+SwiftUI's navigation split view and sidebar list own the sidebar boundary and row
+selection. A horizontal split in the detail view keeps the inspector resizable.
+macOS supplies the window materials and accent colors. The scientific preview is
+opaque and zoom uses a system control
 group. Follow the [BAMA macOS design skill](https://github.com/daveebbelaar/bama)
 and [Apple Design skill](https://github.com/dickwu/apple-design-skill) when reviewing
 toolbar placement, interaction states, and visual hierarchy. Additional references

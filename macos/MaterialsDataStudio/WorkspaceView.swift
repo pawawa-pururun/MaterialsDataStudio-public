@@ -3,11 +3,11 @@ import SwiftUI
 
 struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
+    @Binding var showInspector: Bool
     #if DEBUG
     @Environment(\.openSettings) private var openSettings
     #endif
     @State private var columns: NavigationSplitViewVisibility = .all
-    @State private var showInspector = true
     @State private var filter = ""
     @State private var selectedRecent: String?
     @State private var tableIsWave: Bool?
@@ -82,15 +82,21 @@ struct WorkspaceView: View {
                 navigator
                     .navigationSplitViewColumnWidth(min: 184, ideal: 232, max: 320)
             } detail: {
-                canvas
-                    .frame(minWidth: 360)
+                workspaceDetail
                     .navigationTitle(model.name)
                     .toolbar { workspaceToolbar }
             }
-            .inspector(isPresented: $showInspector) {
-                inspector
-                    .inspectorColumnWidth(min: 240, ideal: 280, max: 400)
-                    .toolbar { inspectorToolbar }
+        }
+    }
+
+    private var workspaceDetail: some View {
+        // Keep the inspector in the detail pane. Attaching a SwiftUI inspector
+        // to the navigation split can trigger an AppKit constraint loop on macOS 27.
+        HSplitView {
+            canvas.frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
+            if showInspector {
+                inspector.frame(minWidth: 240, idealWidth: 280, maxWidth: 400)
             }
         }
     }
@@ -221,13 +227,6 @@ struct WorkspaceView: View {
             }
         }
         secondaryCommands
-    }
-
-    @ToolbarContentBuilder
-    private var inspectorToolbar: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            ToolbarSpacer(.flexible)
-        }
         ToolbarItem(placement: .primaryAction) {
             Button("Inspector", systemImage: "sidebar.trailing") { showInspector.toggle() }
                 .help("Show or hide the inspector (Control-Command-I)")
