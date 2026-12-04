@@ -56,8 +56,9 @@ signing identity and notarytool profile through the build script.
 
 Build the Mac review workspace with Xcode 26 or later and
 `uv run python -m scripts.build_desktop --swiftui`. Open the DMG marked
-`swiftui` and launch Materials Data Studio. The Welcome screen opens recent
-documents and switches between Materials Analysis and Graph Editor. Both
+`swiftui` and launch Materials Data Studio. In the Welcome window, choose
+**Materials Analysis** or **Graph Editor** under **Start a Workspace**. Select a recent
+document or use **Open Document** to browse for a file. Both
 workspaces keep the source list on the left, the figure or data table in the
 center, and editing controls in the Inspector. Filter the source list using its
 search field. Drag the pane boundaries to resize them. Use the toolbar or
