@@ -173,8 +173,9 @@ Linuxでは互換ランチャーの明示設定かH5XPへの書き出しを利�
 ## Apple Silicon向けSwiftUI確認ビルド
 
 Xcode 26以降を使い、`uv run python -m scripts.build_desktop --swiftui`を実行します。
-名前に`swiftui`が付いたDMGを開き、Materials Data Studioを起動します。ウェルカム
-画面から最近の文書、Materials Analysis、Graph Editorを開けます。作業画面では左で
+名前に`swiftui`が付いたDMGを開き、Materials Data Studioを起動します。起動画面の
+**ワークスペースを開く**から解析またはグラフエディターを選びます。文書は**最近使った文書**の
+一覧から選ぶか、**文書を開く**から探せます。作業画面では左で
 対象を選び、中央で図や表を確認し、右のインスペクタで設定します。左の検索欄で一覧を絞り込めます。
 ペインの境界をドラッグすると幅を変更できます。サイドバーとインスペクタはツールバーまたは
 「表示」メニューから開閉できます。
