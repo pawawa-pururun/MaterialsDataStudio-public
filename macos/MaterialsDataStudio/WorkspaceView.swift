@@ -9,7 +9,6 @@ struct WorkspaceView: View {
     #endif
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var filter = ""
-    @State private var selectedRecent: String?
     @State private var tableIsWave: Bool?
     @State private var showCommands = false
     @State private var showCreateGraph = false
@@ -74,7 +73,7 @@ struct WorkspaceView: View {
     @ViewBuilder
     private var workspaceLayout: some View {
         if isWelcome {
-            welcome
+            WorkspaceWelcome(model: model)
                 .navigationTitle("Materials Data Studio")
                 .toolbar { secondaryCommands }
         } else {
@@ -163,7 +162,6 @@ struct WorkspaceView: View {
     private func resetSelection() {
         syncSelectedDataset()
         filter = ""
-        selectedRecent = nil
         tableIsWave = nil
         zoom = 1
     }
@@ -183,17 +181,7 @@ struct WorkspaceView: View {
                 toolButton("Stop Analysis", "stop.circle") { model.run("analysis_stop") }
             } else {
                 if model.busy { ProgressView().controlSize(.small).accessibilityLabel("Processing") }
-                if isGraph {
-                    Menu {
-                        Button("Load Waves…") { model.importGraphData() }
-                        Button("Create Graph or Table") { showCreateGraph = true }
-                            .disabled(state.waves?.isEmpty != false)
-                    } label: {
-                        Label("Add to Graph Document", systemImage: "plus")
-                    }
-                    .help("Add to Graph Document")
-                    .disabled(model.busy)
-                } else {
+                if !isGraph {
                     toolButton("Import Data", "plus") { model.importData() }
                     toolButton("Edit Plot in Graph Editor", "chart.xyaxis.line") {
                         if !state.hasGraph || model.mayReplace() { model.run("transfer") }
@@ -211,19 +199,24 @@ struct WorkspaceView: View {
                         .disabled(items.isEmpty)
                     }
                 }
-                Menu {
-                    Button("Save Document") { model.save() }
-                    Button("Save Document As…") { model.save(asNew: true) }
-                    Divider()
-                    Button(isGraph ? "Export Graph…" : "Export Analysis Plot…") { showPlotExport = true }
-                        .disabled(state.exportOptions == nil)
-                    Button("Send to Igor Pro…") { model.run("send_to_igor") }
-                        .disabled(model.preview == nil)
-                } label: {
-                    Label("Save and Export", systemImage: "square.and.arrow.up")
+            }
+        }
+        if state.analysisJobBusy != true {
+            if isGraph {
+                toolbarMenu("Add to Graph Document", symbol: "plus", disabled: model.busy) {
+                    Button("Load Waves…") { model.importGraphData() }
+                    Button("Create Graph or Table") { showCreateGraph = true }
+                        .disabled(state.waves?.isEmpty != false)
                 }
-                .help("Save and export")
-                .disabled(model.busy)
+            }
+            toolbarMenu("Save and Export", symbol: "square.and.arrow.up", disabled: model.busy) {
+                Button("Save Document") { model.save() }
+                Button("Save Document As…") { model.save(asNew: true) }
+                Divider()
+                Button(isGraph ? "Export Graph…" : "Export Analysis Plot…") { showPlotExport = true }
+                    .disabled(state.exportOptions == nil)
+                Button("Send to Igor Pro…") { model.run("send_to_igor") }
+                    .disabled(model.preview == nil)
             }
         }
         secondaryCommands
@@ -235,28 +228,39 @@ struct WorkspaceView: View {
 
     @ToolbarContentBuilder
     private var secondaryCommands: some ToolbarContent {
-        ToolbarItem(placement: .automatic) {
-            Menu {
-                if isGraph {
-                    Button("Graph Commands…") { showCommands = true }
-                        .keyboardShortcut("k")
-                } else if !isWelcome {
-                    Button("Analysis Workbench…") { model.run("workbench_open") }
-                        .keyboardShortcut("a", modifiers: [.command, .shift])
-                        .disabled(model.busy || model.toolIsBusy)
-                }
-                ForEach(UtilityKind.allCases) { kind in
-                    Button(kind.title) { utility = kind }
-                        .disabled(model.busy || model.toolIsBusy)
-                }
-                Divider()
-                Button("Recovery Center…") { model.run("recovery_list") }
+        toolbarMenu("More", symbol: "ellipsis") {
+            if isGraph {
+                Button("Graph Commands…") { showCommands = true }
+                    .keyboardShortcut("k")
+            } else if !isWelcome {
+                Button("Analysis Workbench…") { model.run("workbench_open") }
+                    .keyboardShortcut("a", modifiers: [.command, .shift])
                     .disabled(model.busy || model.toolIsBusy)
-                Button("Open Existing Desktop Tools") { model.openDesktopTools() }
-            } label: {
-                Label("More", systemImage: "ellipsis")
             }
-            .help("More")
+            ForEach(UtilityKind.allCases) { kind in
+                Button(kind.title) { utility = kind }
+                    .disabled(model.busy || model.toolIsBusy)
+            }
+            Divider()
+            Button("Recovery Center…") { model.run("recovery_list") }
+                .disabled(model.busy || model.toolIsBusy)
+            Button("Open Existing Desktop Tools") { model.openDesktopTools() }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private func toolbarMenu<Items: View>(
+        _ title: LocalizedStringKey, symbol: String, disabled: Bool = false, @ViewBuilder items: () -> Items
+    ) -> some ToolbarContent {
+        let item = ToolbarItem(placement: .automatic) {
+            ToolbarPullDown(title: title, symbol: symbol, items: items())
+                .disabled(disabled)
+        }
+        // The pull-down tracks and draws its own entire surface.
+        if #available(macOS 26.0, *) {
+            item.sharedBackgroundVisibility(.hidden)
+        } else {
+            item
         }
     }
 
@@ -264,57 +268,6 @@ struct WorkspaceView: View {
         Button(action: action) { Label(LocalizedStringKey(title), systemImage: icon) }
             .help(Text(LocalizedStringKey(title)))
             .disabled(model.busy)
-    }
-
-    private var welcome: some View {
-        HStack(alignment: .top, spacing: 40) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Materials Data Studio").font(.largeTitle.weight(.semibold))
-                Text("Analyze measurements and prepare scientific figures.")
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 8) {
-                    welcomeAction("Materials Analysis") { model.openWorkspace("analysis") }
-                    welcomeAction("Graph Editor") { model.openWorkspace("graph") }
-                    welcomeAction("Open Document…") { model.openDocument() }
-                }
-                if model.busy { ProgressView().controlSize(.small).accessibilityLabel("Opening workspace") }
-            }
-            .frame(width: 260, alignment: .leading)
-
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Recent Documents").font(.headline)
-                if state.recents.isEmpty {
-                    Text("No Recent Documents").foregroundStyle(.secondary)
-                } else {
-                    List(state.recents, id: \.self, selection: $selectedRecent) { path in
-                        let url = URL(fileURLWithPath: path)
-                        navigatorLabel(url.lastPathComponent, detail: url.deletingLastPathComponent().lastPathComponent)
-                            .tag(path)
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .disabled(model.busy)
-                    .onChange(of: selectedRecent) { _, path in
-                        guard let path else { return }
-                        model.open(URL(fileURLWithPath: path))
-                        selectedRecent = nil
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .padding(40)
-        .frame(maxWidth: 820, maxHeight: .infinity, alignment: .topLeading)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func welcomeAction(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(LocalizedStringKey(title))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(.bordered)
-        .disabled(model.busy)
     }
 
     private enum NavigatorSelection: Hashable {
@@ -633,6 +586,58 @@ struct WorkspaceView: View {
         }
     }
 }
+
+private struct ToolbarPullDown<Items: View>: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let items: Items
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            Label(title, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .background(
+            .primary.opacity(enabled && hovering ? 0.11 : 0.035),
+            in: Capsule()
+        )
+        .contentShape(Capsule())
+        .onHover { hovering = $0 }
+        .help(Text(title))
+        .accessibilityLabel(Text(title))
+        #if DEBUG
+        .background {
+            if symbol == "plus", ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOLBAR_HOVER"] == "1" {
+                ToolbarHoverProbe().allowsHitTesting(false)
+            }
+        }
+        #endif
+    }
+}
+
+#if DEBUG
+struct ToolbarHoverProbe: NSViewRepresentable {
+    @MainActor private(set) static weak var view: NSView?
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        Self.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+#endif
 
 private struct DocumentEditedIndicator: NSViewRepresentable {
     let isEdited: Bool

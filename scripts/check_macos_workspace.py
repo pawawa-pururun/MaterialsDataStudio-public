@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 from scripts.build_macos_workspace import ROOT, build_macos_workspace
 
 
@@ -55,8 +55,10 @@ def check(work: Path) -> None:
     executable = build_macos_workspace(work / "Materials Data Studio.app", debug=True)
     for name, doc, dark, tool in (
         ("welcome-light", None, False, ""), ("welcome-dark", None, True, ""),
+        ("welcome-ja-narrow", None, False, ""), ("welcome-empty", None, False, ""),
         ("analysis-light", session, False, ""), ("analysis-dark", session, True, ""),
         ("graph-light", graph, False, ""), ("graph-dark", graph, True, ""),
+        ("graph-toolbar-hover", graph, False, ""),
         ("analysis-narrow", session, False, ""), ("graph-ja-narrow", graph, True, ""),
         ("graph-panels-hidden", graph, False, ""),
         ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
@@ -79,8 +81,13 @@ def check(work: Path) -> None:
         arguments = [str(executable)]
         if name.endswith("-narrow"):
             arguments += ["-AppleShowScrollBars", "Always"]
-        if name == "graph-ja-narrow":
+        if "-ja-" in name:
             arguments += ["-AppleLanguages", "(ja)"]
+        if name == "welcome-empty":
+            scene["MDS_SETTINGS_DIRECTORY"] = str(work / "empty-welcome-settings")
+        if name == "graph-toolbar-hover":
+            scene["MDS_SWIFTUI_TEST_TOOLBAR_HOVER"] = "1"
+            capture.with_name(f"{name}-idle.png").unlink(missing_ok=True)
         subprocess.run(
             arguments, check=True, timeout=90, cwd=ROOT,
             env={**env, **scene,
@@ -93,6 +100,13 @@ def check(work: Path) -> None:
             }.get(tool, (800 if tool else 820, 520))
             if image.width < minimum_width or image.height < minimum_height or len(image.convert("RGB").getcolors(128) or []) == 1:
                 raise RuntimeError(f"Invalid or blank native workspace capture: {name}")
+            if name == "graph-toolbar-hover":
+                with Image.open(capture.with_name(f"{name}-idle.png")) as idle:
+                    # The top band contains the title and toolbar. Ignore changes over the plot.
+                    toolbar = (0, 0, image.width, image.height // 7)
+                    difference = ImageChops.difference(image.convert("RGB").crop(toolbar), idle.convert("RGB").crop(toolbar))
+                    if difference.getbbox() is None:
+                        raise RuntimeError("The graph toolbar did not change with the pointer over Add")
         print(f"{name} rendered in {time.monotonic() - start:.2f} seconds", flush=True)
 
 

@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import Darwin
 import SwiftUI
 
@@ -61,20 +62,62 @@ struct MaterialsDataStudioApp: App {
                 }
             }
             let view = content.superview ?? content
-            view.displayIfNeeded()
-            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
-                failTestCapture("AppKit could not capture the workspace window.")
+            if options["MDS_SWIFTUI_TEST_TOOLBAR_HOVER"] == "1" {
+                await moveTestPointerToGraphMenu(in: window, captureView: view, output: output)
             }
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            guard let data = bitmap.representation(using: .png, properties: [:]) else {
-                failTestCapture("AppKit could not encode the workspace capture.")
+            writeTestCapture(of: view, to: output)
+            exit(EXIT_SUCCESS)
+        }
+    }
+
+    private func writeTestCapture(of view: NSView, to output: String) {
+        view.displayIfNeeded()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            failTestCapture("AppKit could not capture the workspace window.")
+        }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let data = bitmap.representation(using: .png, properties: [:]) else {
+            failTestCapture("AppKit could not encode the workspace capture.")
+        }
+        do {
+            try data.write(to: URL(fileURLWithPath: output), options: .atomic)
+        } catch {
+            failTestCapture(error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private func moveTestPointerToGraphMenu(in window: NSWindow, captureView: NSView, output: String) async {
+        window.makeKeyAndOrderFront(nil)
+        try? await Task.sleep(for: .milliseconds(200))
+        guard let button = ToolbarHoverProbe.view, button.window === window, button.bounds.width > 1,
+              let screenTop = NSScreen.screens.first?.frame.maxY else {
+            failTestCapture("Could not locate the Add to Graph Document toolbar control.")
+        }
+        window.acceptsMouseMovedEvents = true
+        func move(to location: NSPoint) -> NSPoint {
+            let location = window.convertPoint(toScreen: location)
+            let point = CGPoint(x: location.x, y: screenTop - location.y)
+            guard CGWarpMouseCursorPosition(point) == .success else {
+                failTestCapture("Could not move the pointer during the toolbar hover check.")
             }
-            do {
-                try data.write(to: URL(fileURLWithPath: output), options: .atomic)
-                exit(EXIT_SUCCESS)
-            } catch {
-                failTestCapture(error.localizedDescription)
-            }
+            // A warp alone does not deliver tracking events. Send the movement
+            // through the window server so AppKit updates the native controls.
+            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+            return location
+        }
+        _ = move(to: captureView.convert(NSPoint(x: captureView.bounds.midX, y: captureView.bounds.midY), to: nil))
+        try? await Task.sleep(for: .milliseconds(300))
+        let idle = URL(fileURLWithPath: output).deletingPathExtension().path + "-idle.png"
+        writeTestCapture(of: captureView, to: idle)
+        // Use the trailing part of the control, away from the plus icon.
+        let point = NSPoint(x: button.bounds.minX + button.bounds.width * 0.72, y: button.bounds.midY)
+        let target = move(to: button.convert(point, to: nil))
+        try? await Task.sleep(for: .milliseconds(450))
+        let actual = NSEvent.mouseLocation
+        guard hypot(actual.x - target.x, actual.y - target.y) < 2 else {
+            failTestCapture("The pointer did not reach the trailing part of the graph menu control.")
         }
     }
 
