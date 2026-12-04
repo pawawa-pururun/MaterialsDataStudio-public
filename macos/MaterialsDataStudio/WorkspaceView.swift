@@ -253,13 +253,10 @@ struct WorkspaceView: View {
         _ title: LocalizedStringKey, symbol: String, disabled: Bool = false, @ViewBuilder items: () -> Items
     ) -> some ToolbarContent {
         let item = ToolbarItem(placement: .automatic) {
-            Menu(content: items) { Label(title, systemImage: symbol) }
-                .menuStyle(.borderlessButton)
-                .help(Text(title))
+            ToolbarPullDown(title: title, symbol: symbol, items: items())
                 .disabled(disabled)
         }
-        // The native pull-down supplies its own hover bezel. A second toolbar
-        // glass background leaves a separate rim around that highlight.
+        // The pull-down tracks and draws its own entire surface.
         if #available(macOS 26.0, *) {
             item.sharedBackgroundVisibility(.hidden)
         } else {
@@ -589,6 +586,58 @@ struct WorkspaceView: View {
         }
     }
 }
+
+private struct ToolbarPullDown<Items: View>: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let items: Items
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            Label(title, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .background(
+            .primary.opacity(enabled && hovering ? 0.11 : 0.035),
+            in: Capsule()
+        )
+        .contentShape(Capsule())
+        .onHover { hovering = $0 }
+        .help(Text(title))
+        .accessibilityLabel(Text(title))
+        #if DEBUG
+        .background {
+            if symbol == "plus", ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOLBAR_HOVER"] == "1" {
+                ToolbarHoverProbe().allowsHitTesting(false)
+            }
+        }
+        #endif
+    }
+}
+
+#if DEBUG
+struct ToolbarHoverProbe: NSViewRepresentable {
+    @MainActor private(set) static weak var view: NSView?
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        Self.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+#endif
 
 private struct DocumentEditedIndicator: NSViewRepresentable {
     let isEdited: Bool
