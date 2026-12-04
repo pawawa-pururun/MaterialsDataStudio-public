@@ -95,23 +95,31 @@ struct MaterialsDataStudioApp: App {
         guard let button = menu?.view, let screenTop = NSScreen.screens.first?.frame.maxY else {
             failTestCapture("Could not locate the Add to Graph Document toolbar control.")
         }
-        func move(to location: NSPoint) {
+        window.acceptsMouseMovedEvents = true
+        func move(to location: NSPoint) -> NSPoint {
             let location = window.convertPoint(toScreen: location)
             let point = CGPoint(x: location.x, y: screenTop - location.y)
             guard CGWarpMouseCursorPosition(point) == .success else {
                 failTestCapture("Could not move the pointer during the toolbar hover check.")
             }
+            // A warp alone does not deliver tracking events. Send the movement
+            // through the window server so AppKit updates the native controls.
             CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
-                .postToPid(getpid())
+                .post(tap: .cghidEventTap)
+            return location
         }
-        move(to: captureView.convert(NSPoint(x: captureView.bounds.midX, y: captureView.bounds.midY), to: nil))
+        _ = move(to: captureView.convert(NSPoint(x: captureView.bounds.midX, y: captureView.bounds.midY), to: nil))
         try? await Task.sleep(for: .milliseconds(300))
         let idle = URL(fileURLWithPath: output).deletingPathExtension().path + "-idle.png"
         writeTestCapture(of: captureView, to: idle)
         // Use the trailing part of the control, away from the plus icon.
-        let point = NSPoint(x: button.bounds.width * 0.72, y: button.bounds.midY)
-        move(to: button.convert(point, to: nil))
-        try? await Task.sleep(for: .milliseconds(250))
+        let point = NSPoint(x: button.bounds.minX + button.bounds.width * 0.72, y: button.bounds.midY)
+        let target = move(to: button.convert(point, to: nil))
+        try? await Task.sleep(for: .milliseconds(450))
+        let actual = NSEvent.mouseLocation
+        guard hypot(actual.x - target.x, actual.y - target.y) < 2 else {
+            failTestCapture("The pointer did not reach the trailing part of the graph menu control.")
+        }
     }
 
     private func failTestCapture(_ reason: String) -> Never {
