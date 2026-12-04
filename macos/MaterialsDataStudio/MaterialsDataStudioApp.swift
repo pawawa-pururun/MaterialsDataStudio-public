@@ -88,11 +88,10 @@ struct MaterialsDataStudioApp: App {
 
     @MainActor
     private func moveTestPointerToGraphMenu(in window: NSWindow, captureView: NSView, output: String) async {
-        let items = window.toolbar?.visibleItems ?? []
-        let menu = items.first {
-            [$0.label, $0.paletteLabel, $0.toolTip].contains("Add to Graph Document")
-        }
-        guard let button = menu?.view, let screenTop = NSScreen.screens.first?.frame.maxY else {
+        window.makeKeyAndOrderFront(nil)
+        try? await Task.sleep(for: .milliseconds(200))
+        guard let button = ToolbarHoverProbe.view, button.window === window, button.bounds.width > 1,
+              let screenTop = NSScreen.screens.first?.frame.maxY else {
             failTestCapture("Could not locate the Add to Graph Document toolbar control.")
         }
         window.acceptsMouseMovedEvents = true
