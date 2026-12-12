@@ -96,7 +96,7 @@ struct SequenceEditor: View {
                     }
                 }.disabled(model.busy)
             }
-            .padding(20).frame(minWidth: 750, idealWidth: 860, minHeight: 440, idealHeight: 540)
+            .padding(20).frame(minWidth: 810, idealWidth: 900, minHeight: 540, idealHeight: 620)
             .onChange(of: state.choices["sequences_box"]?.index, initial: true) { _, _ in
                 minimum = state.limits?.first.map { String($0) } ?? ""
                 maximum = state.limits?.last.map { String($0) } ?? ""

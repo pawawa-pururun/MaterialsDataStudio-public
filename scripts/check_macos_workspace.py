@@ -108,7 +108,7 @@ def check(work: Path) -> None:
                 "recovery_list": (760, 420), "preferences": (600, 500),
             }.get(tool, (800 if tool else 820, 520))
             if image.width < minimum_width or image.height < minimum_height or len(image.convert("RGB").getcolors(128) or []) == 1:
-                raise RuntimeError(f"Invalid or blank native workspace capture: {name}")
+                raise RuntimeError(f"Invalid or blank native workspace capture: {name} {image.size}")
             if name == "graph-toolbar-hover":
                 with Image.open(capture.with_name(f"{name}-idle.png")) as idle:
                     # The top band contains the title and toolbar. Ignore changes over the plot.
