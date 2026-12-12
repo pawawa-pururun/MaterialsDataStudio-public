@@ -81,10 +81,13 @@ struct WorkspaceView: View {
                 .navigationTitle("Materials Data Studio")
                 .toolbar { secondaryCommands }
         } else {
-            workspaceDetail
-                .clipped()
-                .navigationTitle(model.name)
-                .toolbar { workspaceToolbar }
+            GeometryReader { area in
+                workspaceDetail
+                    .frame(width: area.size.width, height: area.size.height)
+                    .clipped()
+            }
+            .navigationTitle(model.name)
+            .toolbar { workspaceToolbar }
         }
     }
 
