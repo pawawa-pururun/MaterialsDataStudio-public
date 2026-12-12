@@ -68,7 +68,12 @@ def point_texts(spec: PlotSpec) -> list[GraphExportText]:
     if not any(curve.point_labels for curve in spec.curves):
         return []
     from matplotlib.colors import to_hex
-    return [GraphExportText(trace, point, text, curve.label_font, curve.label_size, to_hex(curve.label_color), curve.label_angle,
+
+    def label_color(value: str) -> str:
+        code = to_hex(value, keep_alpha=True)
+        return code[:-2] if code.endswith("ff") else code
+
+    return [GraphExportText(trace, point, text, curve.label_font, curve.label_size, label_color(curve.label_color), curve.label_angle,
                             (curve.style.marker_size / 2 if curve.style.marker != "none" else 0) + 4)
             for trace, curve in enumerate(spec.curves) for point, text in enumerate(curve.point_labels)
             if text and np.isfinite([curve.x[point], curve.y[point]]).all()

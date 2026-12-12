@@ -5,25 +5,28 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, QWidget
 
+from materials_data_studio.ui.localization import translate_tree
+
 if TYPE_CHECKING:
     from materials_data_studio.tools.graph_window import GraphEditorWindow
 
 
 class PlotTransferDialog(QDialog):
-    def __init__(self, targets: list[GraphEditorWindow], parent: QWidget) -> None:
+    def __init__(
+        self, targets: list[GraphEditorWindow], parent: QWidget, *, has_graph: bool = True, has_traces: bool = True
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Send to Graph Editor")
         self.targets = targets
         form = QFormLayout(self)
         self.mode = QComboBox()
         self.mode.setProperty("mdsTranslateItems", True)
-        for title, key in (
-            ("New Graph Document", "new"),
-            ("Add graph and waves to document", "graph"),
-            ("Append traces to existing graph", "traces"),
-            ("Add waves only", "waves"),
-        ):
-            self.mode.addItem(title, key)
+        self.mode.addItem("New Graph Document", "new")
+        if has_graph:
+            self.mode.addItem("Add graph and waves to document", "graph")
+        if has_traces:
+            self.mode.addItem("Append traces to existing graph", "traces")
+        self.mode.addItem("Add waves only", "waves")
         form.addRow("Destination", self.mode)
         self.target = QComboBox()
         for window in targets:
@@ -38,6 +41,7 @@ class PlotTransferDialog(QDialog):
         self.mode.currentIndexChanged.connect(self._sync)
         self.target.currentIndexChanged.connect(self._sync)
         self._sync()
+        translate_tree(self)
 
     def _sync(self) -> None:
         mode = self.mode.currentData()

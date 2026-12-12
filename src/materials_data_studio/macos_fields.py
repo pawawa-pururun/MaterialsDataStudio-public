@@ -172,3 +172,10 @@ class SavedLayout:
 
     def sizes(self) -> list[int]:
         return self.values
+
+    def session_sizes(self) -> list[int]:
+        return self.values
+
+    def restore_session_sizes(self, sizes) -> None:
+        if isinstance(sizes, list):
+            self.setSizes([int(value) for value in sizes])

@@ -7,12 +7,10 @@ from collections.abc import Callable
 from PySide6.QtCore import QPointF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
-    QHBoxLayout,
     QInputDialog,
     QLineEdit,
     QListWidget,
@@ -25,7 +23,8 @@ from PySide6.QtWidgets import (
 
 from materials_data_studio.core.models import Dataset, ModuleType
 from materials_data_studio.core.project_state import ProjectState
-from materials_data_studio.plotting.palettes import PALETTE_STOPS, gradient_colors
+from materials_data_studio.plotting.colors import color_code, qt_color
+from materials_data_studio.plotting.palettes import PALETTE_STOPS, apply_palette, gradient_colors
 from materials_data_studio.ui.action_layout import (
     DATASET_SUBTITLE,
     DatasetRowDelegate,
@@ -34,9 +33,12 @@ from materials_data_studio.ui.action_layout import (
     dataset_density,
     dataset_detail_text,
     dataset_subtitle,
+    dataset_toolbar,
     diagnostic_row,
+    icon_action,
     palette_section,
 )
+from materials_data_studio.ui.style_inputs import get_plot_color
 
 
 class DatasetList(QWidget):
@@ -96,16 +98,16 @@ class DatasetList(QWidget):
             dataset_action(control, name)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        filter_row = QHBoxLayout()
-        filter_row.addWidget(self.search, 1)
         self.density = dataset_density(self)
         self.density.currentIndexChanged.connect(self.refresh_diagnostics)
-        filter_row.addWidget(self.density)
-        layout.addLayout(filter_row)
+        self.toolbar = dataset_toolbar(self.density, self._set_all_visible, self._move, self.search)
+        layout.addWidget(self.toolbar)
+        layout.addWidget(self.search)
         layout.addWidget(self.list_widget, 1)
         layout.addWidget(diagnostic_row(self.details, self, [duplicate, rename, remove]))
         layout.addSpacing(6)
-        layout.addWidget(palette_section(self.palette_combo, [apply_palette, custom_palette], str(module_filter)))
+        self.palette_panel = self._palette_section([apply_palette, custom_palette], str(module_filter))
+        layout.addWidget(self.palette_panel)
         self.refresh()
 
     def _filter(self) -> None:
@@ -118,26 +120,27 @@ class DatasetList(QWidget):
             item.setHidden(text not in (item.text() + " " + tags).casefold())
 
     def refresh_diagnostics(self) -> None:
-        active = self.current_dataset()
         by_id = {dataset.dataset_id: dataset for dataset in self.state.datasets}
-        for index in range(self.list_widget.count()):
-            item = self.list_widget.item(index)
-            dataset = by_id.get(item.data(Qt.ItemDataRole.UserRole))
-            if dataset is not None:
-                subtitle = dataset_subtitle(dataset, self.density.currentIndex() == 1)
-                if item.data(DATASET_SUBTITLE) != subtitle:
-                    with QSignalBlocker(self.list_widget):
-                        item.setData(DATASET_SUBTITLE, subtitle)
-                summary = " · ".join(filter(None, subtitle or ()))
-                warning = dataset.plot_warning
-                status = "Fit available" if dataset.analysis_results else "Raw / processed data"
-                item.setToolTip(
-                    "\n".join(
-                        filter(
-                            None, (dataset.source_filename, summary, status, warning, *dataset.warnings[:8])
-                        )
-                    )
-                )
+        with QSignalBlocker(self.list_widget):
+            for index in range(self.list_widget.count()):
+                item = self.list_widget.item(index)
+                dataset = by_id.get(item.data(Qt.ItemDataRole.UserRole))
+                if dataset is not None:
+                    self._refresh_row_diagnostics(item, dataset)
+        self._refresh_current_diagnostics()
+
+    def _refresh_row_diagnostics(self, item: QListWidgetItem, dataset: Dataset) -> None:
+        subtitle = dataset_subtitle(dataset, self.density.currentIndex() == 1)
+        if item.data(DATASET_SUBTITLE) != subtitle:
+            item.setData(DATASET_SUBTITLE, subtitle)
+        summary = " · ".join(filter(None, subtitle or ()))
+        status = "Fit available" if dataset.analysis_results else "Raw / processed data"
+        tooltip = "\n".join(filter(None, (dataset.source_filename, summary, status, dataset.plot_warning, *dataset.warnings[:8])))
+        if item.toolTip() != tooltip:
+            item.setToolTip(tooltip)
+
+    def _refresh_current_diagnostics(self) -> None:
+        active = self.current_dataset()
         if active is not None:
             warning = active.plot_warning or str(active.metadata.get("analysis_status", ""))
             self.details.setText(
@@ -169,10 +172,10 @@ class DatasetList(QWidget):
             start = 3.0 + index * segment_width
             painter.drawLine(QPointF(start, 9), QPointF(start + segment_width, 9))
         if dataset.plot_style.marker.lower() != "none":
-            color = QColor(dataset.plot_style.color)
-            painter.setPen(QPen(QColor(dataset.plot_style.marker_edge_color or color.name()), 1.2))
+            color = qt_color(dataset.plot_style.color)
+            painter.setPen(QPen(qt_color(dataset.plot_style.marker_edge_color or color_code(color)), 1.2))
             fill = dataset.plot_style.marker_fill_color
-            painter.setBrush(Qt.BrushStyle.NoBrush if fill == "none" else QBrush(QColor(fill or color.name())))
+            painter.setBrush(Qt.BrushStyle.NoBrush if fill == "none" else QBrush(qt_color(fill or color_code(color))))
             symbol = dataset.plot_style.marker
             if symbol == "o":
                 painter.drawEllipse(QPointF(16, 9), 3, 3)
@@ -266,37 +269,83 @@ class DatasetList(QWidget):
                 item.setIcon(self._style_icon(dataset))
 
     def _choose_custom_palette(self) -> None:
-        start = QColorDialog.getColor(QColor(self._custom_stops[0]), self, "Custom Gradient Start")
+        start = get_plot_color(qt_color(self._custom_stops[0]), self, "Custom Gradient Start")
         if not start.isValid():
             return
-        end = QColorDialog.getColor(QColor(self._custom_stops[1]), self, "Custom Gradient End")
+        end = get_plot_color(qt_color(self._custom_stops[1]), self, "Custom Gradient End")
         if not end.isValid():
             return
-        self._custom_stops = (start.name(), end.name())
+        self._custom_stops = (color_code(start), color_code(end))
+        self._refresh_palette_icons()
         self.palette_combo.setCurrentText("Custom")
+
+    def _palette_section(self, buttons, key):
+        from PySide6.QtCore import QSize
+
+        self._palette_reversed = False
+        self.palette_combo.setIconSize(QSize(54, 12))
+        self.palette_combo.setMinimumContentsLength(6)
+        self.palette_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        dataset_action(buttons[-1], "palette")
+
+        def update_swatches():
+            for index, stops in enumerate((*PALETTE_STOPS.values(), self._custom_stops)):
+                pixmap = QPixmap(54, 12)
+                painter = QPainter(pixmap)
+                for column, color in enumerate(gradient_colors(tuple(reversed(stops)) if self._palette_reversed else stops, 18)):
+                    painter.fillRect(column * 3, 0, 3, 12, qt_color(color))
+                painter.end()
+                self.palette_combo.setItemIcon(index, QIcon(pixmap))
+
+        update_swatches()
+        self._refresh_palette_icons = update_swatches
+
+        def reverse():
+            self._palette_reversed = not self._palette_reversed
+            update_swatches()
+            self._apply_palette()
+
+        return palette_section(self.palette_combo, [*buttons, icon_action("Reverse color order", "reverse", reverse)], key)
+
+    def _palette_stops(self):
+        stops = self._custom_stops if self.palette_combo.currentText() == "Custom" else PALETTE_STOPS[self.palette_combo.currentText()]
+        return tuple(reversed(stops)) if self._palette_reversed else stops
+
+    def _set_all_visible(self, visible: bool) -> None:
+        changed = False
+        for dataset in self.datasets():
+            if dataset.visible != visible:
+                dataset.visible = visible
+                changed = True
+        if changed:
+            self.state.modified = True
+            self.refresh()
+            self.datasets_changed.emit()
+
+    def _move(self, direction: int) -> None:
+        current = self.current_dataset()
+        if current is None:
+            return
+        ids = [dataset.dataset_id for dataset in self.datasets()]
+        if self.state.move_in_subset(ids, current.dataset_id, direction):
+            self.datasets_changed.emit()
+            self.refresh()
 
     def _apply_palette(self) -> None:
         datasets = self.datasets()
-        stops = (
-            self._custom_stops
-            if self.palette_combo.currentText() == "Custom"
-            else PALETTE_STOPS[self.palette_combo.currentText()]
-        )
-        for dataset, color in zip(datasets, gradient_colors(stops, len(datasets)), strict=True):
-            dataset.plot_style.color = color
-            dataset.plot_style.marker_edge_color = None
-            for branch in ("zfc_style", "fc_style"):
-                stored = dataset.metadata.get(branch)
-                if isinstance(stored, dict):
-                    stored["color"] = color
-                    stored["marker_edge_color"] = None
+        stops = self._palette_stops()
+        apply_palette(datasets, stops)
         self.state.modified = bool(datasets) or self.state.modified
         self.refresh_style_indicators()
         self.datasets_changed.emit()
 
     def _emit_current(self) -> None:
         self.current_dataset_changed.emit(self.current_dataset())
-        self.refresh_diagnostics()
+        active, item = self.current_dataset(), self.list_widget.currentItem()
+        if active is not None and item is not None:
+            with QSignalBlocker(self.list_widget):
+                self._refresh_row_diagnostics(item, active)
+        self._refresh_current_diagnostics()
 
     def _emit_activated(self) -> None:
         self.dataset_activated.emit(self.current_dataset())
@@ -320,15 +369,10 @@ class DatasetList(QWidget):
             str(self.list_widget.item(row).data(Qt.ItemDataRole.UserRole))
             for row in range(self.list_widget.count())
         ]
-        shown_ids = set(module_ids)
-        reordered = iter(module_ids)
-        all_ids = [
-            dataset.dataset_id
-            for dataset in sorted(self.state.datasets, key=lambda item: item.plot_order)
-        ]
-        self.state.reorder(
-            [next(reordered) if dataset_id in shown_ids else dataset_id for dataset_id in all_ids]
-        )
+        self._store_order(module_ids)
+
+    def _store_order(self, module_ids: list[str]) -> None:
+        self.state.reorder_subset(module_ids)
         self.datasets_changed.emit()
 
     def _duplicate(self) -> None:
@@ -400,7 +444,7 @@ class DatasetList(QWidget):
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
-        if dialog.exec() == QDialog.DialogCode.Accepted and QColor(color.text()).isValid():
+        if dialog.exec() == QDialog.DialogCode.Accepted and qt_color(color.text()).isValid():
             for dataset in selected:
                 dataset.plot_style.color, dataset.plot_style.line_style, dataset.plot_style.marker = color.text(), line.currentText(), marker.currentText()
             self.state.modified = True

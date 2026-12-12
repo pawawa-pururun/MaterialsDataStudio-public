@@ -43,7 +43,7 @@ def test_remove_registrations_require_confirmation(qtbot, monkeypatch, tmp_path)
     monkeypatch.setattr(dialog.manager, "remove", lambda: removed.append("cod"))
     monkeypatch.setattr(dialog.mp_manager, "remove", lambda: removed.append("mp"))
     buttons = [b for b in dialog.findChildren(QPushButton) if "Remove" in b.text()]
-    assert len(buttons) == 2 and all(b.property("danger") for b in buttons)
+    assert len(buttons) == 2 and all(b.property("buttonRole") == "stop" for b in buttons)
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
     for button in buttons:
         button.click()

@@ -253,6 +253,9 @@ def test_graph_transfer_fit_table_edit_and_export(tmp_path, monkeypatch):
     workspace.dispatch({"command": "undo"})
     assert editor.document.graph(graph.name) == graph
     trace = graph.traces[0]
+    colored = workspace.dispatch({"command": "graph_trace", "trace": trace.name, "field": "color", "value": "#0077bb80"})
+    assert colored["traces"][0]["color"].lower() == "#0077bb80"
+    workspace.dispatch({"command": "undo"})
     workspace.dispatch({"command": "graph_trace", "trace": trace.name, "field": "line_width", "value": 2.0})
     styled = editor.document.graph(graph.name).traces[0]
     assert styled == replace(trace, line_width=2.0)
@@ -479,3 +482,70 @@ def test_native_recovery_keeps_source_and_reopens_an_unsaved_copy(tmp_path, monk
     graph_copy = workspace.graph_recovery_path
     assert graph_copy is not None and graph_copy.is_file()
     assert load_graph_document(graph_copy).render_source().wave("root:ScratchWave") is not None
+
+
+def test_native_sequence_uses_shared_controller(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    workspace.dispatch({"command": "import", "path": str(next(DEMO.glob("*.cif"))), "options": {
+        "minimum": 6, "maximum": 95, "wavelength": 1.540598, "radiation": "Custom", "broadened": True, "width": 0.12,
+    }})
+
+    def send(action, **values):
+        return workspace.dispatch({"command": "sequence_" + action, **values})["sequence"]
+
+    initial = send("open")
+    key = initial["rows"][0]["id"]
+    assert send("labels", name="Heating", variable="Temperature", unit="K")["variable"] == "Temperature"
+    send("pattern", id=key, enabled=True, condition="2.5")
+    with pytest.raises(ValueError):
+        send("run", minimum="50", maximum="10")
+    send("run", minimum="16", maximum="50")
+    wait_until(lambda: not send("poll")["busy"], timeout=60000)
+    state = send("poll")
+    assert state["rows"][0]["fitted"], state["rows"][0]
+    assert state["limits"] == (16, 50)
+    assert base64.b64decode(send("preview", id=key)["preview"]).startswith(b"\x89PNG")
+    assert send("reference", id=key)["rows"][0]["reference"]
+    output = tmp_path / "summary.csv"
+    send("export", path=str(output))
+    assert "Rwp" in output.read_text(encoding="utf-8-sig")
+
+    workspace.dispatch({"command": "sequence_close"})
+    path = tmp_path / "sequence.mdss"
+    workspace.dispatch({"command": "save", "path": str(path)})
+    workspace.dispatch({"command": "open", "path": str(path)})
+    saved = send("open")["rows"][0]
+    assert saved["condition"] == "2.5" and saved["fitted"] and saved["reference"]
+    assert not send("new")["rows"][0]["enabled"]
+    assert send("sequences_box", index=0)["rows"][0]["fitted"]
+    for options in ({"kind": "pattern", "id": key}, {"kind": "trend", "metric": "Rwp"},
+                    {"kind": "map", "axis": "2θ (deg)", "field": "Observed", "order": True, "hkl": "1 1 0"}):
+        graph = workspace.dispatch({"command": "sequence_graph", **options})
+        assert graph["kind"] == "graph" and graph["preview"]
+        workspace.dispatch({"command": "open", "path": str(path)})
+        send("open")
+
+
+def test_native_dataset_actions_use_shared_order_and_colors(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    for name in ("first.xy", "second.xy"):
+        path = tmp_path / name
+        path.write_bytes((DEMO / "xrd_observed.xy").read_bytes())
+        workspace.dispatch({"command": "import", "path": str(path)})
+    hidden = workspace.dispatch({"command": "visibility_all", "visible": False})
+    assert len(hidden["items"]) == 2 and not any(item["visible"] for item in hidden["items"])
+    first, second = hidden["items"]
+    shown = workspace.dispatch({"command": "visibility_all", "visible": True})
+    assert all(item["visible"] for item in shown["items"])
+    moved = workspace.dispatch({"command": "move_dataset", "id": second["id"], "direction": -1})
+    assert moved["items"] == [second | {"visible": True}, first | {"visible": True}]
+    workspace.dispatch({"command": "palette", "name": "Viridis"})
+    assert workspace.analysis is not None
+    assert [d.plot_style.color for d in workspace.analysis.state.datasets] == ["#440154", "#fde725"]

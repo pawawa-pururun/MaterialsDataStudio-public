@@ -7,10 +7,8 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
-    QColorDialog,
     QComboBox,
     QFormLayout,
     QGroupBox,
@@ -38,6 +36,7 @@ from materials_data_studio.modules.ppms.transport_workflow import TransportWorkf
 from materials_data_studio.modules.ppms.transport_workflow import (
     _default_bridge_setting as _default_bridge_setting,
 )
+from materials_data_studio.plotting.colors import color_code, qt_color
 from materials_data_studio.plotting.matplotlib_backend import (
     FIGURE_FILE_FILTERS,
     export_figure,
@@ -49,7 +48,8 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
     render_plot,
 )
 from materials_data_studio.plotting.styles import default_plot_style
-from materials_data_studio.ui.action_layout import button_role
+from materials_data_studio.ui.action_layout import button_role, install_dataset_import
+from materials_data_studio.ui.analysis_canvas import AnalysisCanvas, reveal_results
 from materials_data_studio.ui.dialogs import show_error
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.measurement_tree import MeasurementTree
@@ -57,7 +57,7 @@ from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
 from materials_data_studio.ui.panels import dataset_context, install_settings_panel
-from materials_data_studio.ui.style_inputs import ColorEdit, StyleCombo
+from materials_data_studio.ui.style_inputs import ColorButton, ColorEdit, StyleCombo, get_plot_color
 from materials_data_studio.ui.tasks import blocking_task
 from materials_data_studio.ui.workspace_layout import (
     WorkspaceSplitter,
@@ -68,6 +68,8 @@ from materials_data_studio.ui.workspace_layout import (
 
 
 class ResistivityWidget(QWidget, TransportWorkflow):
+    show_results = reveal_results
+
     """Plot and fit up to four PPMS electrical-transport bridges."""
 
     kind = "resistivity"
@@ -134,7 +136,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         self.length = self._spin()
         self.apply_geometry = QPushButton("Apply Bridge Geometry")
         self.apply_geometry.clicked.connect(self._save_bridge)
-        self.style_color = QPushButton("Choose…")
+        self.style_color = ColorButton("#2563EB", choose=False)
         self.style_color.clicked.connect(self._choose_style_color)
         self.line_style = StyleCombo("line")
         self.line_style.addItems(["-", "--", ":", "-.", "none"])
@@ -214,7 +216,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         button = QPushButton("Import Resistivity DAT")
         button.setProperty("primary", True)
         button.clicked.connect(self.choose_import_files)
-        left_layout.addWidget(button)
+        install_dataset_import(self.dataset_list.toolbar, button)
         center = QSplitter(Qt.Orientation.Vertical)
         center.addWidget(self.plot_tabs)
         center.addWidget(self.residual_widget)
@@ -251,8 +253,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         plot_form.addRow("Field unit", self.field_unit)
         self.segment.hide()
         # Branch bounds are edited in the raw-data branch dialog.
-        style_form.addRow(self.log_y)
-        style_form.addRow(self.legend)
+        plot_form.addRow(self.log_y)
         fit_card = QGroupBox("Arrhenius / Mott VRH Fit")
         fit_form = QFormLayout(fit_card)
         fit_form.addRow("Minimum T (K)", self.fit_min)
@@ -261,19 +262,20 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         fit_form.addRow(self.fit_weighted)
         fit_form.addRow(self.run_fit)
         fit_form.addRow(self.reset_fit)
-        fit_form.addRow(self.fit_result)
         figure_card = QGroupBox("Figure Export")
         figure_form = QFormLayout(figure_card)
         figure_form.addRow("Width (cm)", self.figure_width)
         figure_form.addRow("Height (cm)", self.figure_height)
         figure_form.addRow("DPI", self.figure_dpi)
         figure_form.addRow(self.transparent)
-        for card in (bridge_card, plot_card, style_card, fit_card, figure_card):
+        for card in (bridge_card, style_card, fit_card, figure_card):
             right_layout.addWidget(card)
         right_layout.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        install_settings_panel(scroll, right, "resistivity", "Selected dataset / branch")
+        install_settings_panel(scroll, right, "resistivity", "Selected dataset / branch", sections={
+            style_card: "Style", fit_card: "Analysis", figure_card: "Export",
+        })
         splitter = WorkspaceSplitter()
         splitter.addWidget(left)
         splitter.addWidget(with_residual_controls(center, self.residual_widget, "resistivity"))
@@ -281,7 +283,19 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         splitter.setSizes([280, 850, 360])
         self.splitter = splitter
         layout = QVBoxLayout(self)
-        install_workspace(layout, splitter, "resistivity")
+        install_workspace(layout, splitter, "resistivity", results=[("Transport fitting", self.fit_result)])
+        canvas = splitter.widget(1)
+        if isinstance(canvas, AnalysisCanvas):
+            canvas.set_legend(self.legend)
+            canvas.set_plot_mode(self.plot_tabs)
+            row = canvas.add_plot_settings(plot_card, visible_when={
+                self.display_mode: lambda: self.plot_tabs.currentIndex() == 0,
+                self.arrhenius_x: lambda: self.plot_tabs.currentIndex() == 0 and self.display_mode.currentData() == "arrhenius",
+                self.field_unit: lambda: self.plot_tabs.currentIndex() == 1,
+                self.log_y: lambda: self.plot_tabs.currentIndex() == 1 or self.display_mode.currentData() == "normal",
+            })
+            self.plot_tabs.currentChanged.connect(row.refresh)
+            self.display_mode.currentIndexChanged.connect(row.refresh)
 
     def choose_import_files(self) -> None:
         names, _ = QFileDialog.getOpenFileNames(
@@ -384,7 +398,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         self.marker.setCurrentText(style.marker)
         self.marker_size.setValue(style.marker_size)
         self.marker_fill.setText(style.marker_fill_color or "none")
-        self.style_color.setStyleSheet(f"background-color: {style.color};")
+        self.style_color.set_color(style.color)
         for control in style_controls:
             control.blockSignals(False)
         self._update_geometry_status(setting)
@@ -433,13 +447,13 @@ class ResistivityWidget(QWidget, TransportWorkflow):
             if isinstance(stored, dict)
             else default_plot_style(int(self.bridge.currentData()) - 1)
         )
-        color = QColorDialog.getColor(QColor(style.color), self)
+        color = get_plot_color(qt_color(style.color), self)
         if color.isValid():
-            style.color = color.name()
+            style.color = color_code(color)
             setting["style"] = style.to_dict()
             dataset.plot_style = style
             self.dataset_list.refresh_style_indicators()
-            self.style_color.setStyleSheet(f"background-color: {color.name()};")
+            self.style_color.set_color(color_code(color))
             self.state.modified = True
             self.refresh_plot()
 

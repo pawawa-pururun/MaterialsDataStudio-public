@@ -323,7 +323,7 @@ class TransportWorkflow:
             y_label,
             curves,
             legend_enabled=self.legend.isChecked(),
-            y_log_scale=self.log_y.isChecked() and self.display_mode.currentData() == "normal",
+            y_log_scale=self.log_y.isChecked() and (mode == "rho_h" or self.display_mode.currentData() == "normal"),
             figure_width_cm=self.figure_width.value(),
             figure_height_cm=self.figure_height.value(),
             dpi=self.figure_dpi.value(),
@@ -378,6 +378,7 @@ class TransportWorkflow:
             full_residual[indices] = transformed_y - result.fitted_values
             dataset.processed_data[key] = full_fit
             dataset.processed_data["transport_fit_residual"] = full_residual
+            self.show_results(0)
             dataset.analysis_results[f"{model}_bridge_{bridge}"] = {
                 "slope": result.slope,
                 "intercept": result.intercept,
@@ -465,7 +466,7 @@ class TransportWorkflow:
             "figure_height": self.figure_height.value(),
             "figure_dpi": self.figure_dpi.value(),
             "transparent": self.transparent.isChecked(),
-            "splitter_sizes": self.splitter.sizes(),
+            "splitter_sizes": self.splitter.session_sizes(),
         }
 
     def restore_state(self: Any, state: dict[str, Any]) -> None:
@@ -492,9 +493,7 @@ class TransportWorkflow:
         self.figure_height.setValue(float(state.get("figure_height", 11)))
         self.figure_dpi.setValue(int(state.get("figure_dpi", 300)))
         self.transparent.setChecked(bool(state.get("transparent", False)))
-        sizes = state.get("splitter_sizes")
-        if isinstance(sizes, list):
-            self.splitter.setSizes([int(value) for value in sizes])
+        self.splitter.restore_session_sizes(state.get("splitter_sizes"))
         self.refresh()
 
     def _source_changed(self: Any) -> None:

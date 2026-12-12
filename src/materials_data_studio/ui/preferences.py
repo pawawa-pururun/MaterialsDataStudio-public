@@ -9,7 +9,6 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
-    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -35,40 +34,12 @@ from materials_data_studio.plotting.appearance import (
     PlotAppearance,
     PlotThemeColors,
 )
-from materials_data_studio.ui.action_layout import button_role
+from materials_data_studio.ui.action_layout import button_role, compact_action
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.numeric_inputs import FlexibleDoubleSpinBox
 from materials_data_studio.ui.panels import compact_forms
+from materials_data_studio.ui.style_inputs import ColorButton
 from materials_data_studio.ui.theme import DARK, DENSITY_SETTING, LIGHT, PLOT_THEME_SETTING
-
-
-class ColorButton(QPushButton):
-    """Compact color selector that shows both a swatch and hexadecimal value."""
-
-    def __init__(self, color: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._color = color
-        self.clicked.connect(self._choose_color)
-        self._update_display()
-
-    def color(self) -> str:
-        return self._color
-
-    def set_color(self, color: str) -> None:
-        self._color = QColor(color).name().upper()
-        self._update_display()
-
-    def _choose_color(self) -> None:
-        selected = QColorDialog.getColor(QColor(self._color), self, "Select plot color")
-        if selected.isValid():
-            self.set_color(selected.name())
-
-    def _update_display(self) -> None:
-        foreground = "#FFFFFF" if QColor(self._color).lightnessF() < 0.48 else "#111827"
-        self.setText(self._color)
-        self.setStyleSheet(
-            f"background-color: {self._color}; color: {foreground}; font-weight: 600;"
-        )
 
 
 class PreferencesDialog(QDialog):
@@ -471,6 +442,7 @@ class PreferencesDialog(QDialog):
         )
         self.igor_executable.setClearButtonEnabled(True)
         browse = QPushButton("Browse…")
+        compact_action(browse, "folder")
         browse.clicked.connect(self._browse_igor_executable)
         executable_row.addWidget(self.igor_executable, 1)
         executable_row.addWidget(browse)

@@ -381,6 +381,7 @@ class HeatWorkflow:
                 full, stored = outcome
                 dataset.processed_data["low_t_fit"] = full
                 stored.update(segment_id=segment.segment_id, branch=segment.direction, fix_gamma_zero=options["fix_gamma_zero"])
+                self.show_results(0)
                 dataset.analysis_results["low_temperature"] = stored
                 from materials_data_studio.core.processing import record_operation
                 record_operation(dataset, "low_temperature", {"x": "__heat_temperature", "y": "__heat_cp_molar", "sigma": "__heat_sigma" if weighted else None,
@@ -495,6 +496,7 @@ class HeatWorkflow:
         full_residual[indices] = result.residuals
         dataset.processed_data["debye_einstein_fit"] = full_fit
         dataset.processed_data["debye_einstein_residual"] = full_residual
+        self.show_results(1)
         dataset.analysis_results["debye_einstein"] = {
             "parameters": result.parameters,
             "standard_errors": result.standard_errors,
@@ -533,6 +535,7 @@ class HeatWorkflow:
                 minimum_k=self.entropy_min.value(),
                 maximum_k=self.entropy_max.value(),
             )
+            self.show_results(2)
             dataset.analysis_results["entropy"] = {
                 "value_j_mol_k": value,
                 "minimum_k": self.entropy_min.value(),
@@ -591,7 +594,7 @@ class HeatWorkflow:
             "figure_height": self.figure_height.value(),
             "figure_dpi": self.figure_dpi.value(),
             "transparent": self.transparent.isChecked(),
-            "splitter_sizes": self.splitter.sizes(),
+            "splitter_sizes": self.splitter.session_sizes(),
         }
 
     def restore_state(self: Any, state: dict[str, Any]) -> None:
@@ -618,7 +621,5 @@ class HeatWorkflow:
         self.figure_height.setValue(float(state.get("figure_height", 11)))
         self.figure_dpi.setValue(int(state.get("figure_dpi", 300)))
         self.transparent.setChecked(bool(state.get("transparent", False)))
-        sizes = state.get("splitter_sizes")
-        if isinstance(sizes, list):
-            self.splitter.setSizes([int(value) for value in sizes])
+        self.splitter.restore_session_sizes(state.get("splitter_sizes"))
         self.refresh()

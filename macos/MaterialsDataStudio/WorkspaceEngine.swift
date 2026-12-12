@@ -330,6 +330,8 @@ struct WorkspaceState: Decodable {
     var preview: Data?
     var phase: PhaseState?
     var fit: FitState?
+    var sequence: RefinementState?
+    var palettes: [String]?
     var utility: UtilityResult?
     var workbench: WorkbenchState?
     var recovery: [RecoveryEntry]?

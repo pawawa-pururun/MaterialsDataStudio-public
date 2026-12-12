@@ -101,7 +101,7 @@ def test_system_fonts_and_palette(qapp: object) -> None:
     font.setText("Custom font")
     assert font.text() == "Custom font"
     color = ColorEdit("#ff0000")
-    assert not color.swatch.icon().isNull()
+    assert "#ff0000" in color.styleSheet().lower()
     color.setText("#001122")
     assert color.text() == "#001122"
     combo = QComboBox()
@@ -151,7 +151,7 @@ def test_drawing_clipboard_and_selection(window: object) -> None:
     assert len(window.graph().drawings) == 1  # type: ignore[attr-defined]
     window.editor.history.undo()  # type: ignore[attr-defined]
     assert len(window.graph().drawings) == 2  # type: ignore[attr-defined]
-    assert "checked" in window.drawing_toolbar.styleSheet()  # type: ignore[attr-defined]
+    assert window.drawing_actions["Pointer"].isChecked()  # type: ignore[attr-defined]
 
 
 def test_multinode_bezier_creation_and_edit(

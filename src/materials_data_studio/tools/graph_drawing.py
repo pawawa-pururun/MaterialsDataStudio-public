@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from materials_data_studio.plotting.colors import color_code, igor_color
 from materials_data_studio.tools.drawing_artist import (
     DrawingArtist as DrawingArtist,
 )
@@ -96,7 +97,7 @@ class DrawingDialog(QDialog):
                 continue
             value = getattr(drawing, key)
             if key.endswith("color") or key == "color":
-                value = QColor.fromRgbF(*igor_rgb(value)).name()
+                value = color_code(QColor.fromRgbF(*igor_rgb(value)))
             edit = FontEdit(str(value)) if key == "font_family" else ColorEdit(str(value)) if "color" in key else QLineEdit(str(value))
             self.fields[key] = edit
             form.addRow(title, edit)
@@ -147,10 +148,7 @@ class DrawingDialog(QDialog):
                 elif isinstance(widget, QCheckBox):
                     value = int(widget.isChecked())
                 elif isinstance(previous, tuple):
-                    color = QColor(widget.text())
-                    if not color.isValid():
-                        raise ValueError("Enter a valid #RRGGBB color.")
-                    value = tuple(round(v * 65535) for v in (color.redF(), color.greenF(), color.blueF()))
+                    value = igor_color(widget.text())
                 else:
                     value = (widget.text() if key == "font_family" else int(widget.text())
                              if key in {"arrow", "line_cap", "line_join", "font_style"} else float(widget.text()))
@@ -221,7 +219,6 @@ def install_drawing_toolbar(window: Any) -> None:
     toolbar.setObjectName("DrawingToolbar")
     toolbar.setIconSize(QSize(20, 20))
     toolbar.setMovable(False)
-    toolbar.setStyleSheet("QToolButton:checked { background: #c7e4ff; border: 2px solid #2682c7; border-radius: 4px; } QToolButton:checked:hover { background: #b4d9fa; }")
     window.addToolBar(Qt.ToolBarArea.LeftToolBarArea, toolbar)
     window.drawing_toolbar = toolbar
     group = QActionGroup(toolbar)

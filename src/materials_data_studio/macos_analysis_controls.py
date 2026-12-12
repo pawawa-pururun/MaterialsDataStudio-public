@@ -27,6 +27,7 @@ SECTIONS = {
     Magnetization: (
         Section("Sample", {"sample_weight": "Sample weight (mg)", **SAMPLE},
                 (("_calculate_mass", "Calculate Molar Mass"), ("_apply_sample_information", "Apply Sample Information"))),
+        Section("Display", {"legend_enabled": "Show Legend"}),
         Section("M–T / Curie–Weiss", {"mt_mode": "Plot Mode", "fit_t_min": "Minimum T (K)", "fit_t_max": "Maximum T (K)",
                                       "mu_eff": "Initial μ_eff", "chi0": "Initial χ₀", "fix_c": "Fix C", "fix_chi0": "Fix χ₀"},
                 (("_run_fit", "Run Curie–Weiss Fit"),), ("fit_result",)),

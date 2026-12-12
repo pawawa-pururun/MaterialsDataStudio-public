@@ -290,6 +290,7 @@ class MpmsWorkflow:
     def _finish_curie_fit(
         self: Any, dataset: Dataset, fit_t: np.ndarray, fit_y: np.ndarray, result: FitResult, options: dict[str, Any] | None = None
     ) -> None:
+        self.show_results(0)
         dataset.analysis_results["curie_weiss_fit"] = dataclasses.asdict(result)
         dataset.metadata.pop("analysis_status", None)
         from materials_data_studio.core.processing import record_operation

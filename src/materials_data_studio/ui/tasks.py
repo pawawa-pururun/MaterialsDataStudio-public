@@ -56,6 +56,7 @@ class Task(QObject):
         )
         self.cancelled = cancelled or Event()
         self.on_error = on_error
+        self.show_progress = show_progress
         self.accept = accept
         self._dialog = QProgressDialog(title, "Stop", 0, 0, owner) if show_progress else None
         if self._dialog is not None:

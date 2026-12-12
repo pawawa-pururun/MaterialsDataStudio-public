@@ -18,12 +18,19 @@ def matches(path: Path, item: dict) -> bool:
         return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest() == item["digest"]
 
 
+def reference_packages(config: dict) -> list[dict]:
+    items = json.loads((ROOT / "packaging/reference_assets.json").read_text(encoding="utf-8"))
+    return [item for item in items if item["name"].endswith(".zip")
+            and (not item["name"].startswith("MaterialsProject-") or config.get("distribute_materials_project", False))]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed-directory", type=Path, help="Explicit input directory for the first draft")
     seed = parser.parse_args().seed_directory
-    repository = json.loads((ROOT / "packaging/publication.json").read_text(encoding="utf-8"))["repository"]
-    items = json.loads((ROOT / "packaging/reference_assets.json").read_text(encoding="utf-8"))
+    config = json.loads((ROOT / "packaging/publication.json").read_text(encoding="utf-8"))
+    repository = config["repository"]
+    items = reference_packages(config)
     folder = ROOT / "release_assets"
     folder.mkdir(exist_ok=True)
     for item in items:

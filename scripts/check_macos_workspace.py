@@ -68,6 +68,7 @@ def check(work: Path) -> None:
         ("graph-panels-hidden", graph, False, ""),
         ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
         ("mpms-light", magnetization, False, ""), ("heat-capacity-dark", heat, True, ""),
+        ("sequence-light", session, False, "sequence_open"), ("sequence-ja-dark-narrow", session, True, "sequence_open"),
         ("analysis-workbench", session, True, "workbench_open"),
         ("recovery-center", session, False, "recovery_list"),
         ("settings", session, False, "preferences"),

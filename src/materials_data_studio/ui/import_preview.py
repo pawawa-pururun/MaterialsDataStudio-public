@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from materials_data_studio.core.settings import create_settings
 from materials_data_studio.modules.xrd.parser import parse_mapped_xrd_rows as parse_mapped_xrd_rows
 from materials_data_studio.tools.graph_waves import column_names, detect_start, text_rows
+from materials_data_studio.ui.action_layout import compact_action
 from materials_data_studio.ui.tasks import run_task
 
 
@@ -64,6 +65,8 @@ class ImportPreview(QDialog):
         self.templates.addItems(sorted(self.template_values()))
         row.addWidget(self.templates, 1)
         save, load = QPushButton("Save template…"), QPushButton("Load template")
+        compact_action(save, "save")
+        compact_action(load, "folder")
         save.clicked.connect(self.save_template)
         load.clicked.connect(self.load_template)
         row.addWidget(save)

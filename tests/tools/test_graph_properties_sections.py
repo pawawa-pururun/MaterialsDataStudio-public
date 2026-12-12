@@ -20,7 +20,7 @@ def test_object_selector_is_outside_scrollers_and_sections_are_below(window):
         assert not isinstance(ancestor, QScrollArea)
         ancestor = ancestor.parentWidget()
     assert ancestor is record["page"]
-    assert record["sections"].count() >= 4
+    assert len(record["sections"].sections) >= 4
 
 
 
@@ -33,8 +33,9 @@ def test_property_search_jumps_without_editing_selection(window):
     assert window.property_matches.count() > 0
     window._jump_to_property()
     assert window.properties.currentWidget() is record["page"]
-    section = record["sections"].currentWidget()
-    assert section is not None and section.isAncestorOf(record["widgets"]["major_length"][0])
+    control = record["widgets"]["major_length"][0]
+    assert any(toggle.isChecked() and panel.isAncestorOf(control)
+               for _, toggle, panel in record["sections"].sections.values())
     assert set(record["selector"].selected_axes) == {"left", "bottom"}
     assert window.graph() == original
     assert window.editor.history.count() == count

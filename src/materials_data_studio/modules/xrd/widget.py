@@ -13,10 +13,9 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QPointF, Qt, QThreadPool, QTimer
-from PySide6.QtGui import QAction, QColor
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QCheckBox,
-    QColorDialog,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QVBoxLayout,
@@ -81,6 +81,7 @@ from materials_data_studio.modules.xrd.transforms import (
     tof_to_d,
 )
 from materials_data_studio.modules.xrd.xrd_workflow import XrdWorkflow
+from materials_data_studio.plotting.colors import color_code, qt_color
 from materials_data_studio.plotting.interactive_cursor import PlotCursor
 from materials_data_studio.plotting.matplotlib_backend import (
     FIGURE_FILE_FILTERS,
@@ -96,9 +97,11 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
     update_rendered_plot_data,
 )
 from materials_data_studio.plotting.styles import default_plot_style
-from materials_data_studio.ui.action_layout import button_role
+from materials_data_studio.ui.action_layout import button_role, install_dataset_import
+from materials_data_studio.ui.analysis_canvas import AnalysisCanvas, reveal_results
 from materials_data_studio.ui.dialogs import show_error, show_warning
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.localization import tr
 from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
@@ -108,7 +111,13 @@ from materials_data_studio.ui.panels import (
     install_settings_panel,
     reveal_settings,
 )
-from materials_data_studio.ui.style_inputs import ColorEdit, FontEdit, StyleCombo
+from materials_data_studio.ui.style_inputs import (
+    ColorButton,
+    ColorEdit,
+    FontEdit,
+    StyleCombo,
+    get_plot_color,
+)
 from materials_data_studio.ui.tasks import blocking_task, run_task
 from materials_data_studio.ui.workspace_layout import WorkspaceSplitter, install_workspace
 
@@ -171,6 +180,9 @@ class XrdWidget(QWidget, XrdWorkflow):
         self._live_cif_previews: dict[str, SimulatedPattern] = {}
         self._peak_fitting_window: XrdPeakFittingWindow | None = None
         self._peak_fitting_state: dict[str, Any] = {}
+        self._sequence_state: dict[str, Any] = {}
+        self._sequence_window: Any = None
+        self._sequence_peak_window: Any = None
         self._phase_search_window: Any = None
         self._phase_search_state: dict[str, Any] = {}
         self._selected_symmetry: SpaceGroupInfo | None = None
@@ -274,7 +286,7 @@ class XrdWidget(QWidget, XrdWorkflow):
             field.setDecimals(6)
             field.valueChanged.connect(self._apply_selected_settings)
 
-        self.style_color = QPushButton("Choose…")
+        self.style_color = ColorButton("#2563EB", choose=False)
         self.style_color.clicked.connect(self._choose_style_color)
         self.line_style = StyleCombo("line")
         self.line_style.addItems(["-", "--", ":", "-.", "none"])
@@ -319,7 +331,6 @@ class XrdWidget(QWidget, XrdWorkflow):
             field = QDoubleSpinBox()
             field.setSingleStep(0.01 if name in {"a", "b", "c"} else 0.1)
             field.setDecimals(8)
-            field.setMinimumWidth(104)
             field.setRange(
                 0.000001,
                 1_000_000.0 if name in {"a", "b", "c"} else 179.999999,
@@ -420,8 +431,10 @@ class XrdWidget(QWidget, XrdWorkflow):
         self.arpls_iterations = QSpinBox()
         self.arpls_iterations.setRange(1, 1000)
         self.arpls_iterations.setValue(50)
-        estimate = QPushButton("Estimate Background")
-        apply = QPushButton("Apply Background")
+        estimate = QPushButton("Estimate")
+        estimate.setToolTip("Estimate Background")
+        apply = QPushButton("Apply")
+        apply.setToolTip("Apply Background")
         clear = QPushButton("Clear Background")
         estimate.clicked.connect(self._estimate_background)
         apply.clicked.connect(lambda: self._set_background_enabled(True))
@@ -430,6 +443,8 @@ class XrdWidget(QWidget, XrdWorkflow):
         self.open_peak_fitting_button = QPushButton("Open Peak Fitting")
         self.open_peak_fitting_button.setProperty("primary", True)
         self.open_peak_fitting_button.clicked.connect(self._open_peak_fitting)
+        self.open_sequence_button = QPushButton("Sequential Le Bail…")
+        self.open_sequence_button.clicked.connect(self.open_sequence)
         self.peak_fitting_availability = QLabel()
         self.peak_fitting_availability.setWordWrap(True)
         self.open_phase_search_button = QPushButton("Open Phase Search–Match")
@@ -443,23 +458,29 @@ class XrdWidget(QWidget, XrdWorkflow):
         import_button = QPushButton("Import XRD Data")
         button_role(import_button, "primary")
         import_button.clicked.connect(self.choose_import_files)
-        left_layout.addWidget(import_button)
+        install_dataset_import(self.dataset_list.toolbar, import_button)
 
-        center = QGroupBox("Interactive Plot")
+        center = QWidget()
         center_layout = QVBoxLayout(center)
         center_layout.addWidget(self.plot_widget)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
-        axis_card = QGroupBox("Axis")
+        plot_card = QGroupBox("Display and stacking")
+        plot_form = QFormLayout(plot_card)
+        plot_form.addRow(self.log_y_axis)
+        plot_form.addRow("Stacking", self.stacking)
+        plot_form.addRow(self.stack_value_label, self.stacking_offset)
+        axis_card = QGroupBox("Radiation and calibration")
         self.axis_card = axis_card
         axis_form = QFormLayout(axis_card)
         self.axis_form = axis_form
-        axis_form.addRow("Display axis", self.display_axis)
-        axis_form.addRow(self.log_y_axis)
         axis_form.addRow("Wavelength preset", self.wavelength_preset)
         axis_form.addRow("Wavelength (Å)", self.wavelength)
         axis_form.addRow(self.apply_wavelength_all)
+        self.wavelength_apply_scope = QLabel()
+        self.wavelength_apply_scope.setProperty("mdsLiteralData", True)
+        axis_form.addRow(self.wavelength_apply_scope)
         axis_form.addRow("TOF DIFA", self.difa)
         axis_form.addRow("TOF DIFC", self.difc)
         axis_form.addRow("TOF TZERO", self.tzero)
@@ -471,8 +492,10 @@ class XrdWidget(QWidget, XrdWorkflow):
         processing_form.addRow(self.apply_normalization_all)
         processing_form.addRow("Scale", self.scale)
         processing_form.addRow("Offset", self.offset)
-        processing_form.addRow("Stacking", self.stacking)
-        processing_form.addRow(self.stack_value_label, self.stacking_offset)
+        self.apply_all_scope = QLabel()
+        self.apply_all_scope.setProperty("mdsLiteralData", True)
+        processing_form.addRow(self.apply_all_scope)
+        processing_form.addRow(QLabel("Changes are applied immediately."))
         style_card = QGroupBox("Dataset Style")
         style_form = QFormLayout(style_card)
         style_form.addRow("Color", self.style_color)
@@ -526,10 +549,8 @@ class XrdWidget(QWidget, XrdWorkflow):
                 field.textChanged.connect(self._apply_phase_labels)
         style_form.addRow(self.phase_labels_card)
         style_form.addRow(self.reset_style_button)
-        style_form.addRow(self.edit_cif_button)
         figure_card = QGroupBox("Figure Export")
         figure_form = QFormLayout(figure_card)
-        figure_form.addRow(self.legend_enabled)
         figure_form.addRow("Width (cm)", self.figure_width)
         figure_form.addRow("Height (cm)", self.figure_height)
         figure_form.addRow("DPI", self.figure_dpi)
@@ -542,11 +563,24 @@ class XrdWidget(QWidget, XrdWorkflow):
         form.addRow("Convergence ratio", self.arpls_ratio)
         form.addRow("Maximum iterations", self.arpls_iterations)
         background_layout.addLayout(form)
+        background_actions = QHBoxLayout()
+        background_actions.setSpacing(4)
+        background_actions.addStretch()
         for button in self.background_buttons:
-            background_layout.addWidget(button)
+            background_actions.addWidget(button)
+        background_layout.addLayout(background_actions)
         self.lattice_card = QGroupBox("Lattice Parameters")
         lattice_form = QFormLayout(self.lattice_card)
+        lattice_form.setProperty("wrapInspectorRows", True)
         lattice_form.addRow("Symmetry", self.lattice_symmetry)
+        def add_slider_field(label: str, field: QDoubleSpinBox, slider: QSlider) -> None:
+            field.setFixedWidth(138)
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            row.addWidget(field)
+            row.addWidget(slider, 1)
+            lattice_form.addRow(label, row)
+
         for name, label in (
             ("a", "a (Å)"),
             ("b", "b (Å)"),
@@ -555,26 +589,14 @@ class XrdWidget(QWidget, XrdWorkflow):
             ("beta", "β (deg)"),
             ("gamma", "γ (deg)"),
         ):
-            row = QHBoxLayout()
-            row.addWidget(self.lattice_fields[name])
-            row.addWidget(self.lattice_sliders[name], 1)
-            lattice_form.addRow(label, row)
-        scale_row = QHBoxLayout()
-        scale_row.addWidget(self.lattice_relative_scale)
-        scale_row.addWidget(self.lattice_relative_scale_slider, 1)
-        lattice_form.addRow("Relative scale", scale_row)
-        fwhm_row = QHBoxLayout()
-        fwhm_row.addWidget(self.lattice_fwhm)
-        fwhm_row.addWidget(self.lattice_fwhm_slider, 1)
-        lattice_form.addRow("FWHM (deg)", fwhm_row)
+            add_slider_field(label, self.lattice_fields[name], self.lattice_sliders[name])
+        add_slider_field("Relative scale", self.lattice_relative_scale, self.lattice_relative_scale_slider)
+        add_slider_field("FWHM (deg)", self.lattice_fwhm, self.lattice_fwhm_slider)
         occupancy_heading = QLabel("Site occupancy")
         occupancy_heading.setProperty("sectionHeading", True)
         lattice_form.addRow(occupancy_heading)
         lattice_form.addRow("Atom site", self.occupancy_site)
-        occupancy_row = QHBoxLayout()
-        occupancy_row.addWidget(self.occupancy_value)
-        occupancy_row.addWidget(self.occupancy_slider, 1)
-        lattice_form.addRow("Occupancy", occupancy_row)
+        add_slider_field("Occupancy", self.occupancy_value, self.occupancy_slider)
         live_note = QLabel("Changes are symmetry-constrained and recalculated automatically.")
         live_note.setWordWrap(True)
         lattice_form.addRow(live_note)
@@ -582,13 +604,16 @@ class XrdWidget(QWidget, XrdWorkflow):
         self.size_strain_card = QGroupBox("Particle size & strain")
         self.orientation_card = QGroupBox("Preferred orientation")
         self._size_strain_form = QFormLayout(self.size_strain_card)
+        self._size_strain_form.setProperty("wrapInspectorRows", True)
         self._orientation_form = QFormLayout(self.orientation_card)
+        self._orientation_form.setProperty("wrapInspectorRows", True)
         self._cif_profile_controls_ready = False
         self._show_cif_profile_controls(False)
         self.peak_fitting_card = QGroupBox("CIF-Constrained Peak Fitting")
         peak_fitting_layout = QVBoxLayout(self.peak_fitting_card)
-        peak_fitting_layout.addWidget(self.open_phase_search_button)
-        peak_fitting_layout.addWidget(self.open_peak_fitting_button)
+        for action_button in (self.open_phase_search_button, self.open_peak_fitting_button, self.open_sequence_button):
+            peak_fitting_layout.addWidget(action_button)
+            action_button.hide()
         peak_fitting_layout.addWidget(self.peak_fitting_availability)
         right_layout.addWidget(axis_card)
         right_layout.addWidget(processing_card)
@@ -599,10 +624,18 @@ class XrdWidget(QWidget, XrdWorkflow):
         right_layout.addWidget(self.size_strain_card)
         right_layout.addWidget(self.orientation_card)
         right_layout.addWidget(self.peak_fitting_card)
+        structure_card = QGroupBox("Crystal structure")
+        QVBoxLayout(structure_card).addWidget(self.edit_cif_button)
+        right_layout.addWidget(structure_card)
         right_layout.addStretch(1)
         right_scroll = QScrollArea()
         right_scroll.setWidgetResizable(True)
-        install_settings_panel(right_scroll, right, "xrd", "Selected dataset")
+        install_settings_panel(right_scroll, right, "xrd", "Selected dataset", sections={
+            style_card: "Style", figure_card: "Export",
+            self.background_card: "Analysis", self.lattice_card: "Analysis",
+            self.size_strain_card: "Analysis", self.orientation_card: "Analysis",
+            self.peak_fitting_card: "Analysis",
+        })
 
         splitter = WorkspaceSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(left)
@@ -615,7 +648,37 @@ class XrdWidget(QWidget, XrdWorkflow):
         self.splitter = splitter
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
-        install_workspace(layout, splitter, "xrd")
+        self.background_result = QLabel()
+        self.background_result.setWordWrap(True)
+        install_workspace(layout, splitter, "xrd", results=[("arPLS Background", self.background_result)])
+        from materials_data_studio.ui.action_layout import sidebar_disclosure
+        from materials_data_studio.ui.panels import compact_forms
+
+        compact_forms(plot_card)
+        plot_card.setProperty("flatSection", True)
+        plot_card.setTitle("")
+        plot_card.setProperty("stackingControls", True)
+        plot_form.setContentsMargins(0, 0, 0, 0)
+        plot_form.setVerticalSpacing(3)
+        datasets_layout = self.dataset_list.layout()
+        assert isinstance(datasets_layout, QVBoxLayout)
+        datasets_layout.insertWidget(datasets_layout.indexOf(self.dataset_list.palette_panel),
+                                     sidebar_disclosure("Display and stacking", plot_card, "xrd-stacking"))
+        canvas = splitter.widget(1)
+        if isinstance(canvas, AnalysisCanvas):
+            canvas.set_legend(self.legend_enabled)
+            axis = QComboBox()
+            axis.setAccessibleName("Display axis")
+            axis.setProperty("mdsTranslateItems", True)
+            axis.setProperty("historyObserved", True)
+            for index in range(self.display_axis.count()):
+                axis.addItem(self.display_axis.itemText(index), self.display_axis.itemData(index))
+            axis.setCurrentIndex(self.display_axis.currentIndex())
+            self.display_axis.setParent(canvas)
+            self.display_axis.hide()
+            axis.currentIndexChanged.connect(self.display_axis.setCurrentIndex)
+            self.display_axis.currentIndexChanged.connect(axis.setCurrentIndex)
+            canvas.controls.insertWidget(1, axis)
 
     def choose_import_files(self) -> None:
         """Open a multi-file XRD chooser."""
@@ -961,7 +1024,8 @@ class XrdWidget(QWidget, XrdWorkflow):
         size_form.addRow("Iso strain (%)", self.isotropic_strain)
 
         form = self._orientation_form
-        self.orientation_enabled = QCheckBox("Enable preferred orientation")
+        self.orientation_enabled = QCheckBox("Enable")
+        self.orientation_enabled.setAccessibleName("Enable preferred orientation")
         form.addRow(self.orientation_enabled)
         self.orientation_geometry = QComboBox()
         self.orientation_geometry.setProperty("mdsTranslateItems", True)
@@ -972,6 +1036,8 @@ class XrdWidget(QWidget, XrdWorkflow):
         indices = QHBoxLayout()
         for field, name, default in zip(self.orientation_hkl, "hkl", (0, 0, 1), strict=True):
             field.setAccessibleName(name)
+            field.setMinimumWidth(60)
+            field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             field.setRange(-99, 99)
             field.setValue(default)
             field.setKeyboardTracking(False)
@@ -1160,7 +1226,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         self.marker_width.setValue(dataset.plot_style.marker_edge_width)
         self.marker_fill.setText(dataset.plot_style.marker_fill_color or "none")
         self.legend_text.setText(dataset.plot_style.legend_text or dataset.display_name)
-        self.style_color.setStyleSheet(f"background-color: {dataset.plot_style.color};")
+        self.style_color.set_color(dataset.plot_style.color)
         is_cif = bool(dataset.metadata.get("is_simulated_phase"))
         has_structure = is_cif and not dataset.metadata.get("is_reference_pattern")
         self.background_card.setVisible(not is_cif and not kind)
@@ -1640,18 +1706,18 @@ class XrdWidget(QWidget, XrdWorkflow):
         dataset = self.dataset_list.current_dataset()
         if dataset is None:
             return
-        color = QColorDialog.getColor(QColor(dataset.plot_style.color), self)
+        color = get_plot_color(qt_color(dataset.plot_style.color), self)
         if color.isValid():
             old_color = dataset.plot_style.color
-            dataset.plot_style.color = color.name()
+            dataset.plot_style.color = color_code(color)
             if dataset.metadata.get("phase_annotation"):
                 if dataset.plot_style.marker_fill_color == old_color:
-                    dataset.plot_style.marker_fill_color = color.name()
+                    dataset.plot_style.marker_fill_color = color_code(color)
                     self.marker_fill.blockSignals(True)
-                    self.marker_fill.setText(color.name())
+                    self.marker_fill.setText(color_code(color))
                     self.marker_fill.blockSignals(False)
-                dataset.plot_style.marker_edge_color = color.name()
-            self.style_color.setStyleSheet(f"background-color: {color.name()};")
+                dataset.plot_style.marker_edge_color = color_code(color)
+            self.style_color.set_color(color_code(color))
             self.state.modified = True
             self.dataset_list.refresh_style_indicators()
             self.refresh_plot()
@@ -1666,7 +1732,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         dataset.plot_style.marker_size = self.marker_size.value()
         dataset.plot_style.marker_edge_width = self.marker_width.value()
         fill = self.marker_fill.text().strip()
-        if fill.lower() != "none" and not QColor(fill).isValid():
+        if fill.lower() != "none" and not qt_color(fill).isValid():
             return
         dataset.plot_style.marker_fill_color = None if fill.lower() == "none" else fill
         dataset.plot_style.legend_text = self.legend_text.text().strip()
@@ -1687,7 +1753,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         dataset = self.dataset_list.current_dataset()
         if dataset is None or dataset.metadata.get("phase_annotation") != "matched":
             return
-        if not QColor(self.phase_label_color.text()).isValid():
+        if not qt_color(self.phase_label_color.text()).isValid():
             return
         dataset.metadata.update(phase_label_enabled=self.phase_label_enabled.isChecked(),
                                 phase_label_formula=self.phase_label_formula.isChecked(),
@@ -1759,6 +1825,8 @@ class XrdWidget(QWidget, XrdWorkflow):
     def _finish_background(
         self, dataset: Dataset, background: np.ndarray, options: dict[str, Any]
     ) -> None:
+        self.background_result.setText(tr("Background estimated. Enable subtraction to apply it."))
+        reveal_results(self)
         dataset.processed_data["background"] = background
         dataset.metadata["background_method"] = "arpls"
         dataset.metadata["arpls_smoothness"] = options["smoothness"]
@@ -1906,6 +1974,13 @@ class XrdWidget(QWidget, XrdWorkflow):
         self.legend_context_action.blockSignals(False)
 
     def _update_peak_fitting_availability(self) -> None:
+        from materials_data_studio.ui.localization import tr
+
+        count = sum(dataset.module_type is ModuleType.XRD for dataset in self.state.datasets)
+        self.apply_all_scope.setText(tr("Apply to all: {count} XRD datasets").format(count=count))
+        self.wavelength_apply_scope.setText(self.apply_all_scope.text())
+        self.apply_wavelength_all.setToolTip(self.apply_all_scope.text())
+        self.apply_normalization_all.setToolTip(self.apply_all_scope.text())
         phases = [
             dataset
             for dataset in self.state.datasets
@@ -1956,6 +2031,7 @@ class XrdWidget(QWidget, XrdWorkflow):
             self.state,
             apply_callback=lambda phase_id, result, selected: self._apply_peak_fit_result(
                 phase_id, result, selected, show_progress=show_progress),
+            sequence_template=self.open_sequence_template,
             saved_state=self._peak_fitting_state,
             theme=theme,
             parent=self.window(),
@@ -1964,6 +2040,67 @@ class XrdWidget(QWidget, XrdWorkflow):
         window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self._peak_fitting_window = window
         return window
+
+    def open_sequence(self):
+        from materials_data_studio.modules.xrd.sequential_window import SequentialLeBailWindow
+
+        if self._sequence_window is None:
+            self._sequence_window = SequentialLeBailWindow(self, self._sequence_state)
+        self._sequence_window.show()
+        self._sequence_window.raise_()
+        self._sequence_window.activateWindow()
+        return self._sequence_window
+
+    def open_sequence_template(self, configuration, result, background):
+        from materials_data_studio.modules.xrd.sequential import PARAMETERS, Stage, Strategy
+
+        parameters = {key: configuration.parameters[key] for key in PARAMETERS if key in configuration.parameters}
+        seeds = result.parameters if result is not None else parameters
+        options = Strategy(
+            preset="Custom", phase_id=configuration.phase_id, radiation=configuration.radiation,
+            wavelength=seeds["wavelength"].value, alpha2_ratio=configuration.alpha2_ratio,
+            peak_grouping=configuration.grouping_factor, fit_range=configuration.fit_range,
+            excluded=configuration.excluded_ranges, weighting=configuration.weighting, loss=configuration.loss,
+            values={name: seeds.get(name, parameter).value for name, parameter in parameters.items()},
+            bounds={name: (parameter.lower, parameter.upper) for name, parameter in parameters.items()},
+            smoothness=background[0], background_ratio=background[1], background_iterations=background[2],
+            stages=[Stage("From Peak Fitting", tuple(name for name, parameter in parameters.items() if parameter.refine),
+                          configuration.le_bail_cycles)],
+        )
+        self.open_sequence().new_from_template(options, configuration.dataset_id)
+
+    def open_sequence_pattern(self, dataset_id, phase_id, options, result, apply):
+        from materials_data_studio.modules.xrd.peak_fitting.fitting_window import (
+            XrdPeakFittingWindow,
+        )
+
+        if self._sequence_peak_window is not None:
+            self._sequence_peak_window.raise_()
+            return
+        window = XrdPeakFittingWindow(self.state, apply_callback=self._apply_peak_fit_result,
+                                      theme=str(self.plot_widget.property("materialsTheme") or "light"),
+                                      parent=self.window())
+        self._sequence_peak_window = window
+        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        window.destroyed.connect(self._sequence_peak_closed)
+        window.open_sequence_input(dataset_id, phase_id, options, result, apply)
+        window.show()
+
+    def _sequence_peak_closed(self, *_args):
+        self._sequence_peak_window = None
+
+    def sequence_state(self) -> dict[str, Any]:
+        return self._sequence_window.serialize() if self._sequence_window is not None else self._sequence_state
+
+    def restore_sequence_state(self, state: dict[str, Any]) -> None:
+        if self._sequence_window is not None:
+            self._sequence_window.stop()
+            self._sequence_window.hide()
+            self._sequence_window.deleteLater()
+            self._sequence_window = None
+        if self._sequence_peak_window is not None:
+            self._sequence_peak_window.close()
+        self._sequence_state = state
 
     def peak_fitting_state(self) -> dict[str, Any]:
         """Return optional fitting-window state for session persistence."""
@@ -2022,6 +2159,10 @@ class XrdWidget(QWidget, XrdWorkflow):
             self._peak_fitting_window.apply_theme(theme)
         if self._phase_search_window is not None:
             self._phase_search_window.apply_theme(theme)
+        if self._sequence_window is not None:
+            self._sequence_window.apply_theme(theme)
+        if self._sequence_peak_window is not None:
+            self._sequence_peak_window.apply_theme(theme)
 
     def refresh(self) -> None:
         """Refresh dataset controls and graph after external state changes."""

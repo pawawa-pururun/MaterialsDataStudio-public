@@ -16,6 +16,7 @@ struct WorkspaceView: View {
     @State private var showGraphImport = false
     @State private var showPhaseSearch = false
     @State private var showPeakFit = false
+    @State private var showSequence = false
     @State private var showCif = false
     @State private var utility: UtilityKind?
     @State private var showWorkbench = false
@@ -136,6 +137,7 @@ struct WorkspaceView: View {
             }
             .sheet(isPresented: $showPhaseSearch) { PhaseSearchEditor(model: model).interactiveDismissDisabled() }
             .sheet(isPresented: $showPeakFit) { PeakFitEditor(model: model).interactiveDismissDisabled() }
+            .sheet(isPresented: $showSequence) { SequenceEditor(model: model).interactiveDismissDisabled() }
             .sheet(item: $utility) { kind in UtilityEditor(kind: kind, model: model) }
             .sheet(isPresented: $showWorkbench) { WorkbenchEditor(model: model).interactiveDismissDisabled() }
             .sheet(isPresented: $showRecovery) { RecoveryEditor(model: model).interactiveDismissDisabled() }
@@ -154,6 +156,7 @@ struct WorkspaceView: View {
         selectionTracking
             .onChange(of: state.phase != nil) { _, opened in showPhaseSearch = opened }
             .onChange(of: state.fit != nil) { _, opened in showPeakFit = opened }
+            .onChange(of: state.sequence != nil) { _, opened in showSequence = opened }
             .onChange(of: state.cifStructure != nil) { _, opened in showCif = opened }
             .onChange(of: state.workbench != nil) { _, opened in showWorkbench = opened }
             .onChange(of: state.recovery != nil) { _, opened in showRecovery = opened }
@@ -192,6 +195,10 @@ struct WorkspaceView: View {
                         toolButton("Phase Search–Match", "waveform.path.ecg.magnifyingglass") {
                             let values = dataset.map { ["id": $0.id] } ?? [:]
                             model.run("phase_open", values)
+                        }
+                        .disabled(items.isEmpty)
+                        toolButton("Sequential Le Bail", "chart.line.uptrend.xyaxis") {
+                            model.run("sequence_open")
                         }
                         .disabled(items.isEmpty)
                         toolButton("Peak Fitting", "waveform.path.ecg.rectangle") {
@@ -312,6 +319,12 @@ struct WorkspaceView: View {
                     } else {
                         datasetRow(item)
                             .tag(NavigatorSelection.dataset(item.id))
+                            .contextMenu {
+                                Button("Move Up") { model.run("move_dataset", ["id": item.id, "direction": -1]) }
+                                    .disabled(items.first?.id == item.id)
+                                Button("Move Down") { model.run("move_dataset", ["id": item.id, "direction": 1]) }
+                                    .disabled(items.last?.id == item.id)
+                            }
                     }
                 }
                 if items.isEmpty {
@@ -336,7 +349,23 @@ struct WorkspaceView: View {
                                 .foregroundStyle(.secondary).padding(.trailing, 5)
                         }
                     }
-                if !isGraph { analysisModules }
+                if !isGraph {
+                    HStack(spacing: 4) {
+                        analysisModules
+                        Menu {
+                            Button("Show All Datasets") { model.run("visibility_all", ["visible": true]) }
+                            Button("Hide All Datasets") { model.run("visibility_all", ["visible": false]) }
+                            Menu("Apply Palette") {
+                                ForEach(state.palettes ?? [], id: \.self) { name in
+                                    Button(name) { model.run("palette", ["name": name]) }
+                                }
+                            }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton).fixedSize()
+                        .accessibilityLabel("Dataset Actions")
+                        .disabled(items.isEmpty)
+                    }
+                }
             }
             .padding(10)
         }

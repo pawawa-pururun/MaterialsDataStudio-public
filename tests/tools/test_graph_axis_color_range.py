@@ -36,14 +36,14 @@ def test_gui_axis_colors_and_range_apply_as_one_undo_and_record_commands(window,
     record["selector"].setCurrentText("bottom")
     widgets = record["widgets"]
     count = window.editor.history.count()
-    changes = {"axis_color": "#123456", "label_color": "#336699", "major_tick_color": "#ff0000",
+    changes = {"axis_color": "#12345680", "label_color": "#336699", "major_tick_color": "#ff0000",
                "minor_tick_color": "#00ff00", "tick_label_color": "#0000ff",
                "tick_enable_min": "0.5", "tick_enable_max": "4"}
     for key, value in changes.items():
         widgets[key][0].setText(value)
     record["apply"]()
     style = axis_style(window)
-    assert style.axis_color == (0x12 * 257, 0x34 * 257, 0x56 * 257)
+    assert style.axis_color == (0x12 * 257, 0x34 * 257, 0x56 * 257, 0x80 * 257)
     assert style.label_color == (0x33 * 257, 0x66 * 257, 0x99 * 257)
     assert style.major_tick_color == (65535, 0, 0)
     assert style.minor_tick_color == (0, 65535, 0)
@@ -51,7 +51,7 @@ def test_gui_axis_colors_and_range_apply_as_one_undo_and_record_commands(window,
     assert style.tick_enable == (.5, 4)
     assert window.editor.history.count() == count + 1
     log = window.command_workspace.output.toPlainText()
-    assert "axRGB(bottom)" in log and "alblRGB(bottom)" in log and "tlblRGB(bottom)" in log
+    assert "axRGB(bottom)=(4626,13364,22102,32896)" in log and "alblRGB(bottom)" in log and "tlblRGB(bottom)" in log
     assert "tickEnab(bottom)={0.5,4.0}" in log
     assert "MDS-only major_tick_color" in log and "MDS-only minor_tick_color" in log
     window.editor.history.undo()
@@ -89,7 +89,7 @@ def test_full_range_can_override_graph_default_and_blank_endpoints_are_unbounded
 
 @pytest.mark.parametrize("changes", [{"tick_enable_min": math.nan}, {"tick_enable_max": math.nan},
     {"tick_enable_min": 4, "tick_enable_max": 2}, {"major_tick_color": "not a color"},
-    {"axis_color": "#80123456"}, {"minor_tick_color": (-1, 0, 0)},
+    {"axis_color": "#1234568"}, {"minor_tick_color": (-1, 0, 0)},
     {"tick_label_color": (65536, 0, 0)}, {"font_size": math.inf}])
 def test_invalid_color_or_bounds_are_atomic(window, changes):
     before, count = window.editor.document.current, window.editor.history.count()

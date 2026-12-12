@@ -34,29 +34,13 @@ env:
   QT_QPA_PLATFORM: offscreen
   PYTHONUTF8: '1'
   MDS_REQUIRE_NATIVE_XRD: '1'
-  DESKTOP_PR_TESTS: >-
-    tests/core/test_gui_smoke.py
-    tests/core/test_packaging_smoke.py
-    tests/core/test_platform_support.py
-    tests/core/test_runtime_cache.py
-    tests/core/test_matplotlib_cache.py
-    tests/gui/test_main_file_drop.py
-    tests/gui/test_workspace_controller.py
-    tests/tools/test_graph_template_dialog.py
-    tests/xrd/test_native_xrd.py
-    tests/integrations/test_igor.py
-    tests/test_desktop_build.py
-    tests/test_wheel_resources.py
-    tests/tools/test_import_reentrancy.py
-    tests/tools/test_graph_examples.py
-    tests/graph_mcp
-    tests/plotting
 jobs:
   windows:
     if: github.event_name == 'workflow_dispatch' && inputs.platform == 'windows'
     uses: ./.github/workflows/ci.yml
     with:
       commit: ${{ github.sha }}
+      full_suite: true
 
   native-linux:
     name: Native tests (linux)
@@ -85,13 +69,9 @@ jobs:
       - run: uv sync --frozen --extra dev --extra mcp
       - run: uv run --no-sync python scripts/build_native_xrd.py
       - name: Linux tests
-        id: suite
         env:
           MDS_PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: uv run --no-sync python -m scripts.ci_test_plan linux "$UV_PYTHON"
-      - name: Linux visual and performance baselines
-        if: steps.suite.outputs.visual == 'true'
-        run: uv run --no-sync python scripts/check_visual_performance.py --report .test-tmp/visual-performance.json
 
   native-macos:
     name: Native tests (macos)
@@ -118,7 +98,7 @@ jobs:
       - run: uv run --no-sync python scripts/build_native_xrd.py
       - name: Cocoa, desktop integration and plot reproducibility
         if: '!inputs.platform'
-        run: uv run --no-sync pytest -q --maxfail=1 -o faulthandler_timeout=120 ${{ env.DESKTOP_PR_TESTS }}
+        run: uv run --no-sync python -m scripts.ci_test_plan macos "$UV_PYTHON"
       - name: Check publication files and history
         if: inputs.platform == 'macos'
         run: uv run --no-sync python -m scripts.publication_check

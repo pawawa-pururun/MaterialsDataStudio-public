@@ -65,6 +65,25 @@ def check_readme_versions(version: str) -> None:
             raise ValueError(f"{filename} must display the publication version {version}")
 
 
+def workflow_errors(workflows: dict[str, str]) -> list[str]:
+    errors = []
+    action_pins: dict[str, set[str]] = {}
+    for name, text in workflows.items():
+        if "pull_request_target:" in text:
+            errors.append("Privileged pull_request_target is forbidden: " + name)
+        for action in re.findall(r"uses:\s*([^\s#]+)", text):
+            if action.startswith("./"):
+                continue
+            match = re.fullmatch(r"([^@\s]+)@([0-9a-f]{40})", action)
+            if match is None:
+                errors.append("Action must be pinned to a full commit SHA: " + action)
+                continue
+            action_pins.setdefault(match[1], set()).add(match[2])
+    errors.extend("Inconsistent action pin across workflows: " + action
+                  for action, pins in action_pins.items() if len(pins) > 1)
+    return errors
+
+
 def static_checks() -> None:
     settings = config()
     check_required_fixtures(tracked())
@@ -77,6 +96,7 @@ def static_checks() -> None:
         raise ValueError("Publication and application versions differ")
     check_readme_versions(settings["version"])
     errors = []
+    workflows = {}
     images = json.loads((ROOT / "packaging/reviewed_images.json").read_text(encoding="utf-8"))["sha256"]
     for name in tracked():
         path = ROOT / name
@@ -97,12 +117,8 @@ def static_checks() -> None:
             if re.search(r"\b(?:LAPTOP|DESKTOP)-[A-Z0-9]{5,}\b", text):
                 errors.append("Personal host name: " + name)
         if name.startswith(".github/workflows/") and suffix in {".yml", ".yaml"}:
-            text = path.read_text(encoding="utf-8")
-            if "pull_request_target:" in text:
-                errors.append("Privileged pull_request_target is forbidden: " + name)
-            for action in re.findall(r"uses:\s*([^\s#]+)", text):
-                if not action.startswith("./") and not re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", action):
-                    errors.append("Action must be pinned to a full commit SHA: " + action)
+            workflows[name] = path.read_text(encoding="utf-8")
+    errors.extend(workflow_errors(workflows))
     for name in tracked():
         if not name.endswith(".md"):
             continue

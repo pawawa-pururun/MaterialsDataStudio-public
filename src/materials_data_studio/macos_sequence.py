@@ -1,0 +1,280 @@
+"""SwiftUI bindings for the shared sequential refinement workflow."""
+
+from dataclasses import replace
+from math import isfinite
+from pathlib import Path
+from threading import Event
+from typing import Any
+
+from materials_data_studio.macos_analysis import Diffraction
+from materials_data_studio.macos_fields import Task
+from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
+from materials_data_studio.modules.xrd.sequential import (
+    MODES,
+    PRESETS,
+    Pattern,
+    Sequence,
+    apply_preset,
+)
+from materials_data_studio.modules.xrd.sequential_results import (
+    MAP_AXES,
+    TREND_METRICS,
+    csv_summary,
+    diffraction_map,
+    graph_snapshot,
+    map_rows,
+    map_snapshot,
+    parse_hkl_overlays,
+    pattern_snapshot,
+    reflection_tracks,
+    series_rows,
+    trends,
+)
+from materials_data_studio.modules.xrd.sequential_workflow import SequentialWorkflow
+
+
+class SequenceWorkspace(SequentialWorkflow):
+    def __init__(self, widget: Diffraction):
+        self.widget = widget
+        self.state = widget.state
+        saved = widget.sequence_state()
+        self.sequences = [Sequence.restore(item) for item in saved.get("sequences", [])] or [
+            Sequence()
+        ]
+        self.sequence = next(
+            (s for s in self.sequences if s.sequence_id == saved.get("active")), self.sequences[0]
+        )
+        self.queue: list[str] = []
+        self.cache: dict[tuple, tuple] = {}
+        self.task: Task | None = None
+        self.cancel = Event()
+        self.current = self.selection = self.status = ""
+        self.paused = self.pending = False
+        self.refresh()
+        self.validate_saved()
+
+    def refresh(self):
+        if not self.sequence.strategy.phase_id and self.phases:
+            self.sequence.strategy.phase_id = next(iter(self.phases))
+        self.widget.sequence_settings = self.serialize()
+
+    def selected(self):
+        return self.selection
+
+    def select_key(self, key):
+        self.selection = key
+
+    def submit(self, work, accept, **kwargs):
+        return Task(work, accept, cancelled=self.cancel, on_error=self.record_error)
+
+    def schedule_next(self):
+        self.pending = bool(self.queue)
+        if not self.pending:
+            self.paused = False
+            self.status = ""
+        self.refresh()
+
+    def report_progress(self, percent, message):
+        self.status = f"{percent}% · {message}"
+
+    def message(self, text):
+        self.status = text
+
+    def report_error(self, text):
+        raise ValueError(text)
+
+    def start_progress(self, count):
+        self.status = f"0 / {count}"
+
+    def step_progress(self):
+        self.status = ""
+
+    def controls(self):
+        self.refresh()
+
+    def validate_range(self):
+        limits = self.sequence.strategy.fit_range
+        if limits and (not all(map(isfinite, limits)) or limits[0] >= limits[1]):
+            raise ValueError("Enter increasing 2θ limits.")
+
+    def choices(self):
+        seq = self.sequence
+        return {
+            "phase": (list(self.phases), seq.strategy.phase_id),
+            "mode": (list(MODES), seq.strategy.mode),
+            "radiation": (list(WAVELENGTH_PRESETS_A), seq.strategy.radiation),
+            "preset": (list(PRESETS), seq.strategy.preset),
+            "sequences_box": ([s.sequence_id for s in self.sequences], seq.sequence_id),
+        }
+
+    def choose(self, key, index):
+        items, current = self.choices()[key]
+        if not 0 <= index < len(items):
+            raise ValueError("Unknown choice.")
+        value = items[index]
+        if value == current:
+            return
+        if key == "sequences_box":
+            self.sequence = self.sequences[index]
+            self.refresh()
+            self.validate_saved()
+        else:
+            strategy = self.sequence.strategy
+            if key == "preset":
+                self.sequence.strategy = apply_preset(strategy, value)
+            elif key == "phase":
+                strategy.phase_id = value
+            elif key == "radiation":
+                strategy.radiation = value
+                strategy.wavelength = WAVELENGTH_PRESETS_A[value]
+            else:
+                strategy.mode = value
+            self.mark_stale()
+        self.dirty()
+
+    def act(self, action: str, request: dict[str, Any]):
+        seq = self.sequence
+        if action == "poll":
+            if self.task:
+                self.task.poll()
+            if self.pending and not self.paused and self.task is None:
+                self.pending = False
+                self.begin_next()
+        elif action == "stop":
+            self.pending = False
+            self.stop()
+        elif action == "pause" and self.queue:
+            self.pending = False
+            self.pause()
+        elif self.task or self.queue:
+            raise ValueError("Stop refinement first.")
+        elif action in self.choices():
+            self.choose(action, request["index"])
+        elif action == "new":
+            self.sequence = Sequence(name=f"Sequence {len(self.sequences) + 1}")
+            self.sequences.append(self.sequence)
+            self.dirty()
+        elif action == "labels":
+            name = request["name"].strip()
+            variable = request["variable"].strip()
+            if not name or not variable:
+                raise ValueError("Enter a sequence name and a condition label.")
+            seq.name = name
+            self.apply_conditions(seq.patterns, variable, request["unit"].strip())
+        elif action == "pattern":
+            key = request["id"]
+            if key not in self.datasets:
+                raise ValueError("Missing pattern.")
+            rows = list(seq.patterns)
+            index = next((i for i, row in enumerate(rows) if row.dataset_id == key), len(rows))
+            if index == len(rows):
+                rows.append(Pattern(key))
+            condition = float(request["condition"]) if request.get("condition") else None
+            if condition is not None and not isfinite(condition):
+                raise ValueError("Invalid condition.")
+            rows[index] = replace(rows[index], enabled=request["enabled"], condition=condition)
+            self.apply_conditions(rows, seq.variable, seq.unit)
+        elif action == "run":
+            limits = None
+            if request.get("minimum") or request.get("maximum"):
+                limits = float(request["minimum"]), float(request["maximum"])
+            if limits != seq.strategy.fit_range:
+                old = seq.strategy.fit_range
+                seq.strategy.fit_range = limits
+                try:
+                    self.validate_range()
+                except ValueError:
+                    seq.strategy.fit_range = old
+                    raise
+                self.mark_stale()
+                self.dirty()
+            self.run()
+        elif action == "export":
+            csv_summary(Path(request["path"]), series_rows(seq, self.datasets))
+        elif action in {"Accepted", "Rejected", "Skipped", "retry", "reference"}:
+            if not any(row.dataset_id == request["id"] and row.enabled for row in seq.patterns):
+                raise ValueError("Unknown pattern.")
+            self.select_key(request["id"])
+            if action == "retry":
+                self.run_scope("selected")
+            elif action == "reference":
+                self.set_reference()
+            else:
+                self.set_status(action)
+        elif action != "close":
+            raise ValueError("Unknown sequence action.")
+        self.refresh()
+
+    def graph(self, request):
+        from materials_data_studio.modules.xrd.sequential import read_fit
+
+        if self.task or self.queue:
+            raise ValueError("Stop refinement first.")
+        seq = self.sequence
+        kind = request["kind"]
+        if kind == "pattern":
+            fit = read_fit(seq.results.get(request["id"]))
+            if fit is None:
+                raise ValueError("No fit available.")
+            return pattern_snapshot(fit)
+        if kind == "trend":
+            metric = request["metric"]
+            if metric not in TREND_METRICS:
+                raise ValueError("Unknown trend metric.")
+            plot = trends([seq], self.datasets, metric, True)
+            if not plot.curves:
+                raise ValueError("Enter measurement conditions and refine the patterns first.")
+            return graph_snapshot(seq, series_rows(seq, self.datasets), plot)
+        if kind != "map":
+            raise ValueError("Unknown graph type.")
+        field, axis = request["field"], request["axis"]
+        if field not in {"Observed", "Calculated", "Residual", "Background"} or axis not in MAP_AXES:
+            raise ValueError("Invalid map settings.")
+        order = request["order"]
+        data = diffraction_map(seq, self.datasets, field, "", measured_conditions=not order, axis=axis)
+        tracks = reflection_tracks(parse_hkl_overlays(request["hkl"]), map_rows(seq, "", order), seq.results, axis)
+        label = "Order" if order else f"{seq.variable} ({seq.unit})"
+        return map_snapshot(data, axis, label, tracks, field)
+
+    def snapshot(self):
+        seq = self.sequence
+        patterns = {row.dataset_id: row for row in seq.patterns}
+        datasets = self.datasets
+        rows = []
+        for key in dict.fromkeys([*patterns, *datasets]):
+            row = patterns.get(key, Pattern(key, enabled=False))
+            result = seq.results.get(key, {})
+            rwp = result.get("values", {}).get("Rwp")
+            rows.append(
+                dict(
+                    id=key,
+                    name=datasets[key].display_name if key in datasets else "Missing dataset",
+                    enabled=row.enabled,
+                    condition="" if row.condition is None else str(row.condition),
+                    status=result.get("status", "Pending"),
+                    rwp="" if rwp is None else f"{rwp:.3%}",
+                    warnings="\n".join(result.get("warnings", [])),
+                    fitted=bool(result.get("fit")),
+                    reference=key == seq.reference_id,
+                )
+            )
+        choices = {
+            key: dict(index=items.index(value) if value in items else -1, items=items)
+            for key, (items, value) in self.choices().items()
+        }
+        choices["phase"]["items"] = [item.display_name for item in self.phases.values()]
+        choices["sequences_box"]["items"] = [item.name for item in self.sequences]
+        return dict(
+            name=seq.name,
+            metrics=TREND_METRICS,
+            axes=MAP_AXES,
+            rows=rows,
+            busy=bool(self.task or self.queue),
+            paused=self.paused and self.task is None,
+            queued=bool(self.queue),
+            message=self.status,
+            limits=seq.strategy.fit_range,
+            unit=seq.unit,
+            variable=seq.variable,
+            choices=choices,
+        )

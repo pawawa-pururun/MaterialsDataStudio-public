@@ -20,6 +20,7 @@ from typing import Any
 import h5py
 import numpy as np
 
+from materials_data_studio.plotting.colors import igor_color
 from materials_data_studio.plotting.igor_h5xp import (
     _IGOR_NUMERIC_TYPES,
     escape_igor_string,
@@ -296,7 +297,6 @@ def procedures(
         native_trace_names: dict[str, str] = {}
         for trace in graph.traces:
             settings = layout.get("view", {}).get("traces", {}).get(trace.name, {})
-            from matplotlib.colors import to_rgb
 
             for key, canonical in (
                 ("color", "color_igor"),
@@ -305,7 +305,7 @@ def procedures(
             ):
                 if settings.get(key) and settings[key] != "none":
                     trace = replace(
-                        trace, **{canonical: tuple(round(v * 65535) for v in to_rgb(settings[key]))}
+                        trace, **{canonical: igor_color(settings[key])}
                     )
             command = (
                 "AppendToGraph" if started else f"Display/W=(80,60,{80 + width:g},{60 + height:g})"

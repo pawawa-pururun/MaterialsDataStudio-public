@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -30,12 +32,14 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.modules.mpms.formula import calculate_molar_mass
+from materials_data_studio.plotting.palettes import gradient_colors
 from materials_data_studio.tools.rasx_converter import convert_rasx_file
 from materials_data_studio.tools.shannon import (
     roman_numeral_value,
     shannon_radii_for_element,
 )
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.localization import tr
 from materials_data_studio.ui.tasks import blocking_task
 
 
@@ -56,6 +60,12 @@ class ToolWindow(QMainWindow):
         super().__init__(parent, Qt.WindowType.Window)
         self.setWindowTitle(title)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
+    def setCentralWidget(self, widget: QWidget) -> None:
+        widget.setProperty("sidebarPanel", True)
+        for section in widget.findChildren(QGroupBox):
+            section.setProperty("flatSection", True)
+        super().setCentralWidget(widget)
 
 
 class MolarMassWindow(ToolWindow):
@@ -174,8 +184,8 @@ class ShannonRadiiWindow(ToolWindow):
         layout = QVBoxLayout(central)
         source = QLabel(
             "Select an element. Values are read from pymatgen's Shannon radii "
-            "dataset and are reported in Å. Pauling electronegativity is shown "
-            "with the selected element."
+            "dataset and are reported in Å. Atomic radii and Pauling electronegativity use the pymatgen element table. "
+            "Covalent radii are from Cordero et al. (2008), as tabulated in pymatgen."
         )
         source.setWordWrap(True)
         layout.addWidget(source)
@@ -187,17 +197,31 @@ class ShannonRadiiWindow(ToolWindow):
         self.element_button_group = QButtonGroup(self)
         self.element_button_group.setExclusive(True)
         legend = QHBoxLayout()
-        legend.addWidget(QLabel("Element blocks:"))
+        self.color_mode = QComboBox()
+        self.color_mode.setProperty("mdsTranslateItems", True)
+        self.properties = ("Atomic radius (Å)", "Covalent radius (Å)", "Pauling electronegativity")
+        self.color_mode.addItems(("Element blocks", *self.properties))
+        legend.addWidget(self.color_mode)
+        self.block_legend = []
         for block in ("s", "p", "d", "f"):
             block_label = QLabel(f" {block} block ")
             block_label.setProperty("elementBlock", block)
             block_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.block_legend.append(block_label)
             legend.addWidget(block_label)
+        self.scale_label = QLabel()
+        self.scale = QLabel()
+        self.scale.setFixedSize(120, 12)
+        self.scale.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                                 "stop:0 #440154, stop:0.5 #21918C, stop:1 #FDE725);")
+        legend.addWidget(self.scale)
+        legend.addWidget(self.scale_label)
         legend.addStretch(1)
         layout.addLayout(legend)
         self._populate_periodic_table(periodic)
         periodic_scroll = QScrollArea()
         periodic_scroll.setWidgetResizable(True)
+        periodic_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         periodic_scroll.setWidget(periodic_widget)
         periodic_scroll.setMinimumHeight(440)
         layout.addWidget(periodic_scroll)
@@ -208,6 +232,7 @@ class ShannonRadiiWindow(ToolWindow):
         )
         selection_group = QGroupBox("Selected element")
         selection_layout = QVBoxLayout(selection_group)
+        self.selection_label.setWordWrap(True)
         selection_layout.addWidget(self.selection_label)
         layout.addWidget(selection_group)
         self.table = QTableWidget(0, 5)
@@ -237,6 +262,42 @@ class ShannonRadiiWindow(ToolWindow):
         table_layout.addWidget(self.table)
         layout.addWidget(table_group, 1)
         self.setCentralWidget(central)
+        self.color_mode.currentIndexChanged.connect(self.apply_element_colors)
+        self.apply_element_colors(0)
+
+    @staticmethod
+    def element_values(element):
+        from pymatgen.analysis.molecule_structure_comparator import CovalentRadius
+
+        values = (element.atomic_radius, CovalentRadius.radius.get(element.symbol), element.data.get("X"))
+        return tuple(float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+                     for value in values)
+
+    def apply_element_colors(self, mode: int) -> None:
+        from pymatgen.core import Element
+
+        for label in self.block_legend:
+            label.setVisible(mode == 0)
+        self.scale.setVisible(mode != 0)
+        self.scale_label.setVisible(mode != 0)
+        if mode == 0:
+            for button in self.element_buttons.values():
+                button.setStyleSheet("")
+            return
+        values = {symbol: self.element_values(Element(symbol))[mode - 1] for symbol in self.element_buttons}
+        finite = [value for value in values.values() if value is not None]
+        low, high = min(finite), max(finite)
+        colors = gradient_colors(("#440154", "#21918C", "#FDE725"), 256)
+        unit = " Å" if mode < 3 else ""
+        self.scale_label.setText(f"{low:g} – {high:g}{unit} · " + tr("Gray: no value"))
+        for symbol, button in self.element_buttons.items():
+            value = values[symbol]
+            color = "#777D86" if value is None else colors[round(255 * (value - low) / (high - low))]
+            text_color = "#111827" if QColor(color).lightness() > 130 else "#FFFFFF"
+            button.setStyleSheet(
+                f"QPushButton {{ background: {color}; color: {text_color}; }}"
+                f"QPushButton:checked {{ border: 2px solid {text_color}; }}"
+            )
 
     def _populate_periodic_table(self, layout: QGridLayout) -> None:
         from pymatgen.core import Element
@@ -298,16 +359,12 @@ class ShannonRadiiWindow(ToolWindow):
             if element.Z == 2
             else str(element.block)
         )
-        electronegativity = element.data.get("X")
-        electronegativity_text = (
-            f"{float(electronegativity):.3g}"
-            if isinstance(electronegativity, (int, float))
-            else "not available"
-        )
+        properties = [f"{tr(name)}: " + (f"{value:.3g}" if value is not None else tr("not available"))
+                      for name, value in zip(self.properties, self.element_values(element), strict=True)]
         self.selection_label.setText(
             f"{element.long_name} ({symbol}, Z={element.Z})  |  "
-            f"Block: {block}  |  Pauling electronegativity: "
-            f"{electronegativity_text}  |  Shannon entries: {len(rows)}"
+            f"{tr('Block')}: {block}  |  " + "  |  ".join(properties) +
+            f"  |  {tr('Shannon entries')}: {len(rows)}"
         )
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))

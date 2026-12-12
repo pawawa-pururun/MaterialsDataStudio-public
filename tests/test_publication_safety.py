@@ -58,6 +58,18 @@ def test_readme_versions_match_publication_version(tmp_path, monkeypatch, stale_
     guard.check_readme_versions("0.19.0")
 
 
+def test_release_workflow_cannot_use_a_different_pin_of_the_same_action():
+    action = "actions/setup-python"
+    pinned = "0" * 40
+    workflows = {
+        "ci.yml": f"    - uses: {action}@{pinned}\n",
+        "release.yml": f"    uses: ./.github/workflows/ci.yml\n    - uses: {action}@{pinned}\n",
+    }
+    assert guard.workflow_errors(workflows) == []
+    workflows["release.yml"] = workflows["release.yml"].replace(pinned, "1" + pinned[1:])
+    assert guard.workflow_errors(workflows) == [f"Inconsistent action pin across workflows: {action}"]
+
+
 def test_local_ignored_fixture_cannot_hide_incomplete_checkout(tmp_path, monkeypatch):
     (tmp_path / "fixture.h5xp").write_bytes(b"local-only")
     monkeypatch.setattr(guard, "ROOT", tmp_path)
@@ -205,6 +217,7 @@ def test_reviewed_reference_digest_is_required_before_assembly(tmp_path, monkeyp
     monkeypatch.setattr(releases, "ROOT", tmp_path)
     monkeypatch.setattr(releases, "identity", lambda: ("0.14.7", "synthetic"))
     monkeypatch.setattr(releases, "policy", dict)
+    monkeypatch.setattr("scripts.restore_reference_assets.ROOT", tmp_path)
     monkeypatch.setattr(releases, "validate_feed", lambda *_a: pytest.fail("No assembly after digest mismatch"))
     with pytest.raises(ValueError, match="reviewed source manifest"):
         releases.assemble()
@@ -245,7 +258,7 @@ def test_release_verifies_selected_native_package_and_checksum(tmp_path, monkeyp
             releases.verify_local()
 
 
-def test_macos_release_scans_the_private_archive_and_omits_it_from_release_assets(tmp_path, monkeypatch):
+def test_macos_release_scans_the_mounted_contents_archive_and_omits_it_from_release_assets(tmp_path, monkeypatch):
     version = "0.15.6"
     dmg = releases.desktop_package_names(version)["macos"]
     audit_name = dmg + ".audit.tar.gz"
@@ -267,7 +280,7 @@ def test_macos_release_scans_the_private_archive_and_omits_it_from_release_asset
             archive.addfile(member, io.BytesIO(data))
         return releases.digest(folder / audit_name)
 
-    with pytest.raises(ValueError, match="requires its private audit archive"):
+    with pytest.raises(ValueError, match="requires its mounted-contents archive"):
         releases.checked_assets(("macos",), build_files={dmg: asset["sha256"]})
     build_files = {dmg: asset["sha256"], audit_name: write_audit(b"synthetic-id-720")}
     with pytest.raises(ValueError, match="privacy check matched text"):
@@ -277,7 +290,7 @@ def test_macos_release_scans_the_private_archive_and_omits_it_from_release_asset
         releases.checked_assets(("macos",), build_files=build_files)
     build_files[audit_name] = reviewed_digest
     result = releases.checked_assets(("macos",), build_files=build_files)
-    assert set(result) == {dmg, "release-manifest.json", "SHA256SUMS"}
+    assert set(result) == {dmg, "release-manifest.json"}
 
 
 def test_private_history_root_is_rejected(monkeypatch):
@@ -330,7 +343,7 @@ def test_published_release_is_never_replaced(monkeypatch):
     monkeypatch.setattr(releases, "api", lambda endpoint, **_kw: {"sha": "same-commit"} if endpoint.endswith("/commits/v0.14.7") else pytest.fail("No mutation allowed"))
     monkeypatch.setattr(releases, "all_releases", lambda _repo: [{"tag_name": "v0.14.7", "draft": False}])
     with pytest.raises(ValueError, match="immutable"):
-        releases.draft()
+        releases.draft(build_archive=Path("unused.zip"))
 
 
 def test_reused_repository_name_does_not_bypass_identity_check(monkeypatch):
@@ -440,14 +453,39 @@ def test_package_selection_keeps_windows_only_changes_separate():
     assert package_targets([".github/workflows/release.yml"]) == {"linux", "macos", "windows"}
 
 
-def test_ci_plan_classifies_only_known_low_impact_changes():
+def test_ci_plan_classifies_shared_ui_and_scientific_changes():
     assert plan(["README.md", "docs/user_manual.md"]) == ("docs", set())
     assert plan(["README.md", "src/materials_data_studio/modules/xrd/cache.py"]) == ("focused", {"xrd"})
     assert plan(["src/materials_data_studio/plotting/backend.py", "tests/ppms/test_session.py"]) == (
         "focused", {"plotting", "ppms"},
     )
-    assert plan(["uv.lock", "tests/xrd/test_parser.py"]) == ("full", set())
-    assert plan(["src/materials_data_studio/app.py"]) == ("full", set())
+    assert plan(["uv.lock", "tests/xrd/test_parser.py"]) == ("focused", {"shared", "xrd"})
+    assert plan(["src/materials_data_studio/app.py"]) == ("focused", {"application"})
+    assert plan(["docs/screenshots/101_materials_analysis.png"]) == ("docs", set())
+    assert plan(["scripts/render_graph_previews.py"]) == ("focused", {"previews"})
+
+
+def test_ci_profiles_keep_safety_and_run_detailed_changes_on_primary_python():
+    from scripts.ci_test_plan import SAFETY, selectors
+
+    changed = ("tests/gui/test_color_swatches.py", "tests/xrd/test_sequential_le_bail.py")
+    scopes = {"xrd", "ui"}
+    primary = selectors("focused", "windows", "3.12", scopes, changed)
+    assert set(SAFETY) <= set(primary)
+    assert set(changed) <= set(primary)
+    assert "tests/xrd/test_cif_simulation.py" in primary
+    assert "tests/tools/test_graph_examples.py" not in primary
+    for platform, version in (("windows", "3.14"), ("linux", "3.14")):
+        compact = selectors("focused", platform, version, scopes, changed)
+        assert set(SAFETY) <= set(compact)
+        assert "tests/xrd/test_native_xrd.py" in compact
+        assert not set(changed).intersection(compact)
+        assert "--cov-fail-under=80" not in compact
+    verified = selectors("release", "windows", "3.12", set())
+    assert set(SAFETY) <= set(verified)
+    assert "tests/xrd/test_cif_simulation.py" not in verified
+    assert "tests/xrd/test_cif_simulation.py" in selectors("release-fallback", "windows", "3.12", set())
+    assert "--cov-fail-under=80" in selectors("full", "windows", "3.12", set())
 
 
 def test_release_reuses_only_successful_ci_for_the_exact_tree(monkeypatch):
@@ -472,8 +510,143 @@ def test_release_reuses_only_successful_ci_for_the_exact_tree(monkeypatch):
     assert not ci_test_plan.tag_has_pr_evidence(repository)
     evidence[0] = "tag-tree"
     assert ci_test_plan.tag_has_pr_evidence(repository)
+    run["pull_requests"] = []
+    assert ci_test_plan.tag_has_pr_evidence(repository)
     jobs[-1]["conclusion"] = "failure"
     assert not ci_test_plan.tag_has_pr_evidence(repository)
+
+
+def test_verified_ci_archive_is_bound_to_repository_commit_and_exact_file_list(tmp_path, monkeypatch):
+    repository = "owner/public"
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "policy", lambda: {"repository_id": 8})
+    monkeypatch.setattr(releases, "desktop_package_names", lambda _: {})
+    folder = tmp_path / "release_assets"
+    folder.mkdir()
+    files = releases.ci_package_files("1.0.0", ())
+    for name in files:
+        (folder / name).write_text("synthetic", encoding="utf-8")
+    record = {"repository_id": 8, "run_id": 12, "source_commit": "test-commit",
+              "files": {name: releases.digest(folder / name) for name in files}}
+    content = json.dumps(record).encode()
+    (folder / "build-record.json").write_bytes(content)
+    artifact = folder / "ci.zip"
+    with zipfile.ZipFile(artifact, "w") as archive:
+        archive.writestr("build-record.json", content)
+        for name in files:
+            archive.write(folder / name, name)
+    asset = {"name": "official-release-build", "expired": False, "digest": "sha256:" + releases.digest(artifact)}
+    run = {"conclusion": "success", "event": "workflow_dispatch", "head_branch": "main",
+           "head_sha": "test-commit", "repository": {"id": 8}, "path": ".github/workflows/release.yml"}
+    route = f"repos/{repository}/actions/runs/12"
+    responses = {route: run, route + "/artifacts": {"artifacts": [asset]}}
+    monkeypatch.setattr(releases, "api", lambda route: responses[route])
+    assert releases.verify_build_record(repository, "test-commit", "1.0.0", (),
+                                        build_archive=artifact) == record["files"]
+    run["repository"]["id"] = 7
+    with pytest.raises(ValueError, match="exact main commit"):
+        releases.verify_build_record(repository, "test-commit", "1.0.0", (), build_archive=artifact)
+    run["repository"]["id"] = 8
+    with zipfile.ZipFile(artifact, "a") as archive:
+        archive.writestr("unexpected.txt", "synthetic")
+    with pytest.raises(ValueError, match="differs from the official workflow artifact"):
+        releases.verify_build_record(repository, "test-commit", "1.0.0", (), build_archive=artifact)
+    asset["digest"] = "sha256:" + releases.digest(artifact)
+    with pytest.raises(ValueError, match="file list differs"):
+        releases.verify_build_record(repository, "test-commit", "1.0.0", (), build_archive=artifact)
+
+
+def test_ci_upload_rejects_unexpected_file_before_emitting_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "policy", lambda: {"version": "1.0.0", "repository": "owner/repo", "repository_id": 8})
+    monkeypatch.setattr(releases, "desktop_package_names", lambda _: {})
+    monkeypatch.setattr(releases.subprocess, "check_output", lambda *args, **kwargs: "test-commit")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_REPOSITORY_ID", "8")
+    monkeypatch.setenv("GITHUB_SHA", "test-commit")
+    upload = tmp_path / "release_assets"
+    upload.mkdir()
+    for name in releases.ci_package_files("1.0.0", ()) | {"unexpected.txt"}:
+        (upload / name).write_text("synthetic", encoding="utf-8")
+    with pytest.raises(ValueError, match="missing or unexpected"):
+        releases.record_ci_build(())
+
+
+
+def test_current_release_archives_preserve_original_source_bytes(tmp_path, monkeypatch):
+    folder = tmp_path / "release_assets"
+    folder.mkdir()
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "MAX_ASSET_BYTES", 1600)
+    names = ("MaterialsDataStudio-v1.0.0-ApplicationSource.zip", "MaterialsDataStudio-v1.0.0-CorrespondingSources.zip")
+    for name in names:
+        with zipfile.ZipFile(folder / name, "w") as source:
+            source.writestr("README.md", name)
+    hashes = {name: releases.digest(folder / name) for name in names}
+    archives = releases.bundle_sources(folder, "1.1.0", names)
+    assert archives == ["MaterialsDataStudio-v1.1.0-SourceArchive-01.zip", "MaterialsDataStudio-v1.1.0-SourceArchive-02.zip"]
+    indexed = {name: {"digest": "sha256:" + releases.digest(folder / name)} for name in archives}
+    releases.verify_retained_sources(indexed, names)
+    for name in names:
+        (folder / name).unlink()
+    previous = [{"draft": False, "tag_name": "v1.1.0", "assets": [{"name": name, **info} for name, info in indexed.items()]}]
+    assert releases.retain_sources("owner/project", previous) == names
+    assert {name: releases.digest(folder / name) for name in names} == hashes
+    with pytest.raises(ValueError, match="does not preserve"):
+        releases.verify_retained_sources({archives[0]: indexed[archives[0]]}, names)
+
+
+def test_public_draft_requires_successful_build_verification_before_upload(tmp_path, monkeypatch):
+    monkeypatch.setattr(releases, "policy", dict)
+    monkeypatch.setattr(releases, "release_context", lambda: (
+        {"private": False, "full_name": "owner/public"}, "1.0.0", "test-commit", [], None,
+    ))
+    monkeypatch.setattr(releases, "api", lambda *_args, **_kw: pytest.fail("Unexpected remote mutation"))
+
+    def reject(*_args, **_kwargs):
+        raise ValueError("synthetic build verification failure")
+
+    monkeypatch.setattr(releases, "verify_build_record", reject)
+    with pytest.raises(ValueError, match="synthetic build verification failure"):
+        releases.draft(build_archive=tmp_path / "official.zip")
+
+
+def test_public_destination_stages_verified_assets_as_draft(tmp_path, monkeypatch):
+    from scripts import build_manual
+
+    repository = {"private": False, "full_name": "owner/public"}
+    checkout = tmp_path / "packaging"
+    checkout.mkdir()
+    (checkout / "release_notes.md").write_text("## English\n\n## 日本語\n", encoding="utf-8")
+    artifact = tmp_path / "official.zip"
+    events = []
+    staged = {"id": 8, "draft": True, "tag_name": "v1.0.0", "assets": [], "html_url": "example"}
+    monkeypatch.setattr(releases, "ROOT", tmp_path)
+    monkeypatch.setattr(releases, "policy", dict)
+    monkeypatch.setattr(releases, "target_repository", lambda: repository)
+    monkeypatch.setattr(releases, "release_context", lambda: (repository, "1.0.0", "test-commit", [], None))
+    monkeypatch.setattr(releases, "verify_build_record", lambda *_args, build_archive: events.append(build_archive) or {})
+    monkeypatch.setattr(releases, "retain_sources", lambda *_args, macos=False: ())
+    monkeypatch.setattr(build_manual, "main", lambda: None)
+    monkeypatch.setattr(releases, "assemble", lambda **_kwargs: None)
+    monkeypatch.setattr(releases, "desktop_package_names", lambda _: {})
+    monkeypatch.setattr(releases, "checked_assets", lambda *_args, **_kwargs: events.append("audited") or {
+        "release-manifest.json": {"digest": "sha256:" + "1" * 64, "size": 120},
+    })
+
+    def api(_route, *, method="GET", payload=None):
+        if method == "POST":
+            assert payload == {"tag_name": "v1.0.0", "target_commitish": "test-commit",
+                               "name": "Materials Data Studio v1.0.0",
+                               "body": "## English\n\n## 日本語\n", "draft": True, "prerelease": False}
+            events.append("create draft")
+        return staged
+
+    monkeypatch.setattr(releases, "api", api)
+    monkeypatch.setattr(releases, "gh", lambda *_args: events.append("upload"))
+    monkeypatch.setattr(releases, "verify_remote", lambda *_args: events.append("verified"))
+    releases.draft(build_archive=artifact)
+    assert events == [artifact, "audited", "create draft", "upload", "verified"]
 
 
 @pytest.mark.parametrize("desktop", [(), ("linux",), ("macos",), ("linux", "macos")])

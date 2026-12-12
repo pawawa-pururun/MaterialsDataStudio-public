@@ -99,12 +99,17 @@ def test_explicit_float_and_dock_buttons(qtbot):
     viewer = GraphEditorWindow()
     viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
     qtbot.addWidget(viewer)
+    from materials_data_studio.ui.localization import tr
+
     for dock in (viewer.command_workspace.console_dock, viewer.command_workspace.procedure_dock):
-        toggle = next(b for b in dock.titleBarWidget().findChildren(QToolButton) if "Separate" in b.text())
+        toggle = next(b for b in dock.titleBarWidget().findChildren(QToolButton) if b.property("mdsDockToggle"))
+        assert not toggle.icon().isNull()
+        assert toggle.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+        assert toggle.accessibleName() == toggle.toolTip() == tr("Separate window")
         toggle.click()
-        assert dock.isFloating() and "Dock back" in toggle.text()
+        assert dock.isFloating() and toggle.accessibleName() == tr("Dock back")
         toggle.click()
-        assert not dock.isFloating() and "Separate" in toggle.text()
+        assert not dock.isFloating() and toggle.accessibleName() == tr("Separate window")
     viewer._discard_approved = True
     viewer.close()
 

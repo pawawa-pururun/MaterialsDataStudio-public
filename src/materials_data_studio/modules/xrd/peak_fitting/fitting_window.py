@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -46,8 +47,10 @@ from materials_data_studio.core.workers import Worker
 from materials_data_studio.modules.xrd.peak_fitting.export import (
     export_fit_figure,
     result_from_state,
+    result_to_state,
 )
 from materials_data_studio.modules.xrd.peak_fitting.models import (
+    FitConfiguration,
     FitParameter,
     FitProgress,
     PeakFitResult,
@@ -73,6 +76,7 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
 from materials_data_studio.ui.action_layout import (
     ActionBar,
     button_role,
+    compact_action,
     set_feedback,
     set_result_table_density,
 )
@@ -149,6 +153,7 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         *,
         apply_callback: Callable[[str, PeakFitResult, set[str]], object],
         saved_state: dict[str, Any] | None = None,
+        sequence_template: Callable[..., None] | None = None,
         theme: str = "light",
         parent: QWidget | None = None,
         show_progress: bool = True,
@@ -158,6 +163,9 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         self.show_progress = show_progress
         self._restoring = True
         self.apply_callback = apply_callback
+        self.sequence_template = sequence_template
+        self.sequence_apply: Callable[[PeakFitResult, FitConfiguration], bool] | None = None
+        self.sequence_background: np.ndarray | None = None
         self._background_ready = False
         self._background_busy = False
         self._background_stop = Event()
@@ -317,23 +325,25 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         self.run_button = QPushButton("Run Fit")
         button_role(self.run_button, "primary")
         self.undo_fit_button = QPushButton("Undo Last Fit")
+        compact_action(self.undo_fit_button, "undo")
         self.undo_fit_button.setToolTip(
             "Restore parameters, options, plots, and results to the state "
             "immediately before the last completed fit."
         )
         self.undo_fit_button.setEnabled(False)
         self.reset_button = QPushButton("Reset to Initial")
+        compact_action(self.reset_button, "status_stale")
         self.apply_button = QPushButton("Apply Result to Simulation")
         self.save_button = QPushButton("Save Fit Data")
+        compact_action(self.save_button, "save")
         self.figure_button = QPushButton("Export Figure")
-        self.close_button = QPushButton("Close")
+        compact_action(self.figure_button, "export")
         self.run_button.clicked.connect(self._run_or_stop_fit)
         self.undo_fit_button.clicked.connect(self._undo_last_fit)
         self.reset_button.clicked.connect(self._reset_initial)
         self.apply_button.clicked.connect(self._apply_result)
         self.save_button.clicked.connect(self._save_fit_data)
         self.figure_button.clicked.connect(self._export_figure)
-        self.close_button.clicked.connect(self.close)
         self.apply_button.setEnabled(False)
         self.save_button.setEnabled(False)
         self.figure_button.setEnabled(False)
@@ -377,22 +387,33 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         menu.deleteLater()
 
     def _build_layout(self) -> None:
+        from materials_data_studio.ui.analysis_canvas import ResultsDrawer
         from materials_data_studio.ui.panels import compact_forms
         toolbar = QWidget()
         toolbar.setProperty("panelSurface", True)
         toolbar_layout = QHBoxLayout(toolbar)
         toolbar_layout.setContentsMargins(6, 4, 6, 4)
-        for button in (self.undo_fit_button, self.reset_button, self.save_button, self.figure_button, self.close_button):
+        for button in (self.undo_fit_button, self.reset_button, self.save_button, self.figure_button):
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        left_actions = ActionBar([[self.undo_fit_button, self.reset_button]])
-        right_actions = ActionBar([[self.save_button, self.figure_button], [self.close_button]])
+        left_buttons: list[QWidget] = [self.undo_fit_button, self.reset_button]
+        if self.sequence_template is not None:
+            template = QPushButton("Use as Sequential Template…")
+            template.clicked.connect(self._send_sequence_template)
+            left_buttons.append(template)
+        left_actions = ActionBar([left_buttons])
+        right_actions = ActionBar([[self.save_button, self.figure_button]])
         toolbar_layout.addWidget(left_actions)
         toolbar_layout.addStretch()
+        self.progress_bar.setMaximumWidth(144)
+        toolbar_layout.addWidget(self.progress_bar)
+        toolbar_layout.addWidget(self.run_button)
         toolbar_layout.addWidget(right_actions)
 
         panel = QWidget()
+        panel.setProperty("sidebarPanel", True)
         panel_layout = QVBoxLayout(panel)
         selection = QGroupBox("Fit Workspace")
+        selection.setProperty("flatSection", True)
         selection.setProperty("flatSection", True)
         selection_form = QFormLayout(selection)
         selection_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
@@ -427,19 +448,17 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         fit_page = QWidget()
         fit_layout = QVBoxLayout(fit_page)
         fit_layout.addWidget(panel_scroll, 1)
-        fit_layout.addWidget(self.run_button)
-        progress_row = QHBoxLayout()
-        progress_row.addWidget(self.progress_label)
-        progress_row.addWidget(self.progress_bar, 1)
-        fit_layout.addLayout(progress_row)
         fit_layout.addWidget(self.apply_button)
         plots = QSplitter(Qt.Orientation.Vertical)
         plot_card = QWidget()
         plot_card.setProperty("panelSurface", True)
         plots_layout = QVBoxLayout(plot_card)
+        plots_layout.addWidget(self.progress_label)
         plots_layout.addWidget(self.main_plot, 3)
         plots_layout.addWidget(self.residual_plot, 1)
         results = QTabWidget()
+        results.setProperty("flatTabs", True)
+        results.setProperty("sidebarPanel", True)
         results.addTab(self.reflection_table, "Reflection Groups")
         results.addTab(self.parameter_table, "Parameters")
         log = QWidget()
@@ -448,11 +467,17 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         log_layout.addWidget(self.progress_details, 1)
         results.addTab(log, "Fit log")
         plots.addWidget(plot_card)
-        plots.addWidget(results)
+        self.results_drawer = ResultsDrawer(results, plots)
+        self._results_drawer_chosen = False
+        self.results_drawer.toggle.clicked.connect(self._remember_results_drawer)
+        plots.addWidget(self.results_drawer)
+        plots.setStretchFactor(0, 1)
         plots.setSizes([500, 280])
         plots.setChildrenCollapsible(False)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.steps = QTabWidget()
+        self.steps.setProperty("flatTabs", True)
+        self.steps.setProperty("sidebarPanel", True)
         background_page = QWidget()
         background_layout = QFormLayout(background_page)
         background_layout.addRow("Experimental dataset", self.dataset_combo)
@@ -475,11 +500,21 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         self.steps.addTab(background_page, "Step 1 · arPLS Background")
         self.steps.addTab(fit_page, "Step 2 · Fit settings")
         self.steps.setTabEnabled(1, False)
-        self.steps.currentChanged.connect(lambda index: results.setCurrentIndex(1 if index == 1 else 0))
-        splitter.addWidget(self.steps)
+        def show_step(index: int) -> None:
+            self.run_button.setVisible(index == 1)
+            self.progress_bar.setVisible(index == 1)
+            if index == 1:
+                results.setCurrentWidget(self.parameter_table)
+                if not self._results_drawer_chosen:
+                    self.results_drawer.toggle.setChecked(True)
+
+        self.steps.currentChanged.connect(show_step)
+        show_step(self.steps.currentIndex())
         splitter.addWidget(plots)
-        splitter.setSizes([430, 890])
-        splitter.setStretchFactor(1, 1)
+        splitter.addWidget(self.steps)
+        splitter.setSizes([920, 320])
+        splitter.setStretchFactor(0, 1)
+        splitter.setChildrenCollapsible(False)
         self.splitter = splitter
 
         central = QWidget()
@@ -488,6 +523,9 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         layout.addWidget(toolbar)
         layout.addWidget(splitter, 1)
         self.setCentralWidget(central)
+
+    def _remember_results_drawer(self) -> None:
+        self._results_drawer_chosen = True
 
     def _radiation_changed(self) -> None:
         from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
@@ -517,7 +555,11 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         options: dict[str, Any] = dict(smoothness=self.arpls_smoothness.value(), convergence_ratio=self.arpls_ratio.value(), max_iterations=self.arpls_iterations.value())
         cancelled = self._background_stop
         def complete(background):
-            self._save_background(dataset, background, options)
+            if self.sequence_apply is not None:
+                self.sequence_background = background
+            else:
+                self._save_background(dataset, background, options)
+                self.state.modified = True
             self._result = None
             self._set_result_actions(False)
             self._background_ready = True
@@ -525,7 +567,6 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
             self.steps.setCurrentIndex(1)
             self.run_button.setEnabled(self.phase_combo.count() > 0)
             self.background_status.setText("arPLS background applied. Continue in Step 2.")
-            self.state.modified = True
             self._refresh_plots()
         task = run_task(self, "Apply arPLS Background", lambda: arpls_background(dataset.array("intensity"), **options, cancel_event=cancelled),
                         complete, state=self.state, dataset=dataset, cancelled=cancelled,
@@ -535,7 +576,7 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
     def _background_finished(self) -> None:
         self._background_busy = False
         self.background_button.setEnabled(True)
-        self.dataset_combo.setEnabled(True)
+        self.dataset_combo.setEnabled(self.sequence_apply is None)
 
     def _populate_datasets(self) -> None:
         self.dataset_combo.blockSignals(True)
@@ -851,6 +892,7 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         first_line = detail.splitlines()[0]
         set_feedback(self.progress_label, first_line)
         self.progress_details.appendPlainText(detail)
+        self.results_drawer.summary.setText(tr("Running"))
 
     def _fit_finished(self, result: object) -> None:
         if not isinstance(result, PeakFitResult):
@@ -879,12 +921,14 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         self._stale_fit = False
         self._pending_fit_state = None
         if message == "Fit cancelled by user.":
+            self.results_drawer.summary.setText(tr("Cancelled"))
             self.status.setPlainText(message)
             set_feedback(self.progress_label, "Stopped by user", "warning")
             self.progress_details.appendPlainText("Fit stopped by user.")
             return
         LOGGER.error("Peak fitting failed: %s\n%s", message, traceback_text)
         set_feedback(self.progress_label, "Fit failed", "error")
+        self.results_drawer.summary.setText(tr("Failed"))
         self.status.setPlainText(f"Fit failed: {message}")
         if self.show_progress:
             show_error(self, "Peak Fitting Error", message)
@@ -899,8 +943,8 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         self.reset_button.setEnabled(not fitting)
         self.parameter_table.setEnabled(not fitting)
         self.le_bail_cycles.setEnabled(not fitting)
-        self.dataset_combo.setEnabled(not fitting)
-        self.phase_combo.setEnabled(not fitting)
+        self.dataset_combo.setEnabled(not fitting and self.sequence_apply is None)
+        self.phase_combo.setEnabled(not fitting and self.sequence_apply is None)
         self.radiation.setEnabled(not fitting)
         self.alpha2_ratio.setEnabled(not fitting)
         self.background_button.setEnabled(not fitting)
@@ -930,6 +974,12 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         self.apply_button.setEnabled(enabled)
         self.save_button.setEnabled(enabled)
         self.figure_button.setEnabled(enabled)
+        if not enabled:
+            self.results_drawer.summary.setText(tr("Previous result needs review") if self._stale_fit else tr("No fit result"))
+        elif self._result is not None:
+            statistics = self._result.statistics
+            state = tr("Converged") if statistics.success else tr("Review required")
+            self.results_drawer.summary.setText(f"{state} · Rwp {statistics.r_wp:.2%}")
 
     def _range_spin_changed(self) -> None:
         if not self._updating_range:
@@ -1203,8 +1253,70 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         self.status.setPlainText("Restored original CIF and dataset starting values.")
         self._refresh_plots()
 
+    def _send_sequence_template(self) -> None:
+        if self.sequence_template is None or self._fit_worker is not None:
+            return
+        try:
+            settings = self._configuration()
+        except ValueError as exc:
+            self.background_status.setText(str(exc))
+            return
+        result = self._result if self._result is not None and self._result.statistics.success else None
+        if result is not None:
+            seed = tr("Use fitted parameters as reference")
+            selected, confirmed = QInputDialog.getItem(self, tr("Use as Sequential Template…"), tr("Reference values"),
+                                                       [seed, tr("Use the current settings")], editable=False)
+            if not confirmed:
+                return
+            if selected != seed:
+                result = None
+        self.sequence_template(settings, result, (self.arpls_smoothness.value(), self.arpls_ratio.value(), self.arpls_iterations.value()))
+
+    def open_sequence_input(self, dataset_id, phase_id, options, result, apply) -> None:
+        self.sequence_apply = apply
+        self.restore_state({
+            "selected_dataset_id": dataset_id, "selected_phase_id": phase_id,
+            "fit_range": list(options.fit_range) if options.fit_range else None, "excluded_ranges": options.excluded,
+            "intensity_mode": "independent", "grouping_factor": options.peak_grouping, "radiation": options.radiation,
+            "alpha2_ratio": options.alpha2_ratio, "weighting": options.weighting, "loss": options.loss,
+            "le_bail_cycles": next((stage.cycles for stage in reversed(options.stages) if stage.enabled), 20),
+            "last_result": result_to_state(result) if result is not None else None,
+        })
+        self.arpls_smoothness.setValue(options.smoothness)
+        self.arpls_ratio.setValue(options.background_ratio)
+        self.arpls_iterations.setValue(options.background_iterations)
+        self.apply_button.setText("Apply to Sequence")
+        self.dataset_combo.setEnabled(False)
+        self.phase_combo.setEnabled(False)
+        if result is not None:
+            self.sequence_background = result.background
+            self._background_ready = True
+            self.steps.setTabEnabled(1, True)
+            self.steps.setCurrentIndex(1)
+            self.run_button.setEnabled(True)
+        else:
+            parameters = self._initial_parameters()
+            for name, parameter in parameters.items():
+                if name in options.values:
+                    parameter.value = options.values[name]
+                if name in options.bounds:
+                    parameter.lower, parameter.upper = options.bounds[name]
+                parameter.refine = any(stage.enabled and name in stage.refine for stage in options.stages)
+            if options.wavelength is not None and "wavelength" in parameters:
+                parameters["wavelength"].value = options.wavelength
+            self._rebuild_parameters(parameters)
+        self._refresh_plots()
+
     def _apply_result(self) -> None:
         if self._result is None:
+            return
+        if self.sequence_apply is not None:
+            try:
+                applied = self.sequence_apply(self._result, self._configuration())
+            except ValueError as exc:
+                self.status.appendPlainText(str(exc))
+                return
+            self.status.appendPlainText("Applied to the sequence." if applied else "The sequence or source changed. Reopen this pattern from the sequence.")
             return
         dialog = ApplyPeakFitDialog(self)
         if dialog.exec() != QDialog.DialogCode.Accepted:

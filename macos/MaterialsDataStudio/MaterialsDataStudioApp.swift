@@ -136,7 +136,7 @@ struct MaterialsDataStudioApp: App {
                 model.run(tool, tool == "graph_import_open" ? ["path": path ?? ""] : [:]) { opened in
                     let ready = model.phasePreview != nil || model.fitPreview != nil
                         || model.workspace.workbench != nil || model.workspace.recovery != nil
-                        || model.workspace.graphImport != nil
+                        || model.workspace.graphImport != nil || model.workspace.sequence != nil
                     captureTestWindow(success: opened && ready)
                 }
             } else {

@@ -12,8 +12,10 @@
 
 ### Changes in v{{VERSION}}
 
-- Added a DMG for macOS 15 and later on Apple Silicon. Copy the app to Applications and update manually with a newer DMG.
-- Windows continues to use the existing installer and in-app update channel. Linux x86_64 is distributed as an archive.
+- The mode menu marks the active XRD, MPMS or PPMS workspace with a dot.
+- Materials Analysis groups MPMS and PPMS plot settings in a collapsible section below the graph. Plot controls and export options are directly available as icons.
+- Rounded menus and dropdowns use translucent backgrounds. Plot submenus, input fields and dataset checkboxes follow the shared light and dark themes.
+- The shared color picker includes standard samples, RGB/HSL controls, hexadecimal entry and opacity.
 
 **Session compatibility.** Sessions saved with v0.15.2 or newer require a version that supports this format. Keep original copies when working with versions before v0.15.2.
 
@@ -38,8 +40,8 @@
 | `...Manuals.zip` | Offline English/Japanese application and Graph Editor manuals and guides |
 | `...full.nupkg`, `releases.win.json` | Complete Velopack package/feed; for the confirmed in-app update flow |
 | `REFERENCE_DATABASE_NOTICES*.txt` | Database sources, licenses and attribution |
-| `release-manifest.json`, `{{CHECKSUMS}}` | Asset inventory and SHA-256 verification |
-| Earlier versioned source ZIPs | Preserved application/corresponding source and synthetic fixture supplement |
+| `{{CHECKSUMS}}` | Asset inventory and SHA-256 verification |
+| `...SourceArchive-01.zip` | Source ZIPs for previous versions, grouped in a single download |
 
 MDS application code is MIT; dependencies and data retain their own licenses. MDS Match Score does not prove phase identity. [Installation details](https://github.com/{{REPOSITORY}}/blob/main/docs/installation.md).
 
@@ -53,8 +55,10 @@ MDS application code is MIT; dependencies and data retain their own licenses. MD
 
 ### v{{VERSION}}の変更点
 
-- macOS 15以降のApple Silicon向けDMGを追加しました。アプリケーションにコピーして使用し、更新時は新しいDMGから置き換えます。
-- Windowsのインストーラとアプリ内更新の配布先は従来のものを使用します。Linux x86_64版はアーカイブで配布します。
+- XRD・MPMS・PPMSのモード選択では、現在の選択を小さな丸印で表示します。
+- MPMS・PPMSのグラフ設定をグラフ下の折りたたみ欄にまとめました。グラフ操作と各種出力は上部のアイコンから直接利用できます。
+- メニューと選択肢を角丸の半透明表示にし、グラフのサブメニュー、入力欄、データセットのチェックボックスをライト・ダーク両方で共通のデザインに揃えました。
+- 色選択画面で標準パレット、RGB/HSL、カラーコード、不透明度を設定できます。
 
 **セッションの互換性。** v0.15.2以降で保存したセッションは、この形式に対応する版で開いてください。v0.15.2より前の版を併用する場合は、元ファイルを保管してください。
 
@@ -79,7 +83,7 @@ MDS application code is MIT; dependencies and data retain their own licenses. MD
 | `...Manuals.zip` | 日英のアプリ・Graph Editorマニュアルとガイド |
 | `...full.nupkg`, `releases.win.json` | Velopackのfull更新パッケージとfeed。確認後のソフト内更新用 |
 | `REFERENCE_DATABASE_NOTICES*.txt` | DBの出典・ライセンス・帰属表示 |
-| `release-manifest.json`, `{{CHECKSUMS}}` | 配布一覧とSHA-256 |
-| 旧版の版付きソースZIP | 旧版のMDS・対応ソースと合成fixture補足の保持 |
+| `{{CHECKSUMS}}` | 配布一覧とSHA-256 |
+| `...SourceArchive-01.zip` | 旧版のMDS・対応ソースのZIPをまとめたアーカイブ |
 
 MDS自作部分はMITで、外部依存とデータには個別条件が適用されます。MDS Match Scoreだけで相の存在を確定しないでください。[詳しい導入手順](https://github.com/{{REPOSITORY}}/blob/main/docs/installation_ja.md)。

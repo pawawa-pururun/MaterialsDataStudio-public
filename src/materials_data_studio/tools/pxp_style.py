@@ -60,10 +60,12 @@ COLORMAPS = {
 }
 
 
-def igor_rgb(color: tuple[int, int, int] | None) -> tuple[float, float, float]:
+def igor_rgb(color: tuple[int, ...] | None) -> tuple[float, float, float] | tuple[float, float, float, float]:
     if color is None:
         return (1.0, 0.0, 0.0)
-    return tuple(max(0, min(65535, component)) / 65535 for component in color)  # type: ignore[return-value]
+    values = tuple(max(0, min(65535, component)) / 65535 for component in color)
+    red, green, blue = values[:3]
+    return (red, green, blue, values[3]) if len(values) == 4 else (red, green, blue)
 
 
 def marker(number: int | None) -> str:

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: Exact version tag to build for private review
+        description: Exact approved version tag on main
         required: true
         type: string
       build_linux:
@@ -21,7 +21,6 @@ jobs:
     timeout-minutes: 5
     env:
       RELEASE_TAG: ${{ inputs.version_tag }}
-      REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
     permissions:
       contents: read
       actions: read
@@ -34,7 +33,6 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Dispatch this workflow from main.' }
-          if ($env:REPOSITORY_PRIVATE -ne 'true') { throw 'Pre-audit package artifacts require a private repository.' }
           if ($env:RELEASE_TAG -notmatch '\Av[0-9]+[.][0-9]+[.][0-9]+\z') { throw 'An exact version tag is required.' }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,14 +44,16 @@ jobs:
         shell: pwsh
         run: |
           $Policy = Get-Content packaging/publication.json -Raw -Encoding utf8 | ConvertFrom-Json
-          if ($env:GITHUB_REPOSITORY -cne $Policy.repository) { throw 'Use the approved publication repository.' }
-          if ($env:GITHUB_REPOSITORY_ID -ne $Policy.repository_id) { throw 'Use the audited repository ID.' }
+          if ($env:GITHUB_REPOSITORY -cne $Policy.repository -or $env:GITHUB_REPOSITORY_ID -ne $Policy.repository_id) {
+            throw 'Use the approved publication repository and ID.'
+          }
           $Version = $Policy.version
           if ($env:RELEASE_TAG -cne "v$Version") { throw 'Version tag mismatch.' }
           $Commit = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the tagged commit.' }
           git merge-base --is-ancestor $Commit $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Version tag must point to a commit on the dispatched main history.' }
+          if ($Commit -ne $env:GITHUB_SHA) { throw 'Dispatch main must point to the exact tagged commit.' }
           "commit=$Commit" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -77,6 +77,7 @@ jobs:
     with:
       platform: linux
       source_ref: ${{ needs.source.outputs.commit }}
+      official_release: true
 
   macos:
     needs: [source, test]
@@ -85,6 +86,7 @@ jobs:
       platform: macos
       source_ref: ${{ needs.source.outputs.commit }}
       release_audit: true
+      official_release: true
 
   windows:
     needs: [source, test]
@@ -102,6 +104,7 @@ jobs:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: '0.8.15'
+          enable-cache: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
@@ -114,16 +117,22 @@ jobs:
         run: uv run --no-sync python scripts/build_manual.py
       - run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -Package -SkipValidation
       - run: uv run python scripts/prepare_corresponding_sources.py --bundle
+      - name: Read version for the Windows package allowlist
+        id: version
+        shell: pwsh
+        run: |
+          $Version = (Get-Content packaging/publication.json -Raw | ConvertFrom-Json).version
+          "version=$Version" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: windows-release-package
           path: |
-            release_assets/*-Setup.exe
-            release_assets/*-Setup.exe.sha256
-            release_assets/*-full.nupkg
+            release_assets/MaterialsDataStudio-${{ inputs.version_tag }}-Setup.exe
+            release_assets/MaterialsDataStudio-${{ inputs.version_tag }}-Setup.exe.sha256
+            release_assets/MaterialsDataStudio-${{ steps.version.outputs.version }}-full.nupkg
             release_assets/releases.win.json
             release_assets/signature.json
-            release_assets/*-CorrespondingSources.zip
+            release_assets/MaterialsDataStudio-${{ inputs.version_tag }}-CorrespondingSources.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -155,7 +164,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-linux-x86_64 --dir release_assets
-      - name: Download the macOS DMG, checksum, and private audit archive
+      - name: Download the verified macOS DMG, checksum, and mounted contents
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -163,23 +172,22 @@ jobs:
           gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-arm64 --dir release_assets
           if ($LASTEXITCODE -ne 0) { throw 'macOS package download failed.' }
           gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name MaterialsDataStudio-macos-audit --dir release_assets
-      - name: Record build identity and file digests
-        shell: pwsh
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Verify the exact build payload before upload
+        id: verified
+        shell: bash
+        env:
+          BUILD_LINUX: ${{ inputs.build_linux }}
         run: |
-          $Files = @{}
-          Get-ChildItem release_assets -File | ForEach-Object {
-            $Files[$_.Name] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          }
-          @{
-            repository_id = [long]$env:GITHUB_REPOSITORY_ID
-            run_id = [long]$env:GITHUB_RUN_ID
-            source_commit = (git rev-parse HEAD)
-            files = $Files
-          } | ConvertTo-Json -Depth 4 | Set-Content release_assets/build-record.json -Encoding utf8
+          desktop=()
+          if [[ "$BUILD_LINUX" = true ]]; then desktop+=(--desktop linux); fi
+          python -m scripts.publish_release record-build "${desktop[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: private-release-build
-          path: release_assets/*
+          name: official-release-build
+          path: ${{ steps.verified.outputs.paths }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

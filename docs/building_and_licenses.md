@@ -33,7 +33,7 @@ code is retained in its source tree. No modifications to those upstream librarie
 are made by MDS. Notices included in upstream source may describe modules/examples
 that are not in the runtime application.
 
-The release's `SHA256SUMS` verifies both archives. Supply these sources with
+The release's `release-manifest.json` lists the SHA-256 of both archives. For earlier versions, open the latest Release's `SourceArchive-01.zip` and any additional parts to find the original versioned source ZIPs. Supply these sources with
 distributed binaries so recipients can rebuild the exact components. Native
 Linux and macOS builds collect licenses from the pinned source archives and
 the build environment. The Linux package includes Qt Wayland notices.

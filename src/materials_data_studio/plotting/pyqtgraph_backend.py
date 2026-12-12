@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QDialog, QMenu, QMessageBox
 
 from materials_data_studio.core.array_revision import ArrayRevisionCache
 from materials_data_studio.plotting.appearance import active_plot_appearance
+from materials_data_studio.plotting.colors import qt_color
 from materials_data_studio.plotting.igor_export import graph_export_state_from_plot_spec
 from materials_data_studio.plotting.interactive_export import (
     InteractiveExportDialog,
@@ -26,6 +27,7 @@ from materials_data_studio.plotting.marker_symbols import qt_symbol
 from materials_data_studio.plotting.matplotlib_backend import export_figure
 from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.popup_style import prepare_menu_tree
 
 _PEN_STYLES = {
     "solid": Qt.PenStyle.SolidLine,
@@ -168,6 +170,13 @@ def create_plot_widget(*, cursor: bool = True) -> pg.PlotWidget:
     # equivalent to enabling Auto Scale on both axes, as users expect from the
     # X axis and Y axis context-menu controls.
     menu = view_box.getMenu(None)
+    options = plot_item.getMenu()
+    # PyQtGraph creates both menus without parents. Tie their nested forms
+    # to this plot's window so the popup can sample its proper backdrop.
+    for popup in (menu, options):
+        if popup is not None:
+            popup.setParent(widget, popup.windowFlags())
+            prepare_menu_tree(popup)
     if menu is not None and hasattr(menu, "viewAll"):
         menu.viewAll.triggered.disconnect()
         menu.viewAll.triggered.connect(
@@ -182,9 +191,8 @@ def create_plot_widget(*, cursor: bool = True) -> pg.PlotWidget:
     if cursor:
         from materials_data_studio.plotting.interactive_cursor import PlotCursor
 
-        cursor_action = QAction("Plot Cursor", widget)
+        cursor_action = QAction("Plot cursor", widget)
         cursor_action.setCheckable(True)
-        options = plot_item.getMenu()
         assert options is not None
         plot_item.install_trace_order_action(widget)
         options.addAction(cursor_action)
@@ -317,7 +325,7 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
     colors = appearance.dark if dark else appearance.light
     spec = getattr(widget, "_materials_plot_spec", None)
     widget.setProperty("materialsTheme", "dark" if dark else "light")
-    widget.setBackground(colors.background)
+    widget.setBackground(qt_color(colors.background))
     plot_item = widget.getPlotItem()
     assert plot_item is not None
     if isinstance(spec, PlotSpec):
@@ -327,7 +335,7 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
             widget._materials_grid_default = default_grid  # type: ignore[attr-defined]
     # The ViewBox owns an opaque background item of its own. Updating only the
     # PlotWidget leaves that item at its previous (often light-theme) color.
-    plot_item.getViewBox().setBackgroundColor(colors.background)
+    plot_item.getViewBox().setBackgroundColor(qt_color(colors.background))
     for axis_name, visible in (
         ("left", appearance.show_left_axis),
         ("bottom", appearance.show_bottom_axis),
@@ -335,6 +343,9 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
         ("top", appearance.show_top_axis),
     ):
         plot_item.showAxis(axis_name, visible)
+    axis_label_color = qt_color(colors.axis_label)
+    label_format = QColor.NameFormat.HexRgb if axis_label_color.alpha() == 255 else QColor.NameFormat.HexArgb
+    axis_label_css = axis_label_color.name(label_format)
     axis_label_font = QFont()
     axis_label_font.setPointSize(appearance.axis_label_font_size)
     tick_label_font = QFont()
@@ -343,9 +354,9 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
     title_font.setPointSize(appearance.title_font_size)
     for axis_name in ("left", "bottom", "right", "top"):
         axis = plot_item.getAxis(axis_name)
-        axis.setPen(pg.mkPen(colors.frame, width=appearance.frame_width))
-        axis.setTextPen(pg.mkPen(colors.tick_label))
-        axis.setTickPen(pg.mkPen(colors.tick, width=appearance.tick_width))
+        axis.setPen(pg.mkPen(qt_color(colors.frame), width=appearance.frame_width))
+        axis.setTextPen(pg.mkPen(qt_color(colors.tick_label)))
+        axis.setTickPen(pg.mkPen(qt_color(colors.tick), width=appearance.tick_width))
         axis.setStyle(
             tickFont=tick_label_font,
             tickLength=-max(1, round(appearance.tick_length)),
@@ -353,9 +364,9 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
             showValues=(appearance.show_tick_labels and axis_name in {"left", "bottom"}),
         )
         if isinstance(axis, ScientificAxisItem):
-            axis.grid_pen = pg.mkPen(colors.grid, width=appearance.grid_width)
+            axis.grid_pen = pg.mkPen(qt_color(colors.grid), width=appearance.grid_width)
             grid_color = axis.grid_pen.color()
-            grid_color.setAlphaF(appearance.grid_opacity)
+            grid_color.setAlphaF(grid_color.alphaF() * appearance.grid_opacity)
             axis.grid_pen.setColor(grid_color)
             axis.major_length = appearance.tick_length if appearance.show_major_ticks else 0
             axis.minor_length = appearance.minor_tick_length if appearance.show_minor_ticks else 0
@@ -384,12 +395,14 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
             axis.setTickSpacing()
         assert axis.label is not None
         axis.label.setFont(axis_label_font)
-        axis.label.setDefaultTextColor(QColor(colors.axis_label))
+        if axis.labelStyle.get("color") != axis_label_css:
+            axis.labelStyle["color"] = axis_label_css
+            axis.label.setHtml(axis.labelString())
         axis.label.setVisible(appearance.show_axis_labels and axis_name in {"left", "bottom"})
     title_item = plot_item.titleLabel
     title_item.setFont(title_font)
     if isinstance(spec, PlotSpec):
-        widget.setTitle(spec.title, color=colors.title)
+        widget.setTitle(spec.title, color=qt_color(colors.title))
         title_item.setVisible(appearance.show_title and bool(spec.title))
     legend = plot_item.legend
     if legend is not None:
@@ -399,12 +412,12 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
             and bool(spec.curves)
             and appearance.show_legend
         )
-        legend.setBrush(pg.mkBrush(colors.legend_background))
-        legend.setPen(pg.mkPen(colors.legend_border))
+        legend.setBrush(pg.mkBrush(qt_color(colors.legend_background)))
+        legend.setPen(pg.mkPen(qt_color(colors.legend_border)))
         for _sample, label in legend.items:
             label.setText(
                 label.text,
-                color=colors.legend_text,
+                color=qt_color(colors.legend_text),
                 size=f"{appearance.legend_font_size}pt",
             )
 
@@ -443,7 +456,7 @@ def render_plot(widget: pg.PlotWidget, spec: PlotSpec) -> None:
     )
     plot_item = widget.getPlotItem()
     assert plot_item is not None
-    plot_item.getViewBox().setBackgroundColor(colors.background)
+    plot_item.getViewBox().setBackgroundColor(qt_color(colors.background))
     legend = plot_item.legend
     if spec.legend_enabled and spec.curves and active_plot_appearance().show_legend:
         legend = widget.addLegend()
@@ -465,14 +478,14 @@ def render_plot(widget: pg.PlotWidget, spec: PlotSpec) -> None:
             pen=None
             if style.line_style.lower() == "none"
             else pg.mkPen(
-                style.color,
+                qt_color(style.color),
                 width=style.line_width,
                 style=_PEN_STYLES.get(style.line_style, Qt.PenStyle.SolidLine),
             ),
             symbol=qt_symbol(style.marker) if style.marker in {"dagger", "|"} else _SYMBOLS.get(style.marker),
             symbolSize=curve.marker_sizes if curve.marker_sizes is not None else style.marker_size,
-            symbolPen=pg.mkPen(style.marker_edge_color or style.color, width=style.marker_edge_width),
-            symbolBrush=pg.mkBrush(style.marker_fill_color) if style.marker_fill_color else None,
+            symbolPen=pg.mkPen(qt_color(style.marker_edge_color or style.color), width=style.marker_edge_width),
+            symbolBrush=pg.mkBrush(qt_color(style.marker_fill_color)) if style.marker_fill_color else None,
             autoDownsample=ascending_x,
         )
         # PyQtGraph 0.14 with PySide 6.10 can resolve the PlotWidget instead of
@@ -496,7 +509,7 @@ def render_plot(widget: pg.PlotWidget, spec: PlotSpec) -> None:
     if not spec.curves:
         hint = pg.TextItem(
             "No plottable data\nImport or drop measurement files to begin",
-            color=colors.tick_label,
+            color=qt_color(colors.tick_label),
             anchor=(0.5, 0.5),
         )
         hint.setPos(0.5, 0.5)
@@ -534,7 +547,7 @@ def _update_point_labels(widget: pg.PlotWidget, spec: PlotSpec) -> None:
             options = (text, curve.label_color, curve.label_font, curve.label_size, curve.label_angle, gap)
             if getattr(label, "_materials_label_options", None) != options:
                 label.gap = gap
-                label.setText(text, color=curve.label_color)
+                label.setText(text, color=qt_color(curve.label_color))
                 font = QFont(curve.label_font)
                 font.setPointSizeF(curve.label_size)
                 label.setFont(font)
@@ -650,11 +663,11 @@ def update_rendered_plot_data(widget: pg.PlotWidget, spec: PlotSpec) -> bool:
         else:
             style = curve.style
             item.setData(curve.x, curve.y, name=name,
-                         pen=None if style.line_style.lower() == "none" else pg.mkPen(style.color, width=style.line_width, style=_PEN_STYLES.get(style.line_style, Qt.PenStyle.SolidLine)),
+                         pen=None if style.line_style.lower() == "none" else pg.mkPen(qt_color(style.color), width=style.line_width, style=_PEN_STYLES.get(style.line_style, Qt.PenStyle.SolidLine)),
                          symbol=qt_symbol(style.marker) if style.marker in {"dagger", "|"} else _SYMBOLS.get(style.marker),
                          symbolSize=curve.marker_sizes if curve.marker_sizes is not None else style.marker_size,
-                         symbolPen=pg.mkPen(style.marker_edge_color or style.color, width=style.marker_edge_width),
-                         symbolBrush=pg.mkBrush(style.marker_fill_color) if style.marker_fill_color else None)
+                         symbolPen=pg.mkPen(qt_color(style.marker_edge_color or style.color), width=style.marker_edge_width),
+                         symbolBrush=pg.mkBrush(qt_color(style.marker_fill_color)) if style.marker_fill_color else None)
             if plot_item.legend is not None:
                 for sample, _legend_label in plot_item.legend.items:
                     if sample.item is item:

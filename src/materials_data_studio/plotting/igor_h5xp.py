@@ -66,18 +66,18 @@ def escape_igor_string(value: str) -> str:
     )
 
 
-def igor_rgb(color: str) -> tuple[int, int, int]:
-    """Convert #RGB/#RRGGBB to Igor's 16-bit RGB components."""
-    text = color.strip().lstrip("#")
-    if len(text) == 3:
-        text = "".join(character * 2 for character in text)
-    if len(text) != 6 or any(character not in "0123456789abcdefABCDEF" for character in text):
+def igor_rgb(color: str) -> tuple[int, ...]:
+    """Convert CSS hexadecimal colors to Igor's 16-bit RGB(A) components."""
+    value = color.strip().lstrip("#")
+    if len(value) == 3:
+        value = "".join(character * 2 for character in value)
+    if len(value) not in {6, 8} or any(character not in "0123456789abcdefABCDEF" for character in value):
         raise ValueError(f"Unsupported color value: {color!r}")
-    return (
-        int(text[0:2], 16) * 257,
-        int(text[2:4], 16) * 257,
-        int(text[4:6], 16) * 257,
-    )
+    return tuple(int(value[i:i + 2], 16) * 257 for i in range(0, len(value), 2))
+
+
+def _color_tuple(color: tuple[int, ...]) -> str:
+    return "(" + ",".join(map(str, color)) + ")"
 
 
 class IgorStyleMapper:
@@ -117,7 +117,7 @@ class IgorStyleMapper:
         modifiers = [
             f"mode({trace_name})={mode}",
             f"lSize({trace_name})={max(0.0, float(style.line_width)) if line_visible else 0:.6g}",
-            f"rgb({trace_name})=({color[0]},{color[1]},{color[2]})",
+            f"rgb({trace_name})={_color_tuple(color)}",
         ]
         if line_visible:
             line_style = cls._LINE_STYLES.get(style.line_style)
@@ -137,10 +137,16 @@ class IgorStyleMapper:
             modifiers.extend(
                 [f"marker({trace_name})={marker}", f"msize({trace_name})={style.marker_size:.6g}", f"mrkThick({trace_name})={style.marker_edge_width:.6g}"]
             )
+            if style.marker_fill_color and style.marker_fill_color != "none":
+                try:
+                    fill = igor_rgb(style.marker_fill_color)
+                    modifiers.extend((f"opaque({trace_name})=1", f"mrkFillRGB({trace_name})={_color_tuple(fill)}"))
+                except ValueError:
+                    warnings.append(f"Trace {trace_name}: invalid marker fill color was ignored.")
             if style.marker_edge_color:
                 try:
                     edge = igor_rgb(style.marker_edge_color)
-                    modifiers.append(f"mrkStrokeRGB({trace_name})=({edge[0]},{edge[1]},{edge[2]})")
+                    modifiers.append(f"mrkStrokeRGB({trace_name})={_color_tuple(edge)}")
                 except ValueError:
                     warnings.append(f"Trace {trace_name}: invalid marker edge color was ignored.")
         return ["ModifyGraph " + ",".join(modifiers)]
@@ -309,7 +315,7 @@ class IgorH5xpExporter:
             raw = f"\\F'{font}'\\Z{round(text.size):02d}" + text.text.replace("\\", "\\\\")
             color = igor_rgb(text.color)
             offset = text.gap / state.figure_height_points * 100
-            lines.append(f'\tTag/N=MDSIndex{index}/A={label_anchor(text.angle)}/F=0/B=1/L=0/O={round(text.angle)}/G=({color[0]},{color[1]},{color[2]})/X=0/Y={offset:.9g} {y_name},{text.point},"{escape_igor_string(raw)}"')
+            lines.append(f'\tTag/N=MDSIndex{index}/A={label_anchor(text.angle)}/F=0/B=1/L=0/O={round(text.angle)}/G={_color_tuple(color)}/X=0/Y={offset:.9g} {y_name},{text.point},"{escape_igor_string(raw)}"')
         if state.legend_enabled:
             entries = []
             for _x_name, y_name, trace in wave_pairs:

@@ -126,7 +126,9 @@ def test_graph_toolbar_open_save_and_import_use_existing_workflows(viewer, monke
     monkeypatch.setattr(QMessageBox, "warning", warning)
     actions = [a for a in viewer.quick_toolbar.actions() if not a.isSeparator()]
     assert actions[:3] == [viewer.open_action, viewer.save_action, viewer.import_action]
-    assert all(not a.icon().isNull() for a in actions)
+    assert viewer.page_zoom in [viewer.quick_toolbar.widgetForAction(action) for action in actions]
+    assert all(not action.icon().isNull() for action in actions if action.text())
+    assert any(action.text() == "Fit page" for action in actions)
     opened, imported = [], []
     path = tmp_path / "state.mdsg"
     monkeypatch.setattr(viewer, "open_path", opened.append)
@@ -163,18 +165,23 @@ def test_transfer_wave_names_are_readable_unique_and_values_preserved():
             assert json.loads(wave.wave_note)["source_curve"] == labels[index]
 
 
-def test_main_toolbar_transfers_current_plot(qtbot, monkeypatch):
+def test_main_canvas_button_transfers_current_plot(qtbot, monkeypatch):
     from materials_data_studio.ui.main_window import MainWindow
     window = MainWindow()
     qtbot.addWidget(window)
     action = window.edit_graph_action
-    assert action in window.main_toolbar.actions() and action in window.file_menu.actions()
+    assert action in window.file_menu.actions()
+    from materials_data_studio.ui.analysis_canvas import AnalysisCanvas
+
+    canvas = window.active_widget().findChild(AnalysisCanvas)
+    assert canvas is not None
+    button = next(button for button in canvas.export_buttons if button.defaultAction() == action)
     assert not action.icon().isNull()
     class Plot:
         _materials_plot_spec = PlotSpec("T (K)", "Signal", [CurveSpec(np.arange(3.), np.arange(3.), "Demo")])
     monkeypatch.setattr(window, "_active_interactive_plot", lambda: (None, None, Plot()))
     captured = []
     monkeypatch.setattr(window, "open_native_graph", captured.append)
-    action.trigger()
+    button.click()
     assert captured[0].render_source().waves[0].name == "Demo_T_K_x"
     window.close()
