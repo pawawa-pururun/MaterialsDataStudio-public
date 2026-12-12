@@ -82,6 +82,7 @@ struct WorkspaceView: View {
                 .toolbar { secondaryCommands }
         } else {
             workspaceDetail
+                .clipped()
                 .navigationTitle(model.name)
                 .toolbar { workspaceToolbar }
         }
@@ -324,7 +325,7 @@ struct WorkspaceView: View {
                 inventory("Tables", state.tables ?? [], wave: false)
             }
         }
-        .listStyle(.sidebar)
+        .listStyle(.inset)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
                 TextField(isGraph ? "Filter experiment" : "Filter datasets", text: $filter)
@@ -403,7 +404,7 @@ struct WorkspaceView: View {
                 .layoutPriority(1)
             if let detail, !detail.isEmpty {
                 Spacer(minLength: 0)
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
             }
         }
         .help(name)
