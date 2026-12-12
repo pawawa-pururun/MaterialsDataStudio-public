@@ -10,6 +10,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+from materials_data_studio.config import DENSITIES as DENSITIES
+from materials_data_studio.config import DENSITY_SETTING as DENSITY_SETTING
+from materials_data_studio.config import PLOT_THEME_SETTING as PLOT_THEME_SETTING
 from materials_data_studio.ui.icons import resource_root
 
 
@@ -73,11 +76,6 @@ DARK = ThemeTokens(
     warning="#EDC681",
     information="#9CC9F1",
 )
-
-
-DENSITIES = {"compact": (24, 4, 8), "standard": (28, 6, 12), "comfortable": (32, 8, 16)}
-DENSITY_SETTING = "appearance/interface_density"
-PLOT_THEME_SETTING = "appearance/interactive_plot_theme"
 
 
 def interface_density() -> str:

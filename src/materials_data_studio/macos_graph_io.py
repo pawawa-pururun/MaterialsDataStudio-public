@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
-from materials_data_studio.tools.graph_export import (
+from materials_data_studio.tools.graph_export_core import (
     GraphicsSettings,
     data_columns,
     save_data,

@@ -197,7 +197,7 @@ def test_cached_preview_and_checked_selection_survive_restore(phase_window, monk
     select_both(window)
     cache = window._preview_cache
     items = list(window.plot._materials_curve_items)
-    monkeypatch.setattr('materials_data_studio.modules.xrd.phase_window.experimental_data', lambda *a, **k: pytest.fail("Repeated conversion of unchanged observation"))
+    monkeypatch.setattr('materials_data_studio.modules.xrd.search_workflow.experimental_data', lambda *a, **k: pytest.fail("Repeated conversion of unchanged observation"))
     window.scale_sticks(1.1)
     assert window._preview_cache is cache
     assert window.plot._materials_curve_items == items

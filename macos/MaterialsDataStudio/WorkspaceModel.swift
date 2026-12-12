@@ -10,6 +10,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var fitPreview: NSImage?
     @Published var workbenchPreview: NSImage?
     @Published var busy = false
+    @Published var requestedUpdateCheck = false
     @Published var error: String?
     private let engine = WorkspaceEngine()
     private var queuedOpen: URL?
@@ -40,7 +41,23 @@ final class WorkspaceModel: ObservableObject {
         if let path = workspace.path {
             return URL(fileURLWithPath: path).lastPathComponent
         }
-        return workspace.kind == "graph" ? (workspace.title ?? "Untitled Graph") : "Untitled Analysis"
+        return workspace.kind == "graph"
+            ? (workspace.title ?? String(localized: "Untitled Graph")) : String(localized: "Untitled Analysis")
+    }
+
+    // Poll on the existing serial pipe without disabling controls or replacing
+    // the document underneath an edit in progress.
+    func pollUpdate() async {
+        guard !busy, !toolIsOpen, !toolIsBusy, workspace.update?.inProgress == true else { return }
+        do {
+            let response = try await engine.send("update_poll", values: [:])
+            if workspace.update?.inProgress == true, let update = response.update, workspace.update != update {
+                workspace.update = update
+            }
+        } catch {
+            workspace.update?.status = "failed"
+            self.error = error.localizedDescription
+        }
     }
 
     func run(_ command: String, _ values: [String: Any] = [:],
@@ -62,7 +79,7 @@ final class WorkspaceModel: ObservableObject {
             defer {
                 busy = false
                 completion?(succeeded)
-                if !toolIsOpen && !toolIsBusy, let url = queuedOpen {
+                if workspace.update?.status != "restarting" && !toolIsOpen && !toolIsBusy, let url = queuedOpen {
                     queuedOpen = nil
                     open(url)
                 }
@@ -164,17 +181,5 @@ final class WorkspaceModel: ObservableObject {
         panel.nameFieldStringValue = "\(stem).\(suffix)"
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         return url.pathExtension.isEmpty ? url.appendingPathExtension(suffix).path : url.path
-    }
-
-    func openDesktopTools() {
-        do {
-            let (executable, arguments) = try WorkspaceEngine.executable()
-            let child = Process()
-            child.executableURL = executable
-            child.arguments = arguments + ["--new-instance"] + (workspace.path.map { [$0] } ?? [])
-            try child.run()
-        } catch {
-            self.error = error.localizedDescription
-        }
     }
 }

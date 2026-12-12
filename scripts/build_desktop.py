@@ -123,13 +123,10 @@ def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool
                 raise ValueError("The macOS disk image contains a different release")
             if repository is not None and bundle_info(app).get(UPDATE_REPOSITORY_KEY) != repository:
                 raise ValueError("The macOS disk image contains a different update repository")
-            if swiftui:
-                from scripts.build_macos_workspace import NATIVE_EXECUTABLE
+            from materials_data_studio.integrations.macos_release import verify_native_contents
 
-                if bundle_info(app).get("CFBundleExecutable") != NATIVE_EXECUTABLE:
-                    raise ValueError("The disk image does not launch the native SwiftUI workspace")
-                check_swiftui_worker(app / EXECUTABLE, work)
-            run_smoke_tests(app / EXECUTABLE, work)
+            verify_native_contents(app)
+            check_swiftui_worker(app / EXECUTABLE, work)
             worker = subprocess.run([str(app / EXECUTABLE), "--mds-update-worker", "check"],
                                     capture_output=True, text=True, check=True, timeout=30)
             if json.loads(worker.stdout) != {"event": "result", "value": {"supported": False, "plans": []}}:
@@ -177,7 +174,8 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
         from materials_data_studio.integrations.macos_release import build_update_repository
 
         repository = build_update_repository()
-    check_qt_runtime()
+    else:
+        check_qt_runtime()
     output, work = output.resolve(), work.resolve()
     output.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
@@ -203,8 +201,7 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
         identity = os.environ.get("MDS_MAC_SIGN_IDENTITY", "")
         if notary_profile and not identity:
             raise ValueError("Notarization requires MDS_MAC_SIGN_IDENTITY")
-        if swiftui:
-            run([sys.executable, "-m", "scripts.build_macos_workspace", str(folder)])
+        run([sys.executable, "-m", "scripts.build_macos_workspace", str(folder)])
         if identity:
             run(["codesign", "--verify", "--deep", "--strict", str(folder)])
         notary_options = ["--keychain-profile", notary_profile, "--wait"]

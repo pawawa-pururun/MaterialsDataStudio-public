@@ -217,6 +217,9 @@ def publish(name: str, version: str, folder: Path, source_commit: str, *, swiftu
         f"## 日本語\n\nコミット `{commit[:12]}` から作成した{japanese} {version} です。Apple Silicon用DMGを使用してください。",
         version,
     )
+    from materials_data_studio.integrations.macos_release import NATIVE_MARKER
+
+    body = NATIVE_MARKER + "\n\n" + body
     draft = development.stage(name, version, commit, folder, body, current, expected)
     development.promote(name, draft["id"])
     release.verify_remote(name, draft["id"], expected)

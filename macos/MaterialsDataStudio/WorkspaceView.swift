@@ -22,6 +22,7 @@ struct WorkspaceView: View {
     @State private var showRecovery = false
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
+    @State private var showProgress = false
 
     private var state: WorkspaceState { model.workspace }
     private var isGraph: Bool { state.kind == "graph" }
@@ -50,6 +51,9 @@ struct WorkspaceView: View {
             }
             .onChange(of: model.preview != nil) { _, ready in
                 if ready && ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"] == "preferences" {
+                    if ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_UPDATE"] == "1" {
+                        model.requestedUpdateCheck = true
+                    }
                     openSettings()
                 }
             }
@@ -180,7 +184,6 @@ struct WorkspaceView: View {
                 ProgressView().controlSize(.small).accessibilityLabel("Running Analysis")
                 toolButton("Stop Analysis", "stop.circle") { model.run("analysis_stop") }
             } else {
-                if model.busy { ProgressView().controlSize(.small).accessibilityLabel("Processing") }
                 if !isGraph {
                     toolButton("Import Data", "plus") { model.importData() }
                     toolButton("Edit Plot in Graph Editor", "chart.xyaxis.line") {
@@ -244,7 +247,6 @@ struct WorkspaceView: View {
             Divider()
             Button("Recovery Center…") { model.run("recovery_list") }
                 .disabled(model.busy || model.toolIsBusy)
-            Button("Open Existing Desktop Tools") { model.openDesktopTools() }
         }
     }
 
@@ -330,6 +332,12 @@ struct WorkspaceView: View {
         }
         .searchable(text: $filter, placement: .sidebar,
                     prompt: Text(isGraph ? "Filter experiment" : "Filter datasets"))
+        .overlay {
+            if !filter.isEmpty && filtered(items).isEmpty
+                && (!isGraph || (filtered(state.waves ?? []).isEmpty && filtered(state.tables ?? []).isEmpty)) {
+                Text("No matches").foregroundStyle(.secondary)
+            }
+        }
         .disabled(model.busy)
     }
 
@@ -383,7 +391,7 @@ struct WorkspaceView: View {
 
     private func navigatorLabel(_ name: String, detail: String? = nil) -> some View {
         HStack(spacing: 8) {
-            Text(name).lineLimit(1)
+            Text(name).lineLimit(1).truncationMode(.middle)
                 .layoutPriority(1)
             if let detail, !detail.isEmpty {
                 Spacer(minLength: 0)
@@ -410,6 +418,19 @@ struct WorkspaceView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .top) {
+            if showProgress {
+                ProgressView().progressViewStyle(.linear)
+                    .accessibilityLabel("Processing")
+                    .allowsHitTesting(false)
+            }
+        }
+        .task(id: model.busy) {
+            showProgress = false
+            guard model.busy else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { showProgress = true }
+        }
     }
 
     private var plotCanvas: some View {
@@ -466,7 +487,7 @@ struct WorkspaceView: View {
 
     private var inspector: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 if let table = state.table {
                     Text("\(table.total) rows · \(table.columnCount) columns")
                         .font(.callout).foregroundStyle(.secondary)
@@ -508,11 +529,14 @@ struct WorkspaceView: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                    ForEach(state.options ?? []) { option in
-                        AnalysisOptionEditor(option: option) {
-                            model.run("xrd_option", ["id": option.id, "value": $0])
+                    if let options = state.options, !options.isEmpty {
+                        Text("Plot").font(.headline).accessibilityAddTraits(.isHeader)
+                        ForEach(options) { option in
+                            AnalysisOptionEditor(option: option) {
+                                model.run("xrd_option", ["id": option.id, "value": $0])
+                            }
+                            .id("\(option.id)-\(option.number ?? 0)")
                         }
-                        .id("\(option.id)-\(option.number ?? 0)")
                     }
                     if let feedback = state.analysisFeedback, !feedback.isEmpty {
                         Text(feedback).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -538,8 +562,10 @@ struct WorkspaceView: View {
                     }
                     if let dataset {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Dataset").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            Text(dataset.name).font(.callout.weight(.medium)).textSelection(.enabled)
+                            Divider()
+                            Text("Dataset").font(.headline).accessibilityAddTraits(.isHeader)
+                            Text(dataset.name).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                                .help(dataset.name)
                             if state.module == "xrd" {
                                 if items.first(where: { $0.id == dataset.id })?.canEditStructure == true {
                                     Button("Edit CIF Structure…") { model.run("cif_edit_open", ["id": dataset.id]) }
@@ -558,7 +584,8 @@ struct WorkspaceView: View {
                 }
                 if let series = state.series, !series.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Series").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Divider().padding(.bottom, 4)
+                        Text("Series").font(.headline).accessibilityAddTraits(.isHeader)
                         ForEach(Array(series.enumerated()), id: \.offset) { _, label in
                             Text(label).font(.callout).lineLimit(2)
                         }
@@ -583,6 +610,7 @@ struct WorkspaceView: View {
                 }
             }
             .pickerStyle(.menu)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -600,18 +628,18 @@ private struct ToolbarPullDown<Items: View>: View {
         } label: {
             Label(title, systemImage: symbol)
                 .labelStyle(.iconOnly)
-                .padding(.horizontal, 8)
-                .frame(minHeight: 32)
-                .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Circle())
         }
+        .menuIndicator(.hidden)
         .menuStyle(.borderlessButton)
         .buttonStyle(.plain)
-        .fixedSize()
+        .frame(width: 30, height: 30)
         .background(
-            .primary.opacity(enabled && hovering ? 0.11 : 0.035),
-            in: Capsule()
+            .primary.opacity(enabled && hovering ? 0.11 : 0),
+            in: Circle()
         )
-        .contentShape(Capsule())
+        .contentShape(Circle())
         .onHover { hovering = $0 }
         .help(Text(title))
         .accessibilityLabel(Text(title))

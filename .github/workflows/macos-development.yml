@@ -131,10 +131,8 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal
           uv sync --frozen --extra dev
           uv run --no-sync python -m scripts.publication_check
-      - name: Test the native updater
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: uv run --no-sync pytest -q tests/integrations/test_macos_updates.py tests/gui/test_updates.py
+      - name: Test the native workspace and updater
+        run: uv run --no-sync pytest -q tests/integrations/test_macos_updates.py tests/gui/test_macos_workspace.py
       - name: Verify the DMG and assemble release files
         env:
           GH_TOKEN: ${{ github.token }}

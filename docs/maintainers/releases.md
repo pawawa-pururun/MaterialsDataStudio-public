@@ -175,8 +175,8 @@ for manual publication, also enable `release_candidate` in a private build
 repository. Apple Silicon maintainers can prepare equivalent inputs locally.
 
     uv sync --frozen --extra dev
-    QT_QPA_PLATFORM=offscreen uv run pytest -q tests/integrations/test_macos_updates.py tests/gui/test_updates.py
-    uv run python scripts/build_desktop.py --macos-dev-version 0.17.5-dev.1 --macos-audit --output release_assets
+    uv run --no-sync pytest -q tests/integrations/test_macos_updates.py tests/gui/test_macos_workspace.py
+    uv run --no-sync python scripts/build_desktop.py --macos-dev-version 0.17.5-dev.1 --macos-audit --output release_assets
 
 For manual publication, create the immutable tag
 `v0.17.5-dev.1` on the exact built commit in the approved publication repository.

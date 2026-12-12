@@ -30,23 +30,15 @@ from materials_data_studio.modules.xrd.cif_backend import (
     SpaceGroupInfo,
     UnitCell,
     constrain_unit_cell,
-    extract_cif_symmetry,
-    extract_cif_tables,
-    read_cif_structure,
     resolve_space_group,
     save_cif_as,
     update_cif_tables,
 )
+from materials_data_studio.modules.xrd.cif_backend import cif_editor_tables as cif_editor_tables
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
-
-
-def cif_editor_tables(document: CifDocument) -> tuple[UnitCell, list[AtomSite], list[str], SpaceGroupInfo]:
-    """Read both editor tabs from the same structural block."""
-    _parsed, block = read_cif_structure(document.edited_text)
-    return (*extract_cif_tables(document, block=block), extract_cif_symmetry(document, block=block))
 
 
 class CifEditorDialog(QDialog):

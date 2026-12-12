@@ -6,6 +6,7 @@ import concurrent.futures
 import hashlib
 import json
 import shutil
+import sys
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -26,6 +27,15 @@ def source_manifest() -> list[dict]:
         if Path(record["name"]).name != record["name"] or not record["url"].startswith(("https://download.qt.io/", "https://files.pythonhosted.org/")):
             raise ValueError("Invalid upstream source identity")
     return records
+
+
+QT_SOURCES = {"qtbase", "qtsvg", "qtwayland", "pyside6-essentials+shiboken6", "pyqtgraph"}
+
+
+def build_sources() -> list[dict]:
+    return [item for item in source_manifest()
+            if (sys.platform != "darwin" or item["project"] not in QT_SOURCES)
+            and (sys.platform == "win32" or item["project"] != "velopack")]
 
 
 def fetch(record: dict) -> Path:
@@ -49,7 +59,8 @@ def fetch(record: dict) -> Path:
 
 
 def prepare(*, bundle: bool = False, bundle_output: Path | None = None) -> Path | None:
-    records = source_manifest()
+    # Standalone compliance archives still cover every distributed platform.
+    records = source_manifest() if bundle or bundle_output is not None else build_sources()
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         paths = list(pool.map(fetch, records))
     if not bundle and bundle_output is None:

@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from importlib.util import find_spec
 from pathlib import Path
 
 from PIL import Image, ImageChops
@@ -15,6 +16,10 @@ from scripts.build_macos_workspace import ROOT, build_macos_workspace
 
 
 def check(work: Path) -> None:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for module in ("PySide6", "shiboken6", "pyqtgraph"):
+            if find_spec(module) is not None:
+                raise RuntimeError(f"Unexpected Qt dependency in the SwiftUI job: {module}")
     work.mkdir(parents=True, exist_ok=True)
     env = {
         **os.environ,
@@ -66,6 +71,7 @@ def check(work: Path) -> None:
         ("analysis-workbench", session, True, "workbench_open"),
         ("recovery-center", session, False, "recovery_list"),
         ("settings", session, False, "preferences"),
+        ("settings-ja-update", session, True, "preferences"),
         ("graph-import", graph, True, "graph_import_open"),
     ):
         capture = work / f"{name}.png"
@@ -83,6 +89,8 @@ def check(work: Path) -> None:
             arguments += ["-AppleShowScrollBars", "Always"]
         if "-ja-" in name:
             arguments += ["-AppleLanguages", "(ja)"]
+        if name == "settings-ja-update":
+            scene["MDS_SWIFTUI_TEST_UPDATE"] = "1"
         if name == "welcome-empty":
             scene["MDS_SETTINGS_DIRECTORY"] = str(work / "empty-welcome-settings")
         if name == "graph-toolbar-hover":
@@ -105,8 +113,9 @@ def check(work: Path) -> None:
                     # The top band contains the title and toolbar. Ignore changes over the plot.
                     toolbar = (0, 0, image.width, image.height // 7)
                     difference = ImageChops.difference(image.convert("RGB").crop(toolbar), idle.convert("RGB").crop(toolbar))
-                    if difference.getbbox() is None:
-                        raise RuntimeError("The graph toolbar did not change with the pointer over Add")
+                    changed = difference.convert("L").point(lambda value: 255 if value >= 3 else 0).getbbox()
+                    if changed is None or min(changed[2] - changed[0], changed[3] - changed[1]) < 24:
+                        raise RuntimeError("Hover did not cover the Add control in the graph toolbar")
         print(f"{name} rendered in {time.monotonic() - start:.2f} seconds", flush=True)
 
 

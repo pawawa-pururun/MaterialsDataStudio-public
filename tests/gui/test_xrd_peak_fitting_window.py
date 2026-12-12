@@ -101,23 +101,23 @@ def _state() -> ProjectState:
 
 
 def test_saved_configuration_is_previewed_once_after_restore(qtbot, monkeypatch):
-    import materials_data_studio.modules.xrd.peak_fitting.fitting_window as module
+    from materials_data_studio.modules.xrd.peak_fitting import fitting_window, peak_workflow
 
     state = _state()
     original = state.datasets[0].array("intensity").copy()
-    first = module.XrdPeakFittingWindow(state, apply_callback=lambda *args: None)
+    first = fitting_window.XrdPeakFittingWindow(state, apply_callback=lambda *args: None)
     qtbot.addWidget(first)
     saved = first.serialize_state()
     saved.update(fit_range=[25., 60.], excluded_ranges=[[30., 31.]],
                  grouping_factor=1.2, le_bail_cycles=12, weighting="poisson", alpha2_ratio=.4)
     saved["parameters"]["zero_shift"]["value"] = .12
     calls = []
-    preview = module.preview_pattern
+    preview = peak_workflow.preview_pattern
     def tracked(configuration):
         calls.append(configuration)
         return preview(configuration)
-    monkeypatch.setattr(module, "preview_pattern", tracked)
-    window = module.XrdPeakFittingWindow(state, apply_callback=lambda *args: None, saved_state=saved)
+    monkeypatch.setattr(peak_workflow, "preview_pattern", tracked)
+    window = fitting_window.XrdPeakFittingWindow(state, apply_callback=lambda *args: None, saved_state=saved)
     qtbot.addWidget(window)
     assert len(calls) == 1
     assert (window.fit_min.value(), window.fit_max.value()) == (25., 60.)

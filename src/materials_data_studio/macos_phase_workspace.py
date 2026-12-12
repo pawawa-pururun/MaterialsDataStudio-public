@@ -4,16 +4,26 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from threading import Event
 from typing import Any
 
-from PySide6.QtCore import QItemSelectionModel, Qt
-from PySide6.QtWidgets import QComboBox
-
+from materials_data_studio.core.logging_config import user_data_directory
+from materials_data_studio.macos_analysis import Diffraction
+from materials_data_studio.macos_fields import Choice, Scalar, Task, Text
 from materials_data_studio.modules.xrd.mp_database import NOTICES as MP_NOTICES
 from materials_data_studio.modules.xrd.mp_database import MPDatabaseManager
+from materials_data_studio.modules.xrd.phase_models import Candidate
 from materials_data_studio.modules.xrd.phase_overlays import phase_key
-from materials_data_studio.modules.xrd.qualx_database import DATABASE_NOTICES, RECORD_URL
-from materials_data_studio.modules.xrd.widget import XrdWidget
+from materials_data_studio.modules.xrd.phase_reference import ReferenceSearchEngine
+from materials_data_studio.modules.xrd.phase_search import PhaseSearchService
+from materials_data_studio.modules.xrd.phase_store import PhaseStore
+from materials_data_studio.modules.xrd.qualx_database import (
+    DATABASE_NOTICES,
+    RECORD_URL,
+    ReferenceDatabaseManager,
+)
+from materials_data_studio.modules.xrd.search_options import SearchOptions
+from materials_data_studio.modules.xrd.search_workflow import SearchWorkflow
 
 OBSERVATION = {
     "wavelength": "Wavelength (Å)", "lower": "2θ minimum (deg)", "upper": "2θ maximum (deg)",
@@ -37,17 +47,144 @@ SEARCH = {
 }
 
 
-def choices(box: QComboBox) -> list[dict[str, str]]:
+def choices(box: Choice) -> list[dict[str, str]]:
     return [{"id": str(index), "name": box.itemText(index)} for index in range(box.count())]
 
 
-class PhaseWorkspace:
-    def __init__(self, widget: XrdWidget, dataset_id: str | None) -> None:
-        self.window = widget.phase_search_window(show_progress=False, selected_dataset_id=dataset_id)
-        if not self.window.dataset_combo.count():
+class PhaseSettings(SearchOptions):
+    def __init__(self):
+        self.fields = {key: Text() for key in FILTERS}
+        self.crystal_system = Choice(['', 'triclinic', 'monoclinic', 'orthorhombic', 'tetragonal', 'trigonal', 'hexagonal', 'cubic'])
+        self.mp_scale = Scalar(1.0, 0.0, 3.0, 2)
+        self.radiation = Choice(['Cu Kα1/2', 'Cu Kα1', 'Cu Kα average', 'Mo Kα1', 'Co Kα1', 'Fe Kα1', 'Cr Kα1', 'Ag Kα1', 'Custom'])
+        self.source = Choice(['COD + MP + User CIF', 'COD', 'MP', 'User CIF'])
+        self.numeric = {
+            "volume_min": Scalar(0.0, 0.0, 10000000.0, 2),
+            "volume_max": Scalar(0.0, 0.0, 10000000.0, 2),
+            "wavelength": Scalar(1.540598, 0.05, 5.0, 6),
+            "lower": Scalar(1.0, 0.01, 179.9, 3),
+            "upper": Scalar(90.0, 0.02, 179.99, 3),
+            "tolerance": Scalar(0.15, 0.001, 1.0, 3),
+            "resolution": Scalar(0.08, 0.0, 0.5, 3),
+            "zero_shift": Scalar(0.0, -0.5, 0.5, 3),
+            "prominence": Scalar(0.02, 0.0001, 1.0, 4),
+            "smoothing_sigma": Scalar(0.02, 0.0, 1.0, 3),
+            "noise_sigma": Scalar(0.0, 0.0, 1000000000000.0, 4),
+            "snr": Scalar(5.0, 1.0, 100.0, 1),
+            "min_fwhm": Scalar(0.04, 0.001, 10.0, 3),
+            "max_fwhm": Scalar(1.5, 0.002, 10.0, 3),
+            "peak_sigma": Scalar(0.0, 0.0, 3.0, 4),
+            "background_smoothness": Scalar(1000000.0, 1.0, 1000000000000.0, 0),
+            "alpha2_ratio": Scalar(0.5, 0.0, 1.0, 3),
+            "min_score": Scalar(50.0, 0.0, 100.0, 1),
+            "candidate_limit": Scalar(1000.0, 50.0, 5000.0, 0),
+            "result_limit": Scalar(100.0, 1.0, 500.0, 0),
+        }
+
+
+class PhaseAnalysis(SearchWorkflow):
+    def __init__(self, xrd: Diffraction, selected: str | None):
+        self.xrd, self.state, self.refresh_callback = xrd, xrd.state, xrd.refresh
+        self.service = PhaseSearchService(PhaseStore(user_data_directory() / "phase_search"))
+        self.engine = ReferenceSearchEngine(self.service)
+        self.reference_manager = ReferenceDatabaseManager(self.service.store)
+        self.form = PhaseSettings()
+        self.status, self.details = Text(), Text()
+        self.job: Task | None = None
+        self.plot = None
+        self._preview_cache = None
+        self.preview_pending = True
+        self.dataset_combo = Choice([(d.display_name, d.dataset_id) for d in xrd.dataset_list.datasets()
+                                     if not d.metadata.get("is_simulated_phase") and not d.metadata.get("phase_annotation")])
+        if not self.dataset_combo.count():
             raise ValueError("Import a measured XRD pattern before opening phase search.")
-        self.window.begin_workflow()
-        self.window.queue_preview()
+        self._step1_ready = False
+        self.row = -1
+        self.refresh_library()
+        self.restore(xrd.search_settings)
+        index = self.dataset_combo.findData(selected)
+        if index >= 0 and index != self.dataset_combo.currentIndex():
+            self.choose_dataset(index)
+
+    def choose_dataset(self, index: int):
+        self.dataset_combo.setCurrentIndex(index)
+        self._step1_ready = False
+        self._preview_cache = None
+        self.restore({})
+
+    def _translate(self, text):
+        return text
+
+    def _report_error(self, title, message):
+        raise ValueError(message)
+
+    def _show_peaks(self, peaks):
+        self.queue_preview()
+
+    def _show_observations(self):
+        self._step1_ready = any(p.get("included", True) for p in self.peaks)
+
+    def _saved_fit(self):
+        return self.xrd.peak_fitting_state()
+
+    def refresh_library(self):
+        self.library = self.service.store.library()
+
+    def refilter(self):
+        minimum = self.form.numeric["min_score"].value()
+        self.display_candidates = [Candidate(**r["candidate"]) for r in self.results
+                                   if r["match"]["score"] >= minimum and r["match"]["assignments"]]
+        self.row = 0 if self.display_candidates else -1
+        if not self.selected_results() and (result := self.selected_result()):
+            self._checked_phases.add(phase_key(result))
+        self.queue_preview()
+
+    def selected_result(self):
+        return self._result_for_row(self.row)
+
+    def selected_candidate(self):
+        return self.display_candidates[self.row] if 0 <= self.row < len(self.display_candidates) else None
+
+    def _begin_preview(self):
+        self.preview_pending = False
+
+    def _set_preview(self, spec):
+        self.plot = spec
+
+    def queue_preview(self):
+        self.preview_pending = True
+
+    def changed(self):
+        self.state.modified = True
+        self.queue_preview()
+
+    def _buttons(self, signature=None):
+        self.can_adopt = self._step1_ready and self.current_results(signature) and bool(self.selected_results())
+
+    @property
+    def _busy(self):
+        return self.job is not None
+
+    def _report_progress(self, value):
+        self.status.setText(str(value))
+
+    def _job(self, title, work, accept, *, dataset=None):
+        self.status.setText(title)
+        stop = Event()
+        self.job = Task(lambda: work(stop), accept, cancelled=stop, on_error=self.status.setText)
+
+    def cancel(self):
+        if self.job:
+            self.job.cancelled.set()
+            self.status.setText("Stopped by user")
+
+
+class PhaseWorkspace:
+    def save(self) -> None:
+        self.window.xrd.search_settings = self.window.serialize_state()
+
+    def __init__(self, widget: Diffraction, dataset_id: str | None) -> None:
+        self.window = PhaseAnalysis(widget, dataset_id)
         self.inputs = {**self.window.form.numeric, "mp_scale": self.window.form.mp_scale}
         self.choices = {name: getattr(self.window.form, name) for name in ("radiation", "source", "crystal_system")}
         self.pending_checkpoint = False
@@ -68,7 +205,7 @@ class PhaseWorkspace:
             self.window.status.setText("Reference database registration removed.")
             return
         if operation == "verify":
-            self.window._job("Verify reference database", lambda stop: manager.verify(stop, self.window.progress.emit),
+            self.window._job("Verify reference database", lambda stop: manager.verify(stop, self.window._report_progress),
                              lambda _: self.window.status.setText("Reference database verified."))
             return
         if operation != "register":
@@ -78,7 +215,7 @@ class PhaseWorkspace:
             register = self.mp.import_archive if source == "mp" else cod.import_zip
         else:
             register = manager.register
-        self.window._job("Register reference database", lambda stop: register(path, stop, self.window.progress.emit),
+        self.window._job("Register reference database", lambda stop: register(path, stop, self.window._report_progress),
                          lambda _: self.window.status.setText("Reference database ready."))
 
     def capture_cif(self, result: dict[str, Any]) -> None:
@@ -101,7 +238,13 @@ class PhaseWorkspace:
                 label = (OBSERVATION | DETECTION | SEARCH)[key]
                 raise ValueError(f"{label}: enter a value between {field.minimum():g} and {field.maximum():g}.")
         for key, value in numeric.items():
-            self.inputs[key].setValue(value)
+            if self.inputs[key].value() != value:
+                self.inputs[key].setValue(value)
+                if key == "wavelength":
+                    self.window.form._wavelength(value)
+                if key == "min_score":
+                    self.window.refilter()
+                self.window.changed()
         for field, value in text:
             if field.text() != value:
                 field.setText(value)
@@ -110,6 +253,10 @@ class PhaseWorkspace:
     def act(self, action: str, request: dict[str, Any]) -> None:
         window = self.window
         if action == "poll":
+            if window.job:
+                window.job.poll()
+                if window.job.delivered:
+                    window.job = None
             return
         if action == "stop":
             window.cancel()
@@ -121,7 +268,7 @@ class PhaseWorkspace:
             index = window.dataset_combo.findData(request["value"])
             if index < 0:
                 raise ValueError("The experimental dataset is no longer available.")
-            window.dataset_combo.setCurrentIndex(index)
+            window.choose_dataset(index)
         elif action == "choice":
             box = self.choices[request["key"]]
             index = int(request["value"])
@@ -129,14 +276,20 @@ class PhaseWorkspace:
                 raise ValueError("The chosen setting is no longer available.")
             self.set_fields(request)
             box.setCurrentIndex(index)
+            if request["key"] == "radiation":
+                window.form._radiation(box.currentText())
+            window.changed()
         elif action in {"peak", "candidate"}:
-            table = window.peak_table if action == "peak" else window.candidate_table
             row = int(request["row"])
-            item = table.item(row, 0)
-            if item is None:
+            if action == "peak" and 0 <= row < len(window.peaks):
+                window.peaks[row]["included"] = bool(request["included"])
+            elif action == "candidate" and (result := window._result_for_row(row)):
+                window.row = row
+                operation = window._checked_phases.add if request["included"] else window._checked_phases.discard
+                operation(phase_key(result))
+            else:
                 raise ValueError("The selected result is no longer available.")
-            table.setCurrentCell(row, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
-            item.setCheckState(Qt.CheckState.Checked if request["included"] else Qt.CheckState.Unchecked)
+            window.changed()
             self.cif_text = None
         elif action == "register":
             window.register([Path(name) for name in request["paths"]])
@@ -167,7 +320,7 @@ class PhaseWorkspace:
 
     def snapshot(self) -> dict[str, Any]:
         window = self.window
-        if window._preview_timer.isActive():
+        if window.preview_pending:
             window.preview()
         candidates = []
         for index, candidate in enumerate(window.display_candidates):
@@ -185,7 +338,7 @@ class PhaseWorkspace:
                                      "count": info.get("phase_count"), "license": info.get("license")})
         return {
             "busy": window._busy, "status": window.status.text(), "details": window.details.toPlainText(),
-            "canSearch": window.search_button.isEnabled(), "canAdopt": window.add_button.isEnabled(),
+            "canSearch": not window._busy and window._step1_ready and any(p.get("included", True) for p in window.peaks), "canAdopt": not window._busy and window.can_adopt,
             "canRecalculate": bool(window.results), "selectedDataset": window.dataset_combo.currentData(),
             "datasets": [{"id": window.dataset_combo.itemData(i), "name": window.dataset_combo.itemText(i)}
                          for i in range(window.dataset_combo.count())],
@@ -197,5 +350,5 @@ class PhaseWorkspace:
             "candidates": candidates,
             "library": [{"id": c.identity, "name": Path(c.filename).name, "detail": c.space_group} for c in window.library],
             "databases": database_details, "codDownload": RECORD_URL, "databaseNotices": DATABASE_NOTICES + "\n\n" + MP_NOTICES,
-            "canViewCif": window.cif_button.isEnabled(), "cifText": self.cif_text, "sourceLink": window.source_link(),
+            "canViewCif": not window._busy and window.selected_result() is not None, "cifText": self.cif_text, "sourceLink": window.source_link(),
         }

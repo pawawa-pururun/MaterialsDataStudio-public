@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -26,10 +27,14 @@ from materials_data_studio.modules.xrd.phase_detection import (
 from materials_data_studio.modules.xrd.phase_search import experimental_data
 from materials_data_studio.modules.xrd.simulation import display_pattern_data, simulate_cif
 from materials_data_studio.plotting.appearance import load_plot_appearance
-from materials_data_studio.plotting.interactive_export import export_plot_curves, figure_export_spec
+from materials_data_studio.plotting.figure_export import (
+    analysis_view_range,
+    export_plot_curves,
+    figure_export_spec,
+)
 from materials_data_studio.plotting.matplotlib_backend import export_figure
 from materials_data_studio.tools.graph_document import load_graph_document
-from materials_data_studio.tools.graph_export import (
+from materials_data_studio.tools.graph_export_core import (
     GraphicsSettings,
     data_columns,
     save_data,
@@ -41,13 +46,21 @@ from materials_data_studio.tools.shannon import shannon_radii_for_element
 DEMO = Path(__file__).resolve().parents[2] / "docs" / "demo_data"
 
 
+def wait_until(done, *, timeout: int) -> None:
+    deadline = time.monotonic() + timeout / 1000
+    while not done():
+        if time.monotonic() >= deadline:
+            pytest.fail("Timed out waiting for the analysis worker")
+        time.sleep(0.01)
+
+
 def assert_same_pixels(actual: Path, expected: Path) -> None:
     with Image.open(actual) as first, Image.open(expected) as second:
         assert first.size == second.size
         assert ImageChops.difference(first.convert("RGB"), second.convert("RGB")).getbbox() is None
 
 
-def test_native_graph_text_import_and_exports_match_shared_graph_io(qapp, tmp_path, monkeypatch):
+def test_native_graph_text_import_and_exports_match_shared_graph_io(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     workspace = Workspace()
     workspace.dispatch({"command": "graph"})
@@ -87,7 +100,7 @@ def test_native_graph_text_import_and_exports_match_shared_graph_io(qapp, tmp_pa
     assert_same_pixels(actual_figure, expected_figure)
 
 
-def test_native_preferences_and_export_reuse_shared_appearance(qapp, tmp_path, monkeypatch):
+def test_native_preferences_and_export_reuse_shared_appearance(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
     workspace = Workspace()
@@ -110,7 +123,7 @@ def test_native_preferences_and_export_reuse_shared_appearance(qapp, tmp_path, m
     spec = workspace.analysis_plot()
     assert spec is not None
     expected = tmp_path / "expected.png"
-    view_range = workspace.analysis_plot_widget().getViewBox().viewRange()
+    view_range = analysis_view_range(spec)
     export_figure(expected, figure_export_spec(spec, 10.0, 8.0, 200, False, view_range=view_range),
                   appearance=load_plot_appearance(), theme="dark")
     assert_same_pixels(expected, output_after)
@@ -137,7 +150,7 @@ def test_native_preferences_and_export_reuse_shared_appearance(qapp, tmp_path, m
     assert load_plot_appearance().show_axis_labels is True
 
 
-def test_analysis_workspace_saves_and_exports_same_figure(qapp, tmp_path, monkeypatch):
+def test_analysis_workspace_saves_and_exports_same_figure(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
     workspace = Workspace()
@@ -156,7 +169,7 @@ def test_analysis_workspace_saves_and_exports_same_figure(qapp, tmp_path, monkey
     assert spec is not None and spec.curves
     expected = tmp_path / "qt.png"
     actual = tmp_path / "swift.png"
-    view_range = workspace.analysis_plot_widget().getViewBox().viewRange()
+    view_range = analysis_view_range(spec)
     export_figure(expected, figure_export_spec(spec, spec.figure_width_cm, spec.figure_height_cm,
                                               spec.dpi, spec.transparent, view_range=view_range),
                   appearance=load_plot_appearance())
@@ -172,10 +185,10 @@ def test_analysis_workspace_saves_and_exports_same_figure(qapp, tmp_path, monkey
     assert workspace.analysis is not None and workspace.analysis.state.path == file
 
 
-def test_native_phase_search_reuses_detection_and_persists_peaks(qapp, qtbot, tmp_path, monkeypatch):
+def test_native_phase_search_reuses_detection_and_persists_peaks(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
-    monkeypatch.setattr("materials_data_studio.modules.xrd.phase_window.user_data_directory", lambda: tmp_path)
+    monkeypatch.setattr("materials_data_studio.macos_phase_workspace.user_data_directory", lambda: tmp_path)
     workspace = Workspace()
     workspace.dispatch({"command": "analysis"})
     imported = workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
@@ -184,10 +197,10 @@ def test_native_phase_search_reuses_detection_and_persists_peaks(qapp, qtbot, tm
     adapter = workspace.phase
     assert adapter is not None
     window = adapter.window
-    assert not window.isVisible() and not window.show_progress
+    assert window.plot is not None and window.plot.curves
 
     workspace.dispatch({"command": "phase_detect"})
-    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "phase_poll"})["phase"]["busy"], timeout=30_000)
+    wait_until(lambda: not workspace.dispatch({"command": "phase_poll"})["phase"]["busy"], timeout=30_000)
     phase = workspace.dispatch({"command": "phase_poll"})["phase"]
     settings = DetectionSettings(**window.form.detection_values(), doublet=window.form.radiation.currentText() == DOUBLET)
     expected = analyze_peaks(*experimental_data(window.dataset(), window.form.settings().wavelength), settings)
@@ -206,7 +219,7 @@ def test_native_phase_search_reuses_detection_and_persists_peaks(qapp, qtbot, tm
     assert not phase["peaks"][0]["included"]
     workspace.dispatch({"command": "phase_choice", "key": "source", "value": "3"})
     workspace.dispatch({"command": "phase_search"})
-    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "phase_poll"})["phase"]["busy"], timeout=30_000)
+    wait_until(lambda: not workspace.dispatch({"command": "phase_poll"})["phase"]["busy"], timeout=30_000)
     assert len(searches) == 1
     peaks, _, _, sources = searches[0]
     assert not peaks[0]["included"]
@@ -219,7 +232,7 @@ def test_native_phase_search_reuses_detection_and_persists_peaks(qapp, qtbot, tm
     saved = workspace.dispatch({"command": "phase_open"})["phase"]
     assert saved["peaks"] and not saved["peaks"][0]["included"]
 
-def test_graph_transfer_fit_table_edit_and_export(qapp, tmp_path, monkeypatch):
+def test_graph_transfer_fit_table_edit_and_export(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
     workspace = Workspace()
@@ -267,7 +280,7 @@ def test_graph_transfer_fit_table_edit_and_export(qapp, tmp_path, monkeypatch):
     assert_same_pixels(actual, expected)
 
 
-def test_native_peak_fitting_preserves_shared_result_and_figure(qapp, qtbot, tmp_path, monkeypatch):
+def test_native_peak_fitting_preserves_shared_result_and_figure(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
     workspace = Workspace()
@@ -280,16 +293,16 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(qapp, qtbot, tmp
     initial = workspace.dispatch({"command": "peak_fit_open"})["fit"]
     assert initial["choices"]["phase"]["items"] and initial["parameters"]
     adapter = workspace.fit
-    assert adapter is not None and not adapter.window.isVisible()
+    assert adapter is not None and adapter.window.main_plot is not None
     workspace.dispatch({"command": "peak_fit_background"})
-    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "peak_fit_poll"})["fit"]["busy"], timeout=30_000)
+    wait_until(lambda: not workspace.dispatch({"command": "peak_fit_poll"})["fit"]["busy"], timeout=30_000)
     assert workspace.dispatch({"command": "peak_fit_poll"})["fit"]["backgroundReady"]
     workspace.dispatch({"command": "peak_fit_choose", "key": "intensity_mode", "value": "cif_ratio"})
     workspace.dispatch({"command": "peak_fit_settings", "numeric": {"le_bail_cycles": 2}})
     configuration = adapter.window._configuration()
     expected = fit_pattern(configuration)
     workspace.dispatch({"command": "peak_fit_run", "confirmed": True})
-    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "peak_fit_poll"})["fit"]["busy"], timeout=45_000)
+    wait_until(lambda: not workspace.dispatch({"command": "peak_fit_poll"})["fit"]["busy"], timeout=45_000)
     snapshot = workspace.dispatch({"command": "peak_fit_poll"})["fit"]
     assert snapshot["hasResult"]
     json.dumps(snapshot, allow_nan=False)
@@ -308,7 +321,7 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(qapp, qtbot, tmp
     workspace.dispatch({"command": "peak_fit_close"})
 
 
-def test_native_cif_editor_keeps_original_and_uses_exact_simulation(qapp, tmp_path, monkeypatch):
+def test_native_cif_editor_keeps_original_and_uses_exact_simulation(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
     workspace = Workspace()
@@ -340,7 +353,7 @@ def test_native_cif_editor_keeps_original_and_uses_exact_simulation(qapp, tmp_pa
     assert restored["cell"]["a"] != cell["a"]
 
 
-def test_native_heat_capacity_fit_reuses_numerics_and_updates_the_plot(qapp, tmp_path, monkeypatch):
+def test_native_heat_capacity_fit_reuses_numerics_and_updates_the_plot(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
     workspace = Workspace()
@@ -350,7 +363,7 @@ def test_native_heat_capacity_fit_reuses_numerics_and_updates_the_plot(qapp, tmp
     workspace.dispatch({"command": "dataset", "id": imported["items"][0]["id"]})
     assert any(section["id"] == "Low-Temperature Fit" for section in imported["analysisControls"])
     assert workspace.analysis is not None
-    _, widget, _ = workspace.analysis._active_interactive_plot()
+    widget = workspace.analysis.active_analysis()
     dataset = widget.dataset_list.current_dataset()
     assert dataset is not None
     segment, _ = widget._current_segment(dataset)
@@ -368,7 +381,7 @@ def test_native_heat_capacity_fit_reuses_numerics_and_updates_the_plot(qapp, tmp
     np.testing.assert_array_equal(dataset.processed_data["low_t_fit"][indices], expected.fitted_values)
 
 
-def test_native_mpms_worker_returns_curie_weiss_result(qapp, qtbot, tmp_path, monkeypatch):
+def test_native_mpms_worker_returns_curie_weiss_result(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
     workspace = Workspace()
@@ -381,17 +394,17 @@ def test_native_mpms_worker_returns_curie_weiss_result(qapp, qtbot, tmp_path, mo
     assert dataset is not None
     workspace.dispatch({"command": "analysis_run", "id": "_apply_sample_information"})
     workspace.dispatch({"command": "analysis_run", "id": "_run_fit"})
-    qtbot.waitUntil(lambda: not workspace.dispatch({"command": "analysis_poll"})["analysisJobBusy"], timeout=30_000)
+    wait_until(lambda: not workspace.dispatch({"command": "analysis_poll"})["analysisJobBusy"], timeout=30_000)
     assert "curie_weiss_fit" in dataset.analysis_results
     result = workspace.dispatch({"command": "analysis_poll"})
     section = next(value for value in result["analysisControls"] if value["id"] == "M–T / Curie–Weiss")
     assert section["results"] == [widget.fit_result.toPlainText()]
     residual = workspace.dispatch({"command": "analysis_view", "value": "residual"})
     assert residual["hasResidual"] and residual["analysisView"] == "residual"
-    assert workspace.analysis_plot() is widget.residual_plot._materials_plot_spec
+    assert workspace.analysis_plot() is widget.residual
 
 
-def test_native_desktop_utilities_reuse_the_shared_services(qapp, tmp_path):
+def test_native_desktop_utilities_reuse_the_shared_services(tmp_path):
     workspace = Workspace()
     element = Element.from_Z(26).symbol
     utility = workspace.dispatch({"command": "utility_molar", "formula": element})["utility"]
@@ -409,7 +422,7 @@ def test_native_desktop_utilities_reuse_the_shared_services(qapp, tmp_path):
     assert result[1]["error"]
 
 
-def test_native_workbench_previews_and_applies_the_same_recipe(qapp, qtbot, tmp_path, monkeypatch):
+def test_native_workbench_previews_and_applies_the_same_recipe(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
     from materials_data_studio.core.analysis_workflows import run_recipe
@@ -429,12 +442,12 @@ def test_native_workbench_previews_and_applies_the_same_recipe(qapp, qtbot, tmp_
         displayed.append(workspace.dispatch({"command": "workbench_poll"})["workbench"])
         return not displayed[-1]["busy"]
 
-    qtbot.waitUntil(finished, timeout=20_000)
+    wait_until(finished, timeout=20_000)
     assert any(base64.b64decode(reply["preview"]).startswith(b"\x89PNG") for reply in displayed if "preview" in reply)
     expected = run_recipe(dataset, recipe)
     assert dataset.metadata["scale"] != expected.metadata["scale"]
     workspace.dispatch({"command": "workbench_apply", "recipe": json.dumps(recipe)})
-    qtbot.waitUntil(finished, timeout=20_000)
+    wait_until(finished, timeout=20_000)
     assert dataset.metadata["scale"] == expected.metadata["scale"]
     from materials_data_studio.core.sample_registry import SAMPLE_FIELDS
 
@@ -445,7 +458,7 @@ def test_native_workbench_previews_and_applies_the_same_recipe(qapp, qtbot, tmp_
     assert workspace.dispatch({"command": "workbench_close"})["preview"]
 
 
-def test_native_recovery_keeps_source_and_reopens_an_unsaved_copy(qapp, tmp_path, monkeypatch):
+def test_native_recovery_keeps_source_and_reopens_an_unsaved_copy(tmp_path, monkeypatch):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
     workspace = Workspace()

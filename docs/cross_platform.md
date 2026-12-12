@@ -11,7 +11,7 @@ Linux、Apple Silicon macOSで利用するためのものです。Windows版の�
 | Linux x86_64 | tar.gz。自動テストはUbuntu 26.04、配布ビルドはUbuntu 22.04 |
 | macOS Apple Silicon | DMG。PRと正式配布のCIではApple Siliconランナーを使用 |
 
-Pythonは3.12を基本とします。固定されたQtのwheelはmacOS 13以降、Linux x86_64では
+Pythonは3.12を基本とします。Linux x86_64のQtのwheelは
 glibc 2.34以降を要求します。実際の配布物にはビルド環境と収録バイナリの要件も適用されます。
 Linuxの配布ビルドは古いLinuxとの互換性のためUbuntu 22.04／glibc 2.35を維持し、
 テストだけを最新OSへ更新します。Macのテストとビルドは`macos-latest`のApple Siliconランナーを使い、
@@ -52,6 +52,9 @@ ZIP内のファイル名だけをOSに依存しない名前にします。
 
 ## ソースからの実行
 
+Macでは下記の「Linux・macOS配布物の作成」の手順でSwiftUI版をビルドします。
+以下はWindows・Linux向けのコマンドです。
+
 ```sh
 uv sync --frozen --extra dev
 uv run python -m materials_data_studio
@@ -65,17 +68,15 @@ MacはApple SiliconのネイティブPythonを使用します。Intel MacとRose
 Pythonは対象外です。CIではApple Silicon向けwheelを利用し、Intel向けのソースビルド用
 Homebrew/OpenMP準備は行いません。
 
-Qtは6.11.2以降が必要です。Qt 6.11.1にはmacOS 27.2でカーソルや画像の変換時に
-クラッシュする[QTBUG-147602](https://github.com/qt/qtbase/commit/08e464f8559719662c5b2207d1d4c84c251eca07)
-があり、ToolsからGraph Editorを開いた際にも発生します。`uv sync --frozen --extra dev`で
-修正版を導入してください。ビルド開始時に実際のQt／PySide6バージョンを表示し、古いQtは拒否します。
+Windows・LinuxではQt 6.11.2以降が必要です。Mac版の画面にはSwiftUIとAppKitを使用します。
+通常のMac版ビルドとアプリ内更新ではPySide6、shiboken6、pyqtgraphを取得しません。
+Macで他のOS向けのQt画面の回帰テストを行うときだけ、`--extra qt-tests`を追加します。
 
 凍結版はフォントキャッシュを再起動後も再利用します。Macでは
 `~/Library/Caches/org.kageyamalab.MaterialsDataStudio/matplotlib/system-fonts`、Linuxでは
 `$XDG_CACHE_HOME/org.kageyamalab.MaterialsDataStudio/matplotlib/system-fonts`
 （未設定なら`~/.cache`配下）を使用します。最初の1回はフォント走査に時間がかかる場合があります。
-Graph Editorは解析を使う時点でSciPyの解析機能を読み込みます。Toolsの起動所要時間は
-アプリの診断ログと`native-gui-smoke.txt`に記録します。
+Graph Editorは解析を使う時点でSciPyの解析機能を読み込みます。
 
 マーカー・線種・カラーマップの標準プレビュー224種類は、通常／Retina解像度の画像として
 `resources/previews`に同梱します。標準プレビューを実行時に描き直す必要はありません。
@@ -93,12 +94,12 @@ wheelにはアイコン、ライセンス通知、日英の本体／Graph Viewer
 
 ## Linux・macOS配布物の作成
 
-対象OS・CPU上で実行します。Rustupに加え、macOSではXcode Command Line Tools、LinuxではCコンパイラーを用意してください。
+対象OS・CPU上で実行します。Rustupに加え、macOSではXcode 26以降、LinuxではCコンパイラーを用意してください。
 
 ```sh
 rustup toolchain install 1.95.0 --profile minimal
 uv sync --frozen --extra dev
-uv run python scripts/build_desktop.py
+uv run --no-sync python scripts/build_desktop.py
 ```
 
 配布版は各OS向けのRustライブラリを同梱し、XRD計算と大容量数値ファイルの処理を高速化します。
@@ -108,11 +109,10 @@ uv run python scripts/build_desktop.py
 [ライセンス・対応ソースの案内](building_and_licenses_ja.md)
 
 ビルド先は`.test-tmp/desktop-build`、成果物は`release_assets`です。
-ビルドは実際の凍結アプリで解析・グラフ出力・オフライン参照DB・保存のスモークテストを実行し、
-Procedureが無効であることも検証します。成功した場合だけ配布物とSHA-256ファイルを作成します。
-macOSではさらにCocoa上でToolsを順番に開き、Graph Editorの描画とカーソル変換を検証します。
-この検査にはログイン済みのGUIセッションが必要です。`native-gui-smoke.txt`に収録Qtの
-バージョン、進捗とクラッシュ時のスタックを残し、失敗した場合はDMGを作成しません。
+Linuxでは凍結アプリで解析・グラフ出力・オフライン参照DB・保存のスモークテストを行います。
+MacではDMGをマウントし、SwiftUIの起動設定、Qt部品が含まれないこと、同梱した処理プログラムで
+解析図とグラフの両方が描画できることを確認します。
+
 出力先は`--work`と`--output`で変更できます。
 ビルド検査は`MDS_MATPLOTLIB_CACHE_DIRECTORY`で作業ディレクトリ内のキャッシュを指定し、
 ユーザーの通常キャッシュを変更しません。この指定なしで検査モードだけを手動実行する場合は一時キャッシュを使います。
@@ -138,7 +138,7 @@ macOSで署名する場合は、Developer ID証明書をキーチェーンに用
 ```sh
 export MDS_MAC_SIGN_IDENTITY='Developer ID Application: Your Organization (TEAMID)'
 export MACOSX_DEPLOYMENT_TARGET=15.0
-uv run python scripts/build_desktop.py --notary-profile your-notarytool-profile
+uv run --no-sync python scripts/build_desktop.py --notary-profile your-notarytool-profile
 ```
 
 `--notary-profile`は事前に`xcrun notarytool store-credentials`で作成したプロファイルです。
@@ -160,7 +160,7 @@ Actions の成果物に保存します。Linux のビルドは ABI 互換性の�
 正式配布では [Desktop release](maintainers/releases.md) を選び、パッケージを対応ソースとともに
 リリースページへ掲載します。配布の承認は [公開用ルール](maintainers/publication_policy.md) に従います。
 
-正式配布のCIではApple Silicon用DMGを作成し、マウントしたアプリをオフスクリーン・Cocoaで起動します。
+正式配布のCIではApple Silicon用DMGを作成し、マウントしたアプリの構成と動作を検証します。
 DMG内のファイルはローカル審査用の非公開CI成果物に含めます。
 
 ## 検証上の区別
@@ -170,11 +170,12 @@ macOS版の配布ではApple Silicon上のDMG検証とローカル監査の成�
 Igor Proの実機転送は別途確認が必要です。macOSの`.app`起動とファイル関連付けに対応し、
 Linuxでは互換ランチャーの明示設定かH5XPへの書き出しを利用します。
 
-## Apple Silicon向けSwiftUI確認ビルド
+## Apple Silicon向けSwiftUI版
 
-Xcode 26以降を使い、`uv run python -m scripts.build_desktop --swiftui`を実行します。
-名前に`swiftui`が付いたDMGを開き、Materials Data Studioを起動します。起動画面の
-**ワークスペースを開く**から解析またはグラフエディターを選びます。文書は**最近使った文書**の
+通常のビルドでSwiftUI版が起動します。確認用のDMGの名前に`swiftui`を付ける場合は
+`--swiftui`を指定してください。
+
+起動画面の**ワークスペースを開く**から解析またはグラフエディターを選びます。文書は**最近使った文書**の
 一覧から選ぶか、**文書を開く**から探せます。作業画面では左で
 対象を選び、中央で図や表を確認し、右のインスペクタで設定します。左の検索欄で一覧を絞り込めます。
 ペインの境界をドラッグすると幅を変更できます。サイドバーとインスペクタはツールバーまたは

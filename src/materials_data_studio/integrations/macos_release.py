@@ -8,6 +8,7 @@ import sys
 from contextlib import suppress
 from pathlib import Path
 
+NATIVE_MARKER = "<!-- mds-macos-native-v1 -->"
 BUNDLE_NAME = "Materials Data Studio.app"
 BUNDLE_ID = "org.kageyamalab.MaterialsDataStudio"
 EXECUTABLE = Path("Contents/MacOS/MaterialsDataStudio")
@@ -66,3 +67,13 @@ def application_update_repository() -> str:
         with suppress(OSError, ValueError, IndexError):
             return bundle_update_repository(Path(sys.executable).resolve().parents[2])
     return OFFICIAL_REPOSITORY
+
+
+def verify_native_contents(bundle: Path) -> None:
+    """Reject a legacy launcher or Qt runtime before distribution or installation."""
+    if (bundle_info(bundle).get("CFBundleExecutable") != "MDSWorkspace"
+            or not (bundle / "Contents/MacOS/MDSWorkspace").is_file()):
+        raise ValueError("The disk image does not launch the native SwiftUI workspace")
+    for path in (bundle / "Contents").rglob("*"):
+        if re.match(r"(?i)^(pyside[26]|shiboken[26]|pyqt(?:5|6|graph)|(?:lib)?qt[56]?(?:core|gui|widgets)|libqcocoa)", path.name):
+            raise ValueError("The native application contains a Qt component")

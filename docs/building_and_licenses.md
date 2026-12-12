@@ -36,7 +36,9 @@ that are not in the runtime application.
 The release's `SHA256SUMS` verifies both archives. Supply these sources with
 distributed binaries so recipients can rebuild the exact components. Native
 Linux and macOS builds collect licenses from the pinned source archives and
-the build environment, including Qt Wayland and psutil notices.
+the build environment. The Linux package includes Qt Wayland notices.
+The SwiftUI DMG and the in-app update contain no Qt UI libraries. The separate
+cross-platform source archive includes Qt sources for the other platforms.
 [Native build instructions](cross_platform_en.md)
 
 ## Rebuild MDS or replace a library

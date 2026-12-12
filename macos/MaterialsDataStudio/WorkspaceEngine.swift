@@ -334,6 +334,7 @@ struct WorkspaceState: Decodable {
     var workbench: WorkbenchState?
     var recovery: [RecoveryEntry]?
     var preferences: WorkspacePreferencesData?
+    var update: UpdateState?
     var appearance: String?
     var density: String?
     var dirty: Bool?
