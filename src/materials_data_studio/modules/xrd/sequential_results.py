@@ -112,6 +112,13 @@ def series_rows(sequence: Sequence, datasets: dict[str, Dataset]) -> list[dict[s
     return rows
 
 
+def trend_sequences(active: Sequence, sequences: list[Sequence], compare: bool) -> list[Sequence]:
+    selected = [active]
+    if compare:
+        selected.extend(s for s in sequences if s is not active and (s.variable, s.unit) == (active.variable, active.unit))
+    return selected
+
+
 def trends(sequences: list[Sequence], datasets: dict[str, Dataset], metric: str, show_review: bool) -> PlotSpec:
     curves = []
     active = sequences[0]

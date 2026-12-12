@@ -82,6 +82,7 @@ from materials_data_studio.modules.xrd.sequential_results import (
     pattern_snapshot,
     reflection_tracks,
     series_rows,
+    trend_sequences,
     trends,
 )
 from materials_data_studio.modules.xrd.sequential_workflow import SequentialWorkflow
@@ -911,9 +912,7 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
         return f"{number:.7g}" if number is not None and math.isfinite(number) else "—"
 
     def draw_trends(self):
-        selected = [self.sequence]
-        if self.compare.isChecked():
-            selected.extend(s for s in self.sequences if s is not self.sequence and (s.variable, s.unit) == (self.sequence.variable, self.sequence.unit))
+        selected = trend_sequences(self.sequence, self.sequences, self.compare.isChecked())
         self.trend_spec = trends(selected, self.datasets, str(self.trend_metric.currentData()), self.show_review.isChecked())
         display = replace(self.trend_spec, curves=[
             replace(curve, style=replace(curve.style, marker_size=8)) for curve in self.trend_spec.curves

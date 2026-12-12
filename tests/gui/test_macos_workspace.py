@@ -556,7 +556,9 @@ def test_native_sequence_uses_shared_controller(tmp_path, monkeypatch):
     assert saved["condition"] == "2.5" and saved["fitted"] and saved["reference"]
     assert not send("new")["rows"][0]["enabled"]
     assert send("sequences_box", index=0)["rows"][0]["fitted"]
-    for options in ({"kind": "pattern", "id": key}, {"kind": "trend", "metric": "Rwp"},
+    for options in ({"kind": "pattern", "id": key}, {"kind": "trend", "metric": "Rwp", "compare": True, "review": False},
+                    {"kind": "map", "axis": "2θ (deg)", "field": "Observed", "order": False,
+                     "branch": "Heating", "step": "1", "hkl": ""},
                     {"kind": "map", "axis": "2θ (deg)", "field": "Observed", "order": True, "hkl": "1 1 0"}):
         graph = workspace.dispatch({"command": "sequence_graph", **options})
         assert graph["kind"] == "graph" and graph["preview"]

@@ -594,3 +594,8 @@
 "Duplicate" = "複製";
 "Remove" = "削除";
 "Fit range (2θ deg)" = "フィット範囲 (2θ 度)";
+"Compare compatible sequences" = "測定変数と単位が同じシーケンスを比較";
+"Include results requiring review" = "要確認の結果を含める";
+"All branches" = "すべての分岐";
+"Interpolation step" = "補間間隔";
+"Measured only" = "測定値のみ";

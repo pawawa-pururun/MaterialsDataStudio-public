@@ -50,6 +50,10 @@ struct SequenceEditor: View {
     @State private var axis = "2θ (deg)"
     @State private var order = true
     @State private var hkl = ""
+    @State private var compare = false
+    @State private var review = true
+    @State private var mapBranch = ""
+    @State private var conditionStep: Double?
 
     var body: some View {
         if let state = model.workspace.sequence {
@@ -76,7 +80,7 @@ struct SequenceEditor: View {
                 }
                 HStack {
                     Button("Export CSV…") { exportCSV() }.disabled(state.busy)
-                    Button("Graph Editor…") { showGraph = true }
+                    Button("Graph Editor…") { mapBranch = ""; showGraph = true }
                         .disabled(state.busy)
                         .popover(isPresented: $showGraph) { graphOptions(state) }
                     Spacer()
@@ -340,7 +344,11 @@ struct SequenceEditor: View {
                 Picker("Metric", selection: $metric) {
                     ForEach(state.metrics, id: \.self) { Text($0) }
                 }
-                Button("Edit Trend in Graph Editor") { transfer(["kind": "trend", "metric": metric]) }
+                Toggle("Compare compatible sequences", isOn: $compare)
+                Toggle("Include results requiring review", isOn: $review)
+                Button("Edit Trend in Graph Editor") {
+                    transfer(["kind": "trend", "metric": metric, "compare": compare, "review": review])
+                }
             }
             Section("Diffraction Map") {
                 Picker("Intensity", selection: $field) {
@@ -352,12 +360,24 @@ struct SequenceEditor: View {
                     ForEach(state.axes, id: \.self) { Text($0) }
                 }
                 Toggle("Acquisition order", isOn: $order)
+                Picker("Branch", selection: $mapBranch) {
+                    Text("All branches").tag("")
+                    ForEach(Set(state.rows.filter { $0.member && !$0.branch.isEmpty }.map(\.branch)).sorted(), id: \.self) {
+                        Text($0).tag($0)
+                    }
+                }
+                if !order {
+                    TextField("Interpolation step", value: $conditionStep, format: .number, prompt: Text("Measured only"))
+                }
                 TextField("HKL overlays", text: $hkl, prompt: Text("1 1 0; 2 0 0"))
                 Button("Edit Map in Graph Editor") {
-                    transfer(["kind": "map", "field": field, "axis": axis, "order": order, "hkl": hkl])
+                    var options: [String: Any] = ["kind": "map", "field": field, "axis": axis,
+                                                  "order": order, "branch": mapBranch, "hkl": hkl]
+                    if !order, let conditionStep { options["step"] = conditionStep }
+                    transfer(options)
                 }
             }
-        }.formStyle(.grouped).frame(width: 380, height: 365)
+        }.formStyle(.grouped).frame(width: 410, height: 505)
     }
 
     private func exportCSV() {

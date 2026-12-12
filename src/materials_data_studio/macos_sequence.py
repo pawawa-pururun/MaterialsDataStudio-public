@@ -40,6 +40,7 @@ from materials_data_studio.modules.xrd.sequential_results import (
     pattern_snapshot,
     reflection_tracks,
     series_rows,
+    trend_sequences,
     trends,
 )
 from materials_data_studio.modules.xrd.sequential_workflow import SequentialWorkflow
@@ -328,7 +329,8 @@ class SequenceWorkspace(SequentialWorkflow):
             metric = request["metric"]
             if metric not in TREND_METRICS:
                 raise ValueError("Unknown trend metric.")
-            plot = trends([seq], self.datasets, metric, True)
+            selected = trend_sequences(seq, self.sequences, request.get("compare", False))
+            plot = trends(selected, self.datasets, metric, request.get("review", True))
             if not plot.curves:
                 raise ValueError("Enter measurement conditions and refine the patterns first.")
             return graph_snapshot(seq, series_rows(seq, self.datasets), plot)
@@ -338,8 +340,11 @@ class SequenceWorkspace(SequentialWorkflow):
         if field not in {"Observed", "Calculated", "Residual", "Background"} or axis not in MAP_AXES:
             raise ValueError("Invalid map settings.")
         order = request["order"]
-        data = diffraction_map(seq, self.datasets, field, "", measured_conditions=not order, axis=axis)
-        tracks = reflection_tracks(parse_hkl_overlays(request["hkl"]), map_rows(seq, "", order), seq.results, axis)
+        branch = request.get("branch", "")
+        step = request.get("step")
+        data = diffraction_map(seq, self.datasets, field, branch, measured_conditions=not order, axis=axis,
+                               condition_step=float(step) if step else None)
+        tracks = reflection_tracks(parse_hkl_overlays(request["hkl"]), map_rows(seq, branch, order), seq.results, axis)
         label = "Order" if order else f"{seq.variable} ({seq.unit})"
         return map_snapshot(data, axis, label, tracks, field)
 
