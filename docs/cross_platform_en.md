@@ -9,7 +9,7 @@ and is available on Windows.
 
 ## Build and install
 
-Install Rustup and the native C linker first (Xcode Command Line Tools on macOS,
+Install Rustup and the native C linker first (Xcode 26 or later on macOS,
 or your C compiler toolchain on Linux).
 
 ```sh
@@ -20,10 +20,14 @@ uv run --no-sync python scripts/build_desktop.py
 
 The build compiles and bundles the Rust shared library for the target OS. Source
 installs can use the Python implementations without a compiled library.
-The build uses Qt 6.11.2 or newer, checks the matching source archives against
-their SHA-256 hashes, collects license notices and runs smoke tests before
-packaging on Linux. On macOS it verifies the mounted DMG and exercises the frozen Graph Editor through Cocoa. The resulting
-archive and its checksum are in `release_assets/`.
+Linux uses Qt 6.11.2 or newer. macOS uses SwiftUI and AppKit with a separate
+Python worker for shared analysis and rendering. Normal Mac builds and updates
+do not download PySide6, shiboken6 or pyqtgraph. Only cross-platform Qt GUI tests
+on Mac need the optional `--extra qt-tests` dependencies.
+
+The build verifies the upstream sources and gathers license notices. The Mac
+build checks the mounted DMG for Qt components and renders both workspaces
+with the bundled worker. The archive and its checksum are in `release_assets/`.
 
 - On Linux, extract the archive, keep its contents together and run
   `./MaterialsDataStudio`. For desktop launchers and document associations, run
@@ -52,11 +56,10 @@ signing identity and notarytool profile through the build script.
 [Licenses and corresponding source](building_and_licenses.md) ·
 [Publication rules](maintainers/publication_policy.md)
 
-## SwiftUI review build for Apple Silicon
+## SwiftUI workspace on Apple Silicon
 
-Build the Mac review workspace with Xcode 26 or later and
-`uv run python -m scripts.build_desktop --swiftui`. Open the DMG marked
-`swiftui` and launch Materials Data Studio. In the Welcome window, choose
+The standard Mac build opens the native workspace. The optional `--swiftui`
+argument adds a review label to the DMG filename. In the Welcome window, choose
 **Materials Analysis** or **Graph Editor** under **Start a Workspace**. Select a recent
 document or use **Open Document** to browse for a file. Both
 workspaces keep the source list on the left, the figure or data table in the
@@ -104,6 +107,6 @@ can save figures with the graph's original or custom
 size and write selected traces and images as CSV or TSV. Use **Send to Igor Pro**
 to create and open an editable experiment.
 
-The SwiftUI review build uses the existing Python session and graph codecs,
+The SwiftUI build uses the existing Python session and graph codecs,
 analysis routines and figure exports. Apple Silicon with macOS 15 or later is
 the build target. The zoom controls use Liquid Glass from macOS 26 onward.

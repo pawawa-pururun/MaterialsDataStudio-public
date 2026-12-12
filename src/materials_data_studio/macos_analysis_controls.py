@@ -5,20 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QDoubleSpinBox,
-    QLabel,
-    QLineEdit,
-    QPlainTextEdit,
-    QSpinBox,
-)
-
-from materials_data_studio.modules.mpms.widget import MpmsWidget
-from materials_data_studio.modules.ppms.generic_widget import GenericPpmsWidget
-from materials_data_studio.modules.ppms.heat_capacity_widget import HeatCapacityWidget
-from materials_data_studio.modules.ppms.resistivity_widget import ResistivityWidget
+from materials_data_studio.macos_analysis import CustomPlot, Heat, Magnetization, Transport
+from materials_data_studio.macos_fields import Choice, Flag, Integer, Scalar, Text
 
 
 @dataclass(frozen=True)
@@ -36,7 +24,7 @@ FIT_RANGE = {"fit_min": "Minimum T (K)", "fit_max": "Maximum T (K)"}
 REPORT_ERRORS = {"_calculate_mass", "_calculate_formula", "_create_column", "_recalculate_columns",
                  "_run_fit", "_run_low_fit", "_run_debye_fit", "_run_entropy"}
 SECTIONS = {
-    MpmsWidget: (
+    Magnetization: (
         Section("Sample", {"sample_weight": "Sample weight (mg)", **SAMPLE},
                 (("_calculate_mass", "Calculate Molar Mass"), ("_apply_sample_information", "Apply Sample Information"))),
         Section("M–T / Curie–Weiss", {"mt_mode": "Plot Mode", "fit_t_min": "Minimum T (K)", "fit_t_max": "Maximum T (K)",
@@ -45,7 +33,7 @@ SECTIONS = {
         Section("M–H", {"field_unit": "Field unit", "magnetization_unit": "Vertical unit", "center_zero": "Center field around zero"}),
         EXPORT,
     ),
-    HeatCapacityWidget: (
+    Heat: (
         Section("Sample", {"mass": "Sample mass (mg)", **SAMPLE, "atoms": "Atoms / formula unit"},
                 (("_calculate_formula", "Calculate Formula Values"), ("_save_sample", "Apply Sample Information"),
                  ("_reset_header", "Reset to Header Values"))),
@@ -67,7 +55,7 @@ SECTIONS = {
                 (("_run_entropy", "Integrate Residual Entropy"),), ("entropy_result",)),
         EXPORT,
     ),
-    ResistivityWidget: (
+    Transport: (
         Section("Bridge Geometry", {"bridge": "Bridge", "source": "Source column", "sample_width": "Width (cm)",
                                     "thickness": "Thickness (cm)", "length": "Contact length (cm)"},
                 (("_save_bridge", "Apply Bridge Geometry"),), ("geometry_status",)),
@@ -77,7 +65,7 @@ SECTIONS = {
                 (("_run_fit", "Run Transport Fit"), ("_reset_fit", "Clear Fit")), ("fit_result",)),
         EXPORT,
     ),
-    GenericPpmsWidget: (
+    CustomPlot: (
         Section("Sample", {"sample_weight": "Sample weight (mg)", "formula": "Formula"},
                 (("_calculate_formula", "Calculate Formula Values"),), ("molar_mass_label", "moles_label")),
         Section("Plot", {"x_axis": "X Column", "y_axis": "Y Column", "log_y": "Logarithmic vertical axis", "legend": "Show Legend"}),
@@ -96,16 +84,16 @@ def sections(widget: Any) -> tuple[Section, ...]:
 
 def option(widget: Any, name: str, label: str) -> dict[str, Any] | None:
     control = getattr(widget, name)
-    if not control.isEnabled() or (isinstance(control, QComboBox) and not control.count()):
+    if not control.isEnabled() or (isinstance(control, Choice) and not control.count()):
         return None
     field: dict[str, Any] = {"id": name, "label": label}
-    if isinstance(control, QComboBox):
+    if isinstance(control, Choice):
         field.update(index=control.currentIndex(), choices=[control.itemText(i) for i in range(control.count())])
-    elif isinstance(control, QCheckBox):
+    elif isinstance(control, Flag):
         field["enabled"] = control.isChecked()
-    elif isinstance(control, (QDoubleSpinBox, QSpinBox)):
+    elif isinstance(control, Scalar):
         field.update(number=control.value(), minimum=control.minimum(), maximum=control.maximum())
-    elif isinstance(control, QLineEdit):
+    elif isinstance(control, Text):
         field["text"] = control.text()
     return field
 
@@ -116,11 +104,7 @@ def describe(widget: Any) -> list[dict[str, Any]]:
     for section in sections(widget):
         results = []
         for key in section.results:
-            text = getattr(widget, key)
-            if isinstance(text, QPlainTextEdit):
-                results.append(text.toPlainText())
-            elif isinstance(text, QLabel):
-                results.append(text.text())
+            results.append(getattr(widget, key).text())
         view.append({"id": section.label, "options": [field for key, label in section.fields.items()
                          if (field := option(widget, key, label)) is not None],
                      "buttons": [{"id": key, "name": label} for key, label in section.buttons if has_dataset],
@@ -131,17 +115,22 @@ def describe(widget: Any) -> list[dict[str, Any]]:
 def set_option(widget: Any, name: str, value: Any) -> None:
     if not any(name in section.fields for section in sections(widget)):
         raise ValueError("This analysis setting is unavailable.")
+    set_field(widget, name, value)
+
+
+def set_field(widget: Any, name: str, value: Any) -> None:
     control = getattr(widget, name)
     if not control.isEnabled():
         raise ValueError("This analysis setting is disabled.")
-    if isinstance(control, QComboBox) and type(value) is int and 0 <= value < control.count():
+    if isinstance(control, Choice) and type(value) is int and 0 <= value < control.count():
         control.setCurrentIndex(value)
-    elif isinstance(control, QCheckBox) and isinstance(value, bool):
+    elif isinstance(control, Flag) and isinstance(value, bool):
         control.setChecked(value)
-    elif (isinstance(control, (QDoubleSpinBox, QSpinBox)) and type(value) in {float, int}
+    elif (isinstance(control, Scalar) and type(value) in {float, int}
           and control.minimum() <= value <= control.maximum()):
-        control.setValue(round(value) if isinstance(control, QSpinBox) else value)
-    elif isinstance(control, QLineEdit) and isinstance(value, str):
+        control.setValue(round(value) if isinstance(control, Integer) else value)
+    elif isinstance(control, Text) and isinstance(value, str):
         control.setText(value)
     else:
         raise ValueError("Enter a value within the supported range.")
+    widget.changed(name)

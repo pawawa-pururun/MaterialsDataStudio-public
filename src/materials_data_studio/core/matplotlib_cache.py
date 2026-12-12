@@ -21,6 +21,8 @@ def configure_frozen_matplotlib_cache() -> Path | None:
         return None
     if configured:
         root = Path(configured).expanduser().resolve()
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library/Caches/org.kageyamalab.MaterialsDataStudio/matplotlib"
     else:
         from PySide6.QtCore import QStandardPaths
 

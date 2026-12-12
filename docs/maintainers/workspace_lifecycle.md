@@ -146,15 +146,17 @@ Windows 11の導入版では、タスクバーへピン留めした各タスク�
 - Save compatibility and performance evidence separately from user instructions. Keep
   public screenshots reproducible from shipped demo data or visibly synthetic fixtures.
 
-## SwiftUI review workspace
+## SwiftUI workspace
 
-The Mac review bundle launches SwiftUI and uses the bundled desktop executable
-over stdio for document handling, analysis and rendering. The helper uses offscreen
-Qt for workflows whose plot specifications still come from the analysis modules.
-The existing command-line worker entry points retain their bundle paths.
+All Apple Silicon bundles use SwiftUI and AppKit. The private executable runs
+`macos_worker.py` over stdio. Shared workflows produce the plot specifications,
+exports and document revisions without creating a window or loading Qt.
+The mounted bundle must pass the native launcher and component checks.
+The in-app updater uses the same checks and offers only releases marked
+`<!-- mds-macos-native-v1 -->` from the installed app's repository.
 
-SwiftUI's navigation split view and sidebar list own the sidebar boundary and row
-selection. A horizontal split in the detail view keeps the inspector resizable.
+A single SwiftUI horizontal split sizes the sidebar, canvas and inspector together.
+The sidebar list owns row selection and keeps its filter above the scrolling content.
 macOS supplies the window materials and accent colors. The scientific preview is
 opaque and zoom uses a system control
 group. Follow the [BAMA macOS design skill](https://github.com/daveebbelaar/bama)

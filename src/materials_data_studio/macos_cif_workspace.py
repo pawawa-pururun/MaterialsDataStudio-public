@@ -8,20 +8,20 @@ from pathlib import Path
 from typing import Any
 
 from materials_data_studio.core.models import Dataset
+from materials_data_studio.macos_analysis import Diffraction
 from materials_data_studio.modules.xrd.cif_backend import (
     AtomSite,
     CifDocument,
     UnitCell,
+    cif_editor_tables,
     constrain_unit_cell,
     load_cif,
     resolve_space_group,
     save_cif_as,
     update_cif_tables,
 )
-from materials_data_studio.modules.xrd.cif_editor import cif_editor_tables
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.simulation import simulate_cif
-from materials_data_studio.modules.xrd.widget import XrdWidget
 
 
 class CifWorkspace:
@@ -59,7 +59,7 @@ class CifWorkspace:
         update_cif_tables(document, cell, sites, symmetry)
         return document
 
-    def apply(self, widget: XrdWidget, request: dict[str, Any]) -> None:
+    def apply(self, widget: Diffraction, request: dict[str, Any]) -> None:
         values = request["settings"]
         lower, upper, wavelength, step, scale, offset = map(float, (values["minimum"], values["maximum"], values["wavelength"],
                                                                   values["step"], values["scale"], values["offset"]))

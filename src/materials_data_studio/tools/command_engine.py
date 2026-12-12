@@ -32,7 +32,7 @@ from materials_data_studio.tools.pxp_model import (
 from materials_data_studio.tools.pxp_recreation import _modify_graph, _modify_image
 
 if TYPE_CHECKING:
-    from materials_data_studio.tools.graph_history import GraphEditorController
+    from materials_data_studio.tools.graph_controller import GraphController
 
 
 COMMAND_HELP = {
@@ -1246,7 +1246,7 @@ TABLE_COMMANDS = {"edit", "appendtotable", "removefromtable", "modifytable"}
 ANALYSIS_COMMANDS = {"wavestats", "differentiate", "integrate", "smooth", "smoothderived", "histogram", "fft", "findpeak", "findlevel", "curvefit", "fftderived", "histogramderived", "curvefitderived"}
 
 
-def execute_document_command(editor: GraphEditorController, engine: CommandEngine,
+def execute_document_command(editor: GraphController, engine: CommandEngine,
                              source: str) -> CommandResult:
     """Apply one transaction and record it for replay in either desktop frontend."""
     before = editor.document.current

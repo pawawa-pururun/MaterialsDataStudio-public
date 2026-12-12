@@ -60,6 +60,7 @@ struct WorkspacePreferences: View {
     @State private var original: WorkspacePreferencesData?
     @State private var message: String?
     @State private var confirmReset = false
+    @State private var tab = 0
 
     var body: some View {
         Group {
@@ -72,8 +73,13 @@ struct WorkspacePreferences: View {
                     .disabled(model.toolIsOpen || model.toolIsBusy)
             }
         }
-        .frame(width: 600, height: 500)
-        .onAppear { apply("preferences") }
+        .frame(width: 600, height: 544)
+        .onAppear {
+            if draft == nil || draft == original { apply("preferences") }
+            checkIfRequested()
+        }
+        .onChange(of: model.requestedUpdateCheck) { _, _ in checkIfRequested() }
+        .onChange(of: model.busy) { _, _ in checkIfRequested() }
         .alert("Settings", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) { message = nil }
         } message: {
@@ -85,16 +91,29 @@ struct WorkspacePreferences: View {
         }
     }
 
+    private func checkIfRequested() {
+        guard model.requestedUpdateCheck, !model.busy, draft != nil else { return }
+        model.requestedUpdateCheck = false
+        tab = 0
+        if model.workspace.update?.status != "ready" && model.workspace.update?.inProgress != true {
+            model.run("update_check")
+        }
+    }
+
     private func editor(_ settings: Binding<WorkspacePreferencesData>) -> some View {
         VStack(spacing: 0) {
-            TabView {
+            TabView(selection: $tab) {
                 general(settings)
+                    .tag(0)
                     .tabItem { Label("General", systemImage: "gearshape") }
                 plotElements(settings.plot)
+                    .tag(1)
                     .tabItem { Label("Plot Elements", systemImage: "chart.xyaxis.line") }
                 plotGeometry(settings.plot)
+                    .tag(2)
                     .tabItem { Label("Text & Lines", systemImage: "textformat") }
                 plotColors(settings.plot)
+                    .tag(3)
                     .tabItem { Label("Colors", systemImage: "paintpalette") }
             }
             Divider()
@@ -114,6 +133,7 @@ struct WorkspacePreferences: View {
 
     private func general(_ settings: Binding<WorkspacePreferencesData>) -> some View {
         Form {
+            UpdateSection(model: model)
             Section("Appearance") {
                 Picker("Appearance", selection: settings.theme) {
                     Text("Follow System").tag("system")
@@ -267,6 +287,7 @@ struct WorkspacePreferences: View {
             if success, let preferences = model.workspace.preferences {
                 draft = preferences
                 original = preferences
+                checkIfRequested()
             } else {
                 message = model.error
                 model.error = nil

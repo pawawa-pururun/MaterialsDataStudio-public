@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from typing import Any
 
+from materials_data_studio.config import DENSITIES, DENSITY_SETTING, PLOT_THEME_SETTING
 from materials_data_studio.core.settings import create_settings
 from materials_data_studio.core.startup_routing import STARTUP_MODES, STARTUP_SETTING
 from materials_data_studio.integrations.igor import IGOR_EXECUTABLE_SETTING
@@ -11,7 +12,6 @@ from materials_data_studio.plotting.appearance import (
     reset_plot_appearance,
     save_plot_appearance,
 )
-from materials_data_studio.ui.theme import DENSITIES, DENSITY_SETTING, PLOT_THEME_SETTING
 
 THEME_SETTING = "appearance/theme"
 

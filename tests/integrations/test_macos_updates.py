@@ -201,3 +201,94 @@ def test_native_mount_verify_swap_and_restore(monkeypatch, tmp_path, launch_fail
         macos_updates.install(bundle, folder, plan, ["--welcome"])
     assert macos_release.bundle_version(bundle) == (old_version if launch_fails else target_version)
     assert not list(tmp_path.glob(".mds-replacement-*"))
+
+
+@pytest.mark.parametrize("component", ["PySide6/QtCore.abi3.so", "shiboken6", "QtCore.framework", "libqcocoa.dylib", "pyqtgraph"])
+def test_native_bundle_rejects_legacy_components(tmp_path, component):
+    app = tmp_path / macos_release.BUNDLE_NAME
+    worker = fake_bundle(app, "0.17.4")
+    worker.touch()
+    with pytest.raises(ValueError, match="SwiftUI"):
+        macos_release.verify_native_contents(app)
+    plist = app / "Contents/Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    info["CFBundleExecutable"] = "MDSWorkspace"
+    worker.with_name("MDSWorkspace").touch()
+    plist.write_bytes(plistlib.dumps(info))
+    macos_release.verify_native_contents(app)
+    (app / "Contents/Frameworks" / component).mkdir(parents=True)
+    with pytest.raises(ValueError, match="Qt component"):
+        macos_release.verify_native_contents(app)
+
+
+def finish_update(service):
+    assert service.job is not None
+    import concurrent.futures
+    concurrent.futures.wait([service.job], timeout=5)
+    service.act("poll")
+    assert service.job is None
+
+
+def test_workspace_update_requires_consent_and_a_clean_document(monkeypatch):
+    from materials_data_studio import macos_workspace_updates as updates
+
+    monkeypatch.setattr(updates, "__version__", "0.17.5-dev.9")
+    plans = [{"version": "0.17.6", "notes": "Older UI", "size": 4},
+             {"version": "0.17.5-dev.10", "notes": macos_release.NATIVE_MARKER, "size": 4}]
+    monkeypatch.setattr(macos_updates, "check", lambda: {"supported": True, "plans": plans})
+    armed = []
+    monkeypatch.setattr(macos_updates, "arm_restart", lambda *args: armed.append(args))
+    monkeypatch.setattr(macos_updates, "other_instances_running", lambda: False)
+
+    def download(plan, progress):
+        assert plan["version"] == plans[1]["version"]
+        progress(100)
+        return {"ready": True}
+
+    monkeypatch.setattr(macos_updates, "download", download)
+    service = updates.WorkspaceUpdates()
+    try:
+        service.act("check")
+        finish_update(service)
+        assert service.snapshot()["version"] == "0.17.5-dev.10"
+        with pytest.raises(ValueError):
+            service.act("download")
+        service.act("download", confirmed=True)
+        finish_update(service)
+        assert service.status == "ready" and service.progress == 100
+        with pytest.raises(ValueError):
+            service.act("install")
+        with pytest.raises(ValueError, match="Save"):
+            service.act("install", confirmed=True, unsaved=True)
+        assert not armed
+        folder = service.folder
+        assert folder is not None
+        service.act("install", confirmed=True)
+        assert armed == [(plans[1], [], folder)] and service.status == "restarting"
+        folder.rmdir()
+    finally:
+        service.close()
+
+
+def test_workspace_updates_skip_old_and_development_builds(monkeypatch):
+    from materials_data_studio import macos_workspace_updates as updates
+
+    monkeypatch.setattr(updates, "__version__", "0.17.5")
+    plans = [{"version": version, "notes": macos_release.NATIVE_MARKER, "size": 4}
+             for version in ("0.17.6-dev.1", "0.17.5", "0.17.4")]
+    service = updates.WorkspaceUpdates()
+    try:
+        for supported, status in [(True, "current"), (False, "unsupported")]:
+            monkeypatch.setattr(macos_updates, "check", lambda supported=supported: {"supported": supported, "plans": plans})
+            service.act("check")
+            finish_update(service)
+            assert service.status == status and service.plan is None
+
+        def broken():
+            raise OSError("private staging path")
+        monkeypatch.setattr(macos_updates, "check", broken)
+        service.act("check")
+        finish_update(service)
+        assert service.status == "failed" and "private" not in str(service.snapshot())
+    finally:
+        service.close()

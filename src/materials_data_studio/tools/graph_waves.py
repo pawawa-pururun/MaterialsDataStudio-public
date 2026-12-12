@@ -668,3 +668,11 @@ def reorder_traces(graph: PxpGraph, names: list[str]) -> PxpGraph:
         raise ValueError("Reordering must contain every trace exactly once.")
     catalog = {t.name: t for t in graph.traces}
     return replace(graph, traces=tuple(catalog[name] for name in names))
+
+
+def unique_name(base: str, names: list[str]) -> str:
+    candidate, count = base, 1
+    while candidate in names:
+        count += 1
+        candidate = f"{base}_{count}"
+    return candidate

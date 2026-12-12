@@ -42,7 +42,6 @@ jobs:
       UV_PYTHON: '3.12'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
-      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -51,7 +50,7 @@ jobs:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - run: sw_vers && xcodebuild -version && test "$(uname -m)" = arm64
       - run: uv sync --frozen --extra dev
-      - run: uv run --no-sync pytest -q tests/gui/test_macos_workspace.py
+      - run: uv run --no-sync pytest -q tests/gui/test_macos_workspace.py tests/integrations/test_macos_updates.py
       - run: uv run --no-sync python -m scripts.check_macos_workspace
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

@@ -11,27 +11,38 @@ struct AnalysisOptionEditor: View {
 
     var body: some View {
         if let choices = option.choices, let index = option.index {
-            Picker(LocalizedStringKey(option.label), selection: Binding(get: { index }, set: { apply($0) })) {
-                ForEach(Array(choices.enumerated()), id: \.offset) { position, label in
-                    Text(label).tag(position)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(LocalizedStringKey(option.label)).foregroundStyle(.secondary)
+                Picker(LocalizedStringKey(option.label), selection: Binding(get: { index }, set: { apply($0) })) {
+                    ForEach(Array(choices.enumerated()), id: \.offset) { position, label in
+                        Text(label).tag(position)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(choices.indices.contains(index) ? choices[index] : "")
             }
-            .pickerStyle(.menu)
         } else if let enabled = option.enabled {
             Toggle(LocalizedStringKey(option.label), isOn: Binding(get: { enabled }, set: { apply($0) }))
         } else if let current = option.text {
-            TextField(LocalizedStringKey(option.label), text: $text)
-                .onAppear { text = current }
-                .onChange(of: current) { _, value in text = value }
-                .onSubmit { apply(text) }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(LocalizedStringKey(option.label)).foregroundStyle(.secondary)
+                TextField(LocalizedStringKey(option.label), text: $text)
+                    .labelsHidden()
+                    .onAppear { text = current }
+                    .onChange(of: current) { _, value in text = value }
+                    .onSubmit { apply(text) }
+            }
         } else if let value = option.number {
             LabeledContent {
                 TextField(LocalizedStringKey(option.label), text: $number)
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
-                    .frame(maxWidth: 100)
+                    .frame(minWidth: 68, maxWidth: 92)
                     .onAppear { number = String(value) }
+                    .onChange(of: value) { _, next in number = String(next) }
                     .onSubmit {
                         if let next = Double(number), next.isFinite {
                             apply(next)
@@ -40,8 +51,8 @@ struct AnalysisOptionEditor: View {
                         }
                     }
             } label: {
-                Label(LocalizedStringKey(option.label), systemImage: "arrow.left.and.right")
-                    .labelStyle(.titleAndIcon)
+                Text(LocalizedStringKey(option.label))
+                    .fixedSize(horizontal: false, vertical: true)
                     .contentShape(Rectangle())
                     .help("Drag to adjust")
                     .gesture(DragGesture(minimumDistance: 3)

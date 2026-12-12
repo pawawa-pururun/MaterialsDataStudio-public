@@ -20,6 +20,7 @@ struct MaterialsDataStudioApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
     @StateObject private var model = WorkspaceModel()
     @State private var showInspector = true
+    @State private var showSidebar = true
 
     private func openManual(_ name: String) {
         let repository = "https://github.com/pawawa-pururun/MaterialsDataStudio-public"
@@ -155,13 +156,22 @@ struct MaterialsDataStudioApp: App {
         }
     }
 
+    @MainActor
+    private func pollUpdate() async {
+        while !Task.isCancelled && model.workspace.update?.inProgress == true {
+            try? await Task.sleep(for: .milliseconds(450))
+            if !Task.isCancelled { await model.pollUpdate() }
+        }
+    }
+
     var body: some Scene {
         Window("Materials Data Studio", id: "workspace") {
-            WorkspaceView(model: model, showInspector: $showInspector)
+            WorkspaceView(model: model, showInspector: $showInspector, showSidebar: $showSidebar)
                 .frame(minWidth: 820, minHeight: 520)
                 .controlSize(model.interfaceSize)
                 .preferredColorScheme(model.colorScheme)
                 .onOpenURL { model.open($0) }
+                .task(id: model.workspace.update?.inProgress) { await pollUpdate() }
                 .task(id: model.workspace.hasUnsaved) { await autosaveWhileDirty() }
                 .task {
                     delegate.model = model
@@ -184,9 +194,12 @@ struct MaterialsDataStudioApp: App {
         .defaultSize(width: 1260, height: 800)
         .windowToolbarStyle(.unified)
         .commands {
-            SidebarCommands()
+            UpdateCommands(model: model)
             ToolbarCommands()
-            CommandGroup(after: .sidebar) {
+            CommandGroup(replacing: .sidebar) {
+                Button(showSidebar ? "Hide Sidebar" : "Show Sidebar") { showSidebar.toggle() }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                    .disabled(model.workspace.kind == "welcome")
                 Button(showInspector ? "Hide Inspector" : "Show Inspector") { showInspector.toggle() }
                     .keyboardShortcut("i", modifiers: [.control, .command])
                     .disabled(model.workspace.kind == "welcome")
@@ -204,7 +217,7 @@ struct MaterialsDataStudioApp: App {
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(model.workspace.kind == "welcome" || model.busy)
                 Button("Workspaces") { model.run("welcome") }
-                    .disabled(model.workspace.kind == "welcome" || model.busy)
+                    .disabled(model.workspace.kind == "welcome" || model.busy || model.toolIsBusy || model.toolIsOpen)
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo") { model.run("undo") }.keyboardShortcut("z")
@@ -229,10 +242,32 @@ struct MaterialsDataStudioApp: App {
             .preferredColorScheme(model.colorScheme)
             #if DEBUG
             .onChange(of: model.workspace.preferences != nil) { _, ready in
-                if ready && ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"] == "preferences" {
+                let env = ProcessInfo.processInfo.environment
+                if ready && env["MDS_SWIFTUI_TEST_TOOL"] == "preferences" && env["MDS_SWIFTUI_TEST_UPDATE"] != "1" {
+                    captureTestWindow(success: true)
+                }
+            }
+            .onChange(of: model.workspace.update?.status) { _, status in
+                if ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_UPDATE"] == "1", status == "unsupported" {
                     captureTestWindow(success: true)
                 }
             }
             #endif
+    }
+}
+
+
+private struct UpdateCommands: Commands {
+    @Environment(\.openSettings) private var openSettings
+    @ObservedObject var model: WorkspaceModel
+
+    var body: some Commands {
+        CommandGroup(after: .appSettings) {
+            Button("Check for Updates…") {
+                model.requestedUpdateCheck = true
+                openSettings()
+            }
+            .disabled(model.busy || model.toolIsOpen || model.toolIsBusy)
+        }
     }
 }

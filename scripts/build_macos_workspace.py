@@ -41,6 +41,7 @@ def build_macos_workspace(bundle: Path, *, debug: bool = False, identity: str = 
     }
     previous_executable = info.get("CFBundleExecutable")
     info["CFBundleExecutable"] = NATIVE_EXECUTABLE
+    info["LSMinimumSystemVersion"] = "15.0"
     info["CFBundleDevelopmentRegion"] = "en"
     plist.write_bytes(plistlib.dumps(info))
     # PyInstaller signs the original entry point with the bundle's Info.plist.

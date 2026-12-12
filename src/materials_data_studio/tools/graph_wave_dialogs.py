@@ -32,11 +32,11 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from materials_data_studio.tools.graph_cells import edited_wave, parse_wave_value
 from materials_data_studio.tools.graph_waves import (
     MAX_TEXT_COLUMNS,
     column_names,
     import_columns,
-    make_wave,
     parse_text_columns,
     read_text,
     text_column_defaults,
@@ -268,19 +268,7 @@ class WaveTableModel(QAbstractTableModel):
         return super().flags(index) | Qt.ItemFlag.ItemIsEditable
 
     def parse(self, value: str) -> Any:
-        kind = self.wave.data.dtype.kind
-        if kind in "SU":
-            return value
-        if kind == "c":
-            return complex(value)
-        if kind in "biu":
-            number = int(value)
-            if kind != "b" and not np.iinfo(self.wave.data.dtype.str).min <= number <= np.iinfo(self.wave.data.dtype.str).max:
-                raise ValueError("Integer outside wave dtype range.")
-            if kind == "b" and number not in {0, 1}:
-                raise ValueError("Boolean values must be 0 or 1.")
-            return number
-        return float(value) if value.strip() else np.nan
+        return parse_wave_value(self.wave, value)
 
     def setData(self, index: Any, value: Any, role: int = Qt.ItemDataRole.EditRole) -> bool:
         if not index.isValid() or role != Qt.ItemDataRole.EditRole:
@@ -293,17 +281,7 @@ class WaveTableModel(QAbstractTableModel):
         return True
 
     def result(self) -> PxpWave:
-        dtype: Any = self.wave.data.dtype
-        if dtype.kind in "SU":
-            maximum = max([dtype.itemsize // (4 if dtype.kind == "U" else 1),
-                           *(len(str(v)) for v in self.edits.values())])
-            dtype = f"U{maximum}"
-        if self.wave.data.size * np.dtype(dtype).itemsize > 512 * 1024**2:
-            raise ValueError("Edited wave exceeds the 512 MiB memory safety limit")
-        data = np.array(self.wave.data, dtype=dtype, copy=True)
-        for point, value in self.edits.items():
-            data[point] = value
-        return make_wave(self.wave.igor_path, data, self.wave)
+        return edited_wave(self.wave, self.edits)
 
 
 class WaveEditorDialog(QDialog):

@@ -21,16 +21,16 @@ from materials_data_studio.core.analysis_workflows import (
 )
 from materials_data_studio.core.models import Dataset
 from materials_data_studio.core.sample_registry import SAMPLE_FIELDS, apply_registry, parse_registry
+from materials_data_studio.core.workspace_snapshot import clone_dataset
+from materials_data_studio.macos_fields import Task, run_task
 from materials_data_studio.plotting.plot_spec import PlotSpec
-from materials_data_studio.ui.tasks import Task, run_task
-from materials_data_studio.ui.undo_history import clone_dataset
 
 if TYPE_CHECKING:
-    from materials_data_studio.ui.main_window import MainWindow
+    from materials_data_studio.macos_session import AnalysisSession
 
 
 class Workbench:
-    def __init__(self, window: MainWindow) -> None:
+    def __init__(self, window: AnalysisSession) -> None:
         self.window = window
         self.selected = {item.dataset_id for item in self.datasets() if item.visible}
         self.include_stale = False
@@ -53,6 +53,8 @@ class Workbench:
 
     def act(self, action: str, request: dict[str, Any]) -> PlotSpec | None:
         if action == "poll":
+            for task in list(self.jobs):
+                task.poll()
             return None
         if action == "stop":
             for task in self.jobs:
@@ -67,10 +69,10 @@ class Workbench:
         if action == "save_samples":
             registry = parse_registry(request["samples"])
             sample_id = request.get("sample", "").strip() or None
-            self.window.undo_history.checkpoint(force=True)
+            self.window.checkpoint(force=True)
             apply_registry(self.window.state, datasets, registry, sample_id, override=request.get("override") is True)
             self.window.refresh_analysis_modules()
-            self.window.undo_history.checkpoint()
+            self.window.checkpoint()
             return None
         if action == "export":
             write_result_rows(Path(request["path"]), result_rows(datasets, include_stale=self.include_stale))
@@ -98,7 +100,7 @@ class Workbench:
             state = self.window.state
             state.axis_settings.setdefault("analysis_recipes", {})[recipe.get("name", path.stem)] = recipe
             state.modified = True
-            self.window.undo_history.checkpoint()
+            self.window.checkpoint()
         elif not datasets:
             raise ValueError("Select datasets first.")
         elif action == "inspect":
@@ -109,7 +111,7 @@ class Workbench:
             self.preview = None
             preview = action == "preview"
             if not preview:
-                self.window.undo_history.checkpoint(force=True)
+                self.window.checkpoint(force=True)
             for dataset in datasets[:1] if preview else datasets:
                 self.start_job(dataset, recipe, preview=preview)
         return None
@@ -135,7 +137,7 @@ class Workbench:
             if stop.is_set():
                 self.messages.append(f"{dataset.display_name}: Stopped")
             if not self.jobs and not preview:
-                self.window.undo_history.checkpoint()
+                self.window.checkpoint()
 
         task.finished.connect(finished)
 

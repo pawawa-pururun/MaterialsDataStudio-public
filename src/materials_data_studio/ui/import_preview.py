@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 from threading import Event
 
-import numpy as np
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -23,24 +22,9 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.settings import create_settings
+from materials_data_studio.modules.xrd.parser import parse_mapped_xrd_rows as parse_mapped_xrd_rows
 from materials_data_studio.tools.graph_waves import column_names, detect_start, text_rows
 from materials_data_studio.ui.tasks import run_task
-
-
-def parse_mapped_xrd_rows(rows, selected):
-    """Apply the same explicit column roles and units in both frontends."""
-    from materials_data_studio.modules.xrd.parser import _parse_xrd_lines
-
-    if selected["sigma"] in {selected["x"], selected["y"]}:
-        raise ValueError("Sigma must be a separate column or None")
-    lines = ["\t".join(row) for row in rows[selected["start"] - 1:]]
-    result = _parse_xrd_lines(
-        lines, delimiter="\t", x_column=selected["x"], y_column=selected["y"],
-        sigma_column=selected["sigma"], force_two_columns=True,
-    )
-    if selected["axis"] == "radians":
-        result.x = np.rad2deg(result.x)
-    return result
 
 
 class ImportPreview(QDialog):

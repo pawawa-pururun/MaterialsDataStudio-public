@@ -596,3 +596,9 @@ def save_cif_as(document: CifDocument, path: Path) -> None:
     if path.resolve() == document.source_path.resolve():
         raise CifValidationError("Use a new filename; the original CIF is never overwritten.")
     path.write_text(document.edited_text, encoding="utf-8")
+
+
+def cif_editor_tables(document: CifDocument) -> tuple[UnitCell, list[AtomSite], list[str], SpaceGroupInfo]:
+    """Read both editor tabs from the same structural block."""
+    _parsed, block = read_cif_structure(document.edited_text)
+    return (*extract_cif_tables(document, block=block), extract_cif_symmetry(document, block=block))

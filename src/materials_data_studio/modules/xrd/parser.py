@@ -158,3 +158,18 @@ def parse_xrd_rasx(path: Path) -> XrdParseResult:
         y_column=1,
         force_two_columns=True,
     )
+
+
+def parse_mapped_xrd_rows(rows, selected):
+    """Apply the same explicit column roles and units in both frontends."""
+
+    if selected["sigma"] in {selected["x"], selected["y"]}:
+        raise ValueError("Sigma must be a separate column or None")
+    lines = ["\t".join(row) for row in rows[selected["start"] - 1:]]
+    result = _parse_xrd_lines(
+        lines, delimiter="\t", x_column=selected["x"], y_column=selected["y"],
+        sigma_column=selected["sigma"], force_two_columns=True,
+    )
+    if selected["axis"] == "radians":
+        result.x = np.rad2deg(result.x)
+    return result

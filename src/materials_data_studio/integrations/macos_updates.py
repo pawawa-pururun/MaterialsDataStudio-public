@@ -27,6 +27,7 @@ from materials_data_studio.integrations.macos_release import (
     BUNDLE_NAME,
     EXECUTABLE,
     VERSION_PATTERN,
+    bundle_info,
     bundle_update_repository,
     bundle_version,
     dmg_name,
@@ -261,6 +262,14 @@ def mounted_image(image: Path, folder: Path):
 def verify_bundle(bundle: Path, source: Path, version: str) -> None:
     if bundle.is_symlink() or not (bundle / EXECUTABLE).is_file() or bundle_version(bundle) != version:
         raise ValueError("Unexpected macOS update bundle")
+    if bundle_info(source).get("CFBundleExecutable") == "MDSWorkspace" and (
+        bundle_info(bundle).get("CFBundleExecutable") != "MDSWorkspace"
+        or bundle_update_repository(bundle) != bundle_update_repository(source)
+    ):
+        raise ValueError("Unexpected native application or update channel")
+    if bundle_info(source).get("CFBundleExecutable") == "MDSWorkspace":
+        from materials_data_studio.integrations.macos_release import verify_native_contents
+        verify_native_contents(bundle)
     native(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)])
     signature = native(["/usr/bin/codesign", "-d", "--verbose=4", str(source)])
     signer = re.search(r"(?m)^TeamIdentifier=([A-Z0-9]{10})$", signature)

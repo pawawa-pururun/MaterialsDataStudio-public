@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 
 def read_ppms_text(path: Path) -> str:
@@ -28,3 +29,18 @@ def detect_ppms_kind(text: str) -> str:
     if "[header]" in normalized and "[data]" in normalized and first_line:
         return "generic"
     raise ValueError("The file does not contain recognizable PPMS [Header]/[Data] sections.")
+
+
+def _parse_source(file: Any) -> tuple[str, Any]:
+    from materials_data_studio.modules.ppms.generic import parse_generic_ppms_text
+    from materials_data_studio.modules.ppms.heat_capacity_parser import parse_heat_capacity_text
+    from materials_data_studio.modules.ppms.resistivity_parser import parse_resistivity_text
+
+    text = read_ppms_text(file)
+    kind = detect_ppms_kind(text)
+    reader = {
+        "heat_capacity": parse_heat_capacity_text,
+        "resistivity": parse_resistivity_text,
+        "generic": parse_generic_ppms_text,
+    }[kind]
+    return kind, reader(text)
