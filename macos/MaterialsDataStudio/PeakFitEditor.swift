@@ -19,7 +19,10 @@ struct PeakFitEditor: View {
                         ProgressView().controlSize(.small)
                         if fit.canStop { Button("Stop") { model.run("peak_fit_stop") }.disabled(model.busy) }
                     }
-                    Button("Done") { model.run("peak_fit_close") { if $0 { dismiss() } } }
+                    Button("Done") {
+                        if fit.sequenceFit { returnToSequence(apply: false) }
+                        else { model.run("peak_fit_close") { if $0 { dismiss() } } }
+                    }
                         .disabled(fit.busy || model.busy)
                 }
                 .padding(16)
@@ -120,6 +123,11 @@ struct PeakFitEditor: View {
                     .disabled(!fit.backgroundReady || fit.choices["phase"]?.items.isEmpty != false)
                 Button("Undo Fit") { model.run("peak_fit_undo") }.disabled(!fit.canUndo)
             }
+            Menu("Use as Sequential Template…") {
+                Button("Current Parameters") { submit("template", fit: fit) }
+                Button("Fitted Parameters") { submit("template", fit: fit, extra: ["fitted": true]) }
+                    .disabled(!fit.hasResult)
+            }.disabled(fit.sequenceFit || !fit.backgroundReady || fit.choices["phase"]?.items.isEmpty != false)
             DisclosureGroup("Refinement Parameters") {
                 ForEach(fit.parameters.filter { !$0.name.hasPrefix("area_") }) { parameter in
                     parameterEditor(parameter, fit: fit)
@@ -173,6 +181,10 @@ struct PeakFitEditor: View {
                 Divider()
             }
             HStack {
+                if fit.sequenceFit {
+                    Button("Apply to Sequence") { returnToSequence(apply: true) }
+                        .disabled(!fit.hasResult)
+                } else {
                 Menu("Apply to Simulation") {
                     fitOption("Lattice Parameters", "lattice")
                     fitOption("Wavelength", "wavelength")
@@ -182,6 +194,7 @@ struct PeakFitEditor: View {
                     Divider()
                     Button("Apply Values") { model.run("peak_fit_apply", ["options": applied.sorted()]) }
                         .disabled(applied.isEmpty)
+                }
                 }
                 Menu("Export Fit") {
                     ForEach(["png", "pdf", "svg", "tiff"], id: \.self) { ext in
@@ -244,6 +257,15 @@ struct PeakFitEditor: View {
                     else { Text(LocalizedStringKey(item.name)) }
                 }.tag(item.id)
             }
+        }.disabled(fit.sequenceFit && (key == "phase" || key == "dataset"))
+    }
+
+    private func returnToSequence(apply: Bool) {
+        model.run("peak_fit_return", ["apply": apply]) { success in
+            if success {
+                model.reopenSequence = true
+                dismiss()
+            }
         }
     }
 
@@ -285,7 +307,12 @@ struct PeakFitEditor: View {
             }
         }
         request["numeric"] = numeric
-        model.run("peak_fit_\(action)", request)
+        model.run("peak_fit_\(action)", request) { ok in
+            if ok && action == "template" {
+                model.reopenSequence = true
+                dismiss()
+            }
+        }
     }
 
     private func export(_ suffix: String, kind: String) {

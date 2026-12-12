@@ -44,15 +44,19 @@ from PySide6.QtWidgets import (
 from materials_data_studio.core.models import Dataset, PlotStyle
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.sequential import (
+    CELL,
     MODES,
     PARAMETERS,
     Pattern,
     Sequence,
     Strategy,
-    configuration,
     execution_order,
     read_fit,
-    source_checksum,
+)
+from materials_data_studio.modules.xrd.sequential_actions import (
+    export_cell,
+    export_details,
+    preflight,
 )
 from materials_data_studio.modules.xrd.sequential_dialogs import (
     ConditionsDialog,
@@ -562,14 +566,7 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
     def duplicate_sequence(self):
         if self.task or self.queue:
             return
-        saved = self.sequence.state()
-        saved.pop("sequence_id")
-        saved["results"] = {}
-        saved["name"] += " · " + tr("Copy")
-        self.sequence = Sequence.restore(saved)
-        self.sequences.append(self.sequence)
-        self.dirty()
-        self.refresh()
+        self.copy_sequence(tr("Copy"))
 
     def edit_conditions(self):
         if self.task or self.queue:
@@ -690,41 +687,11 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
             self.statusBar().showMessage(tr(str(exc)))
             return
         cancel = Event()
-        def check():
-            from materials_data_studio.core.exceptions import AnalysisError
-            from materials_data_studio.modules.xrd.peak_fitting.optimizer import (
-                correlation_safeguards,
-            )
-            from materials_data_studio.modules.xrd.peak_fitting.reflections import group_reflections
-
-            result = []
-            cache: dict[tuple, tuple] = {}
-            for row, dataset, phase, options in requests:
-                if cancel.is_set():
-                    break
-                try:
-                    config, _ = configuration(dataset, phase, replace(options, background="No background"), row, [], cancel, cache)
-                    groups = group_reflections(config.reflections, fwhm_deg=config.parameters["fwhm"].value,
-                                               grouping_factor=config.grouping_factor, fit_range=config.fit_range,
-                                               excluded_ranges=config.excluded_ranges)
-                    if not groups or not any(stage.enabled for stage in options.stages):
-                        raise ValueError("Enable a stage and include at least one reflection.")
-                    if options.background == "Use existing background" and "background" not in dataset.processed_data:
-                        raise ValueError("This dataset has no compatible saved background.")
-                    for stage in options.stages:
-                        if stage.enabled:
-                            config.parameters = {name: replace(param, refine=name in stage.refine)
-                                                 for name, param in config.parameters.items()}
-                            result.extend(f"{dataset.display_name} · {stage.name}: {warning}"
-                                          for warning in correlation_safeguards(config, len(groups)))
-                except (ValueError, AnalysisError) as exc:
-                    result.append(f"{dataset.display_name}: {exc}")
-            return result
         self.cancel = cancel
         def present(records) -> None:
             QMessageBox.information(self, tr("Preflight check"),
                                     "\n".join(records) if records else tr("All selected patterns passed preflight."))
-        self.task = run_task(self, tr("Preflight check"), check, present, state=self.state, cancelled=cancel)
+        self.task = run_task(self, tr("Preflight check"), lambda: preflight(requests, cancel), present, state=self.state, cancelled=cancel)
         self.task.finished.connect(self.preflight_done)
         self.controls()
 
@@ -827,16 +794,6 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
             self.begin_next()
         else:
             self.run_scope("selected")
-
-    def remove_pattern(self):
-        key = self.selected()
-        self.mark_stale({key})
-        self.sequence.results.pop(key, None)
-        self.sequence.patterns = [row for row in self.sequence.patterns if row.dataset_id != key]
-        if self.sequence.reference_id == key:
-            self.sequence.reference_id = ""
-        self.dirty()
-        self.refresh()
 
     def edit_override(self):
         row = next((r for r in self.sequence.patterns if r.dataset_id == self.selected()), None)
@@ -1127,30 +1084,15 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
                 self.statusBar().showMessage(str(exc))
 
     def export_details(self):
-        from materials_data_studio.modules.xrd.peak_fitting.export import export_fit_data
         path = QFileDialog.getExistingDirectory(self, tr("Export detailed fits…"), "")
         if not path:
             return
         try:
-            for i, (key, record) in enumerate(self.sequence.results.items(), 1):
-                if (fit := read_fit(record)) is not None:
-                    export_fit_data(Path(path) / f"pattern_{i:04d}_{key[:8]}.csv", fit, metadata=[
-                        f"Sequence {self.sequence.name} · {self.sequence.sequence_id}", f"Source {record['checksum']}",
-                        f"Revision {record['revision']} · {record['status']}",
-                    ])
+            export_details(self.sequence, Path(path))
         except OSError as exc:
             self.statusBar().showMessage(str(exc))
 
     def export_cif(self):
-        from materials_data_studio.modules.xrd.cif_backend import (
-            UnitCell,
-            extract_cif_tables,
-            save_cif_as,
-            update_cif_tables,
-        )
-        from materials_data_studio.modules.xrd.peak_fitting.configuration import phase_document
-        from materials_data_studio.modules.xrd.sequential import CELL
-
         self.validate_saved()
         record = self.sequence.results.get(self.selected())
         phase = self.phases.get(str(record.get("phase_id", ""))) if record else None
@@ -1163,10 +1105,7 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
         path, _ = QFileDialog.getSaveFileName(self, tr("Export fitted CIF…"), "", "CIF (*.cif)")
         if path:
             try:
-                document = phase_document(phase)
-                _cell, sites, _warnings = extract_cif_tables(document)
-                update_cif_tables(document, UnitCell(**{key: record["values"][key] for key in CELL}), sites)
-                save_cif_as(document, Path(path))
+                export_cell(record, phase, Path(path))
             except (OSError, ValueError) as exc:
                 self.statusBar().showMessage(str(exc))
 
@@ -1179,40 +1118,7 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
         except ValueError as exc:
             self.statusBar().showMessage(tr(str(exc)))
             return
-        checksum = source_checksum(dataset, phase, options)
-        expected = self.sequence.results.get(row.dataset_id, {}).get("revision")
-        identity = self.sequence.sequence_id
-        def apply(result, settings):
-            if (self.task is not None or self.sequence.sequence_id != identity or row not in self.sequence.patterns or
-                    settings.phase_id != phase.dataset_id or settings.dataset_id != dataset.dataset_id):
-                return False
-            current = self.sequence.results.get(row.dataset_id, {}).get("revision")
-            live = self.datasets.get(row.dataset_id)
-            cif = self.phases.get(phase.dataset_id)
-            effective = self.sequence.effective(row)
-            if live is None or cif is None or effective.phase_id != phase.dataset_id or current != expected or source_checksum(live, cif, effective) != checksum:
-                return False
-            from materials_data_studio.modules.xrd.cif_backend import (
-                extract_cif_symmetry,
-                extract_cif_tables,
-            )
-            from materials_data_studio.modules.xrd.peak_fitting.configuration import phase_document
-            from materials_data_studio.modules.xrd.sequential import assemble_result
-
-            document = phase_document(cif)
-            cell_, _sites, _warnings = extract_cif_tables(document)
-            symmetry = extract_cif_symmetry(document)
-            record = assemble_result(result, options, row, [], set(), 0., checksum, ["Applied from Peak Fitting."],
-                                     initial_cell=cell_, crystal_system=symmetry.crystal_system)
-            record["manual_fit"] = {"fit_range": settings.fit_range, "excluded": settings.excluded_ranges,
-                                    "radiation": settings.radiation, "cycles": settings.le_bail_cycles,
-                                    "weighting": settings.weighting, "loss": settings.loss,
-                                    "parameters": {name: asdict(value) for name, value in settings.parameters.items()}}
-            self.sequence.commit(row.dataset_id, record)
-            self.sync_workbench()
-            self.dirty()
-            self.refresh()
-            return True
+        apply = self.pattern_callback(row, dataset, phase, options)
         self.xrd.open_sequence_pattern(dataset.dataset_id, phase.dataset_id, options, self.selected_result(), apply)
 
     def apply_theme(self, theme):

@@ -217,6 +217,7 @@ struct FitReflectionGroup: Decodable, Identifiable {
 }
 
 struct FitState: Decodable {
+    let sequenceFit: Bool
     let busy: Bool
     let canStop: Bool
     let hasResult: Bool
@@ -255,7 +256,14 @@ struct UtilityConversion: Decodable, Identifiable {
     let error: String?
 }
 
+struct ElementCell: Decodable, Identifiable {
+    let id, row, column: Int
+    let symbol, block: String
+    let values: [Double?]
+}
+
 struct UtilityResult: Decodable {
+    let elements: [ElementCell]?
     let molarMass: Double?
     let radii: [UtilityRadius]?
     let conversions: [UtilityConversion]?

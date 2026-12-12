@@ -198,6 +198,40 @@ class Workspace:
             self.fit = FitWorkspace(widget)
         if self.fit is None:
             raise ValueError("Open Peak Fitting first.")
+        if action == "return":
+            window = self.fit.window
+            if self.fit.busy or window.sequence_apply is None:
+                raise ValueError("Finish the sequence fit first.")
+            if request.get("apply"):
+                if window._result is None or not window.sequence_apply(window._result, window._configuration()):
+                    raise ValueError("The fit or its input changed. Reopen the pattern.")
+                self.analysis.checkpoint()
+            self.fit = None
+            self.fit_plot = None
+            return self.snapshot()
+        if action == "template":
+            from materials_data_studio.modules.xrd.sequential import Pattern, Sequence
+            from materials_data_studio.modules.xrd.sequential_actions import template_strategy
+
+            if self.fit.busy:
+                raise ValueError("Wait for peak fitting to finish.")
+            self.fit.set_fields(request)
+            window = self.fit.window
+            config = window._configuration()
+            result = window._result if request.get("fitted") else None
+            options = template_strategy(config, result, (window.arpls_smoothness.value(), window.arpls_ratio.value(),
+                                                         window.arpls_iterations.value()))
+            self.fit.save()
+            saved = window.xrd.sequence_state()
+            sequence = Sequence(name=request.get("name", "").strip() or "Peak Fitting", strategy=options,
+                                patterns=[Pattern(config.dataset_id)], reference_id=config.dataset_id)
+            window.xrd.restore_sequence_state({"active": sequence.sequence_id,
+                "sequences": [*saved.get("sequences", []), sequence.state()]})
+            self.analysis.state.modified = True
+            self.analysis.checkpoint()
+            self.fit = None
+            self.fit_plot = None
+            return self.snapshot()
         if action == "close":
             if self.fit.busy:
                 raise ValueError("Wait for the current calculation before closing Peak Fitting.")
@@ -205,7 +239,7 @@ class Workspace:
             self.fit = None
             self.fit_plot = None
             return self.snapshot()
-        if action != "open":
+        if action not in {"open", "initial"}:
             self.fit.act(action, request)
         fit = self.fit.snapshot()
         if self.fit.pending_checkpoint and not fit["busy"]:
@@ -1017,6 +1051,26 @@ class Workspace:
             widget = self.analysis.active_widget()
             if not isinstance(widget, Diffraction):
                 raise ValueError("Select XRD first.")
+            if action == "sequence_inspect" and self.sequence is not None:
+                from dataclasses import asdict
+
+                from materials_data_studio.modules.xrd.sequential import Pattern
+
+                seq = self.sequence.sequence
+                target, key = request["target"], request["id"]
+                pattern = next((r for r in seq.patterns if r.dataset_id == key), Pattern(key))
+                options = (seq.effective(pattern) if target == "pattern" else
+                           seq.effective(Pattern("", segment=key)) if target == "segment" else seq.strategy)
+                return {**self.snapshot(include_preview=False), "sequence": {**self.sequence.snapshot(), "editing": asdict(options)}}
+            if action == "sequence_fit" and self.sequence is not None:
+                if self.sequence.task or self.sequence.queue:
+                    raise ValueError("Stop the sequence first.")
+                adapter = FitWorkspace(widget)
+                adapter.from_sequence(self.sequence, request["id"])
+                self.analysis.checkpoint()
+                self.fit = adapter
+                self.sequence = None
+                return self.fit_action("initial", request)
             if action == "sequence_graph" and self.sequence is not None:
                 document = self.sequence.graph(request)
                 self.analysis.checkpoint()

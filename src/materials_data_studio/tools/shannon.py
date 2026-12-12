@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -70,3 +71,31 @@ def shannon_radii_for_element(symbol: str) -> list[ShannonRadius]:
             row.spin,
         ),
     )
+
+
+def element_values(element):
+    from pymatgen.analysis.molecule_structure_comparator import CovalentRadius
+
+    values = (element.atomic_radius, CovalentRadius.radius.get(element.symbol), element.data.get("X"))
+    return tuple(float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+                 for value in values)
+
+def element_position(element):
+    atomic_number = element.Z
+    if 57 <= atomic_number <= 71:
+        row, column = 8, atomic_number - 54
+    elif 89 <= atomic_number <= 103:
+        row, column = 9, atomic_number - 86
+    else:
+        group = element.group
+        if group is None:
+            raise ValueError("Unknown element group.")
+        row, column = int(element.row), int(group)
+    block = (
+        "f"
+        if 57 <= atomic_number <= 71 or 89 <= atomic_number <= 103
+        else "s"
+        if atomic_number == 2
+        else str(element.block)
+    )
+    return row, column, block

@@ -1,6 +1,6 @@
 """SwiftUI bindings for the shared sequential refinement workflow."""
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from math import isfinite
 from pathlib import Path
 from threading import Event
@@ -10,11 +10,23 @@ from materials_data_studio.macos_analysis import Diffraction
 from materials_data_studio.macos_fields import Task
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.sequential import (
+    BACKGROUNDS,
+    FAILURES,
     MODES,
+    PARAMETERS,
+    POLICIES,
     PRESETS,
     Pattern,
     Sequence,
     apply_preset,
+    condition_from_filename,
+    execution_order,
+)
+from materials_data_studio.modules.xrd.sequential_actions import (
+    export_cell,
+    export_details,
+    preflight,
+    validated_strategy,
 )
 from materials_data_studio.modules.xrd.sequential_results import (
     MAP_AXES,
@@ -132,6 +144,49 @@ class SequenceWorkspace(SequentialWorkflow):
             self.mark_stale()
         self.dirty()
 
+    def start_preflight(self):
+        requests = [(row, *self.inputs(row)) for row in execution_order(self.sequence)]
+        if not requests:
+            raise ValueError("Enable at least one pattern.")
+        cancel = self.cancel = Event()
+        self.status = "Checking patterns…"
+
+        def accept(records):
+            self.status = "\n".join(records) or "All selected patterns passed preflight."
+
+        def done():
+            self.task = None
+            if cancel.is_set():
+                self.status = "Cancelled"
+
+        self.task = Task(lambda: preflight(requests, cancel), accept, cancelled=cancel, on_error=self.message)
+        self.task.finished.connect(done)
+
+    def edit_strategy(self, request):
+        seq = self.sequence
+        target = request["target"]
+        options = validated_strategy(request["strategy"])
+        if options.phase_id not in self.phases:
+            raise ValueError("Choose a CIF phase.")
+        if target == "sequence":
+            seq.strategy = options
+            self.mark_stale()
+        elif target == "segment":
+            name = request["id"]
+            keys = {row.dataset_id for row in seq.patterns if row.segment == name}
+            if not name or not keys:
+                raise ValueError("Assign the segment to at least one pattern.")
+            seq.segments[name] = asdict(options)
+            self.mark_stale(keys)
+        elif target == "pattern":
+            row = next(row for row in seq.patterns if row.dataset_id == request["id"])
+            row.overrides = asdict(options)
+            row.phase_id = options.phase_id
+            self.mark_stale({row.dataset_id})
+        else:
+            raise ValueError("Unknown strategy scope.")
+        self.dirty()
+
     def act(self, action: str, request: dict[str, Any]):
         seq = self.sequence
         if action == "poll":
@@ -148,6 +203,53 @@ class SequenceWorkspace(SequentialWorkflow):
             self.pause()
         elif self.task or self.queue:
             raise ValueError("Stop refinement first.")
+        elif action == "strategy":
+            self.edit_strategy(request)
+        elif action == "duplicate":
+            self.copy_sequence("Copy")
+        elif action == "details":
+            export_details(seq, Path(request["path"]))
+        elif action == "cif":
+            self.validate_saved()
+            record = seq.results[request["id"]]
+            export_cell(record, self.phases.get(str(record.get("phase_id") or "")), request["path"])
+        elif action == "infer":
+            rows = []
+            for pattern in seq.patterns:
+                dataset = self.datasets.get(pattern.dataset_id)
+                if not dataset:
+                    rows.append(pattern)
+                    continue
+                value, branch = condition_from_filename(dataset.source_filename or dataset.display_name,
+                    request.get("expression") or None, float(request.get("factor") or 1),
+                    prefix=request.get("prefix", ""), suffix=request.get("suffix", ""))
+                rows.append(replace(pattern, condition=value, branch=branch or pattern.branch) if value is not None else pattern)
+            self.apply_conditions(rows, seq.variable, seq.unit)
+        elif action == "bulk":
+            rows = {row.dataset_id: row for row in seq.patterns}
+            for key in self.datasets:
+                rows[key] = replace(rows.get(key, Pattern(key)), enabled=request["enabled"])
+            self.apply_conditions(list(rows.values()), seq.variable, seq.unit)
+        elif action in {"remove", "move", "from", "inherit"}:
+            key = request["id"]
+            self.select_key(key)
+            index = next(i for i, row in enumerate(seq.patterns) if row.dataset_id == key)
+            if action == "remove":
+                self.remove_pattern()
+                self.sync_workbench()
+            elif action == "from":
+                self.run_scope("from")
+            elif action == "inherit":
+                seq.patterns[index].overrides = {}
+                seq.patterns[index].phase_id = ""
+                self.mark_stale({key})
+                self.dirty()
+            else:
+                dest = index + request["direction"]
+                if 0 <= dest < len(seq.patterns):
+                    rows = list(seq.patterns)
+                    rows.insert(dest, rows.pop(index))
+                    self.apply_conditions(rows, seq.variable, seq.unit)
         elif action in self.choices():
             self.choose(action, request["index"])
         elif action == "new":
@@ -172,10 +274,12 @@ class SequenceWorkspace(SequentialWorkflow):
             condition = float(request["condition"]) if request.get("condition") else None
             if condition is not None and not isfinite(condition):
                 raise ValueError("Invalid condition.")
-            rows[index] = replace(rows[index], enabled=request["enabled"], condition=condition)
+            rows[index] = replace(rows[index], enabled=request["enabled"], condition=condition,
+                                  branch=request.get("branch", rows[index].branch),
+                                  segment=request.get("segment", rows[index].segment))
             self.apply_conditions(rows, seq.variable, seq.unit)
-        elif action == "run":
-            limits = None
+        elif action in {"run", "preflight"}:
+            limits = seq.strategy.fit_range if "minimum" not in request else None
             if request.get("minimum") or request.get("maximum"):
                 limits = float(request["minimum"]), float(request["maximum"])
             if limits != seq.strategy.fit_range:
@@ -188,7 +292,10 @@ class SequenceWorkspace(SequentialWorkflow):
                     raise
                 self.mark_stale()
                 self.dirty()
-            self.run()
+            if action == "preflight":
+                self.start_preflight()
+            else:
+                self.run()
         elif action == "export":
             csv_summary(Path(request["path"]), series_rows(seq, self.datasets))
         elif action in {"Accepted", "Rejected", "Skipped", "retry", "reference"}:
@@ -256,6 +363,8 @@ class SequenceWorkspace(SequentialWorkflow):
                     warnings="\n".join(result.get("warnings", [])),
                     fitted=bool(result.get("fit")),
                     reference=key == seq.reference_id,
+                    branch=row.branch, segment=row.segment, member=key in patterns,
+                    log="\n".join(result.get("log", [])),
                 )
             )
         choices = {
@@ -265,6 +374,9 @@ class SequenceWorkspace(SequentialWorkflow):
         choices["phase"]["items"] = [item.display_name for item in self.phases.values()]
         choices["sequences_box"]["items"] = [item.name for item in self.sequences]
         return dict(
+            strategy=asdict(seq.strategy), phases={k:v.display_name for k,v in self.phases.items()},
+            parameters=PARAMETERS, policies=POLICIES, backgrounds=BACKGROUNDS, failures=FAILURES,
+            segments=list(dict.fromkeys(row.segment for row in seq.patterns if row.segment)),
             name=seq.name,
             metrics=TREND_METRICS,
             axes=MAP_AXES,

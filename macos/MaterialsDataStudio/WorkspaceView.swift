@@ -136,8 +136,15 @@ struct WorkspaceView: View {
                 }
             }
             .sheet(isPresented: $showPhaseSearch) { PhaseSearchEditor(model: model).interactiveDismissDisabled() }
-            .sheet(isPresented: $showPeakFit) { PeakFitEditor(model: model).interactiveDismissDisabled() }
-            .sheet(isPresented: $showSequence) { SequenceEditor(model: model).interactiveDismissDisabled() }
+            .sheet(isPresented: $showPeakFit, onDismiss: {
+                if model.reopenSequence {
+                    model.reopenSequence = false
+                    model.run("sequence_open")
+                }
+            }) { PeakFitEditor(model: model).interactiveDismissDisabled() }
+            .sheet(isPresented: $showSequence, onDismiss: {
+                if model.workspace.fit != nil { showPeakFit = true }
+            }) { SequenceEditor(model: model).interactiveDismissDisabled() }
             .sheet(item: $utility) { kind in UtilityEditor(kind: kind, model: model) }
             .sheet(isPresented: $showWorkbench) { WorkbenchEditor(model: model).interactiveDismissDisabled() }
             .sheet(isPresented: $showRecovery) { RecoveryEditor(model: model).interactiveDismissDisabled() }
@@ -155,7 +162,7 @@ struct WorkspaceView: View {
     private var trackedLayout: some View {
         selectionTracking
             .onChange(of: state.phase != nil) { _, opened in showPhaseSearch = opened }
-            .onChange(of: state.fit != nil) { _, opened in showPeakFit = opened }
+            .onChange(of: state.fit != nil) { _, opened in if state.fit?.sequenceFit != true { showPeakFit = opened } }
             .onChange(of: state.sequence != nil) { _, opened in showSequence = opened }
             .onChange(of: state.cifStructure != nil) { _, opened in showCif = opened }
             .onChange(of: state.workbench != nil) { _, opened in showWorkbench = opened }

@@ -321,7 +321,11 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(tmp_path, monkey
     data = tmp_path / "fit.csv"
     workspace.dispatch({"command": "peak_fit_data", "path": str(data)})
     assert data.is_file() and all(file.is_file() for file in adapter.window.fit_data_companions(data))
-    workspace.dispatch({"command": "peak_fit_close"})
+    workspace.dispatch({"command": "peak_fit_template", "fitted": True, "name": "From fitted values"})
+    seq = workspace.dispatch({"command": "sequence_open"})["sequence"]
+    assert seq["name"] == "From fitted values" and seq["rows"][0]["reference"]
+    assert seq["strategy"]["values"]["wavelength"] == fit.parameters["wavelength"].value
+    workspace.dispatch({"command": "sequence_close"})
 
 
 def test_native_cif_editor_keeps_original_and_uses_exact_simulation(tmp_path, monkeypatch):
@@ -409,6 +413,10 @@ def test_native_mpms_worker_returns_curie_weiss_result(tmp_path, monkeypatch):
 
 def test_native_desktop_utilities_reuse_the_shared_services(tmp_path):
     workspace = Workspace()
+    elements = workspace.dispatch({"command": "utility_elements"})["utility"]["elements"]
+    assert len(elements) == len({(e["row"], e["column"]) for e in elements}) == 118
+    assert elements[25]["symbol"] == "Fe" and elements[25]["values"][2] == pytest.approx(1.83)
+
     element = Element.from_Z(26).symbol
     utility = workspace.dispatch({"command": "utility_molar", "formula": element})["utility"]
     assert utility["molarMass"] == calculate_molar_mass(element)
@@ -500,7 +508,24 @@ def test_native_sequence_uses_shared_controller(tmp_path, monkeypatch):
     initial = send("open")
     key = initial["rows"][0]["id"]
     assert send("labels", name="Heating", variable="Temperature", unit="K")["variable"] == "Temperature"
-    send("pattern", id=key, enabled=True, condition="2.5")
+    send("pattern", id=key, enabled=True, condition="2.5", branch="Heating", segment="First")
+    state = send("inspect", target="segment", id="First")
+    assert state["segments"] == ["First"]
+    strategy = state["editing"]
+    with pytest.raises(ValueError):
+        send("strategy", target="sequence", strategy=strategy | {"stages": []})
+    send("strategy", target="segment", id="First", strategy=strategy | {"max_rwp": 0.33})
+    assert send("inspect", target="pattern", id=key)["editing"]["max_rwp"] == 0.33
+    send("strategy", target="pattern", id=key, strategy=strategy)
+    send("inherit", id=key)
+    assert send("preflight", minimum="16", maximum="50")["busy"]
+    wait_until(lambda: not send("poll")["busy"], timeout=30000)
+    assert send("poll")["message"]
+    send("duplicate")
+    send("bulk", enabled=False)
+    assert not send("poll")["rows"][0]["enabled"]
+    send("remove", id=key)
+    send("sequences_box", index=0)
     with pytest.raises(ValueError):
         send("run", minimum="50", maximum="10")
     send("run", minimum="16", maximum="50")
@@ -510,9 +535,18 @@ def test_native_sequence_uses_shared_controller(tmp_path, monkeypatch):
     assert state["limits"] == (16, 50)
     assert base64.b64decode(send("preview", id=key)["preview"]).startswith(b"\x89PNG")
     assert send("reference", id=key)["rows"][0]["reference"]
+    manual = workspace.dispatch({"command": "sequence_fit", "id": key})["fit"]
+    assert manual["hasResult"] and manual["sequenceFit"]
+    workspace.dispatch({"command": "peak_fit_return", "apply": True})
+    assert send("open")["rows"][0]["fitted"]
     output = tmp_path / "summary.csv"
     send("export", path=str(output))
     assert "Rwp" in output.read_text(encoding="utf-8-sig")
+    send("details", path=str(tmp_path))
+    assert list(tmp_path.glob("pattern_*.csv"))
+    send("Accepted", id=key)
+    send("cif", id=key, path=str(tmp_path / "refined.cif"))
+    assert (tmp_path / "refined.cif").is_file()
 
     workspace.dispatch({"command": "sequence_close"})
     path = tmp_path / "sequence.mdss"

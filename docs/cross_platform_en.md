@@ -129,3 +129,24 @@ choose its color and opacity, then click **Apply**.
    trend or diffraction map. Enter HKL groups such as `1 1 0; 2 0 0` to overlay
    reflections. Turn off acquisition order to use measured conditions.
 5. Choose **Done** and save the analysis session to keep the sequence and fits.
+
+#### Refinement settings and fit review
+
+In **Sequential Le Bail**, open **Sequence Actions → Edit Strategy** to set
+parameter bounds, initial values, background, stage order and quality thresholds.
+Use **Preflight Check** before a run to check the selected patterns and CIF.
+A check does not replace a fit. Use the menu on a row to assign a branch and
+segment, then choose **Sequence Actions → Phase Segments** to set a different
+CIF and strategy for that segment. A pattern override takes precedence over
+its segment. **Clear Overrides** restores inheritance.
+
+In **Peak Fitting**, choose **Use as Sequential Template** and select the
+current or fitted parameters. To revise one pattern, choose **Open in Peak
+Fitting** on its row and use **Apply to Sequence** to return the fit. **Done**
+returns without applying the changes. Review the fit log before accepting a
+result. Accepted results can be exported as fitted CIFs. **Export Detailed
+Fits** writes the fit data and companion files to the selected folder.
+
+In **Shannon Radii**, use **Color by** to compare atomic radius, covalent radius
+or Pauling electronegativity. Gray indicates missing data. Select an element
+to see the available ionic radii by coordination and oxidation state.

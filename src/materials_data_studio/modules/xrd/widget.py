@@ -2052,21 +2052,9 @@ class XrdWidget(QWidget, XrdWorkflow):
         return self._sequence_window
 
     def open_sequence_template(self, configuration, result, background):
-        from materials_data_studio.modules.xrd.sequential import PARAMETERS, Stage, Strategy
+        from materials_data_studio.modules.xrd.sequential_actions import template_strategy
 
-        parameters = {key: configuration.parameters[key] for key in PARAMETERS if key in configuration.parameters}
-        seeds = result.parameters if result is not None else parameters
-        options = Strategy(
-            preset="Custom", phase_id=configuration.phase_id, radiation=configuration.radiation,
-            wavelength=seeds["wavelength"].value, alpha2_ratio=configuration.alpha2_ratio,
-            peak_grouping=configuration.grouping_factor, fit_range=configuration.fit_range,
-            excluded=configuration.excluded_ranges, weighting=configuration.weighting, loss=configuration.loss,
-            values={name: seeds.get(name, parameter).value for name, parameter in parameters.items()},
-            bounds={name: (parameter.lower, parameter.upper) for name, parameter in parameters.items()},
-            smoothness=background[0], background_ratio=background[1], background_iterations=background[2],
-            stages=[Stage("From Peak Fitting", tuple(name for name, parameter in parameters.items() if parameter.refine),
-                          configuration.le_bail_cycles)],
-        )
+        options = template_strategy(configuration, result, background)
         self.open_sequence().new_from_template(options, configuration.dataset_id)
 
     def open_sequence_pattern(self, dataset_id, phase_id, options, result, apply):

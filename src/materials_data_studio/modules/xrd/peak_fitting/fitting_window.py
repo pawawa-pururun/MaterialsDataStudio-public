@@ -47,7 +47,6 @@ from materials_data_studio.core.workers import Worker
 from materials_data_studio.modules.xrd.peak_fitting.export import (
     export_fit_figure,
     result_from_state,
-    result_to_state,
 )
 from materials_data_studio.modules.xrd.peak_fitting.models import (
     FitConfiguration,
@@ -1274,14 +1273,8 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
 
     def open_sequence_input(self, dataset_id, phase_id, options, result, apply) -> None:
         self.sequence_apply = apply
-        self.restore_state({
-            "selected_dataset_id": dataset_id, "selected_phase_id": phase_id,
-            "fit_range": list(options.fit_range) if options.fit_range else None, "excluded_ranges": options.excluded,
-            "intensity_mode": "independent", "grouping_factor": options.peak_grouping, "radiation": options.radiation,
-            "alpha2_ratio": options.alpha2_ratio, "weighting": options.weighting, "loss": options.loss,
-            "le_bail_cycles": next((stage.cycles for stage in reversed(options.stages) if stage.enabled), 20),
-            "last_result": result_to_state(result) if result is not None else None,
-        })
+        from materials_data_studio.modules.xrd.sequential_actions import pattern_settings
+        self.restore_state(pattern_settings(dataset_id, phase_id, options, result))
         self.arpls_smoothness.setValue(options.smoothness)
         self.arpls_ratio.setValue(options.background_ratio)
         self.arpls_iterations.setValue(options.background_iterations)
@@ -1295,15 +1288,8 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
             self.steps.setCurrentIndex(1)
             self.run_button.setEnabled(True)
         else:
-            parameters = self._initial_parameters()
-            for name, parameter in parameters.items():
-                if name in options.values:
-                    parameter.value = options.values[name]
-                if name in options.bounds:
-                    parameter.lower, parameter.upper = options.bounds[name]
-                parameter.refine = any(stage.enabled and name in stage.refine for stage in options.stages)
-            if options.wavelength is not None and "wavelength" in parameters:
-                parameters["wavelength"].value = options.wavelength
+            from materials_data_studio.modules.xrd.sequential_actions import pattern_parameters
+            parameters = pattern_parameters(self._initial_parameters(), options)
             self._rebuild_parameters(parameters)
         self._refresh_plots()
 

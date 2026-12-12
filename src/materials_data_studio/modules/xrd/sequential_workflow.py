@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from threading import Event
 from typing import Any
 from uuid import uuid4
@@ -329,3 +329,62 @@ class SequentialWorkflow:
         self.sync_workbench()
         self.dirty()
         self.refresh()
+
+    def remove_pattern(self: Any):
+        key = self.selected()
+        self.mark_stale({key})
+        self.sequence.results.pop(key, None)
+        self.sequence.patterns = [row for row in self.sequence.patterns if row.dataset_id != key]
+        if self.sequence.reference_id == key:
+            self.sequence.reference_id = ""
+        self.dirty()
+        self.refresh()
+
+    def copy_sequence(self: Any, suffix):
+        from materials_data_studio.modules.xrd.sequential import Sequence
+
+        saved = self.sequence.state()
+        saved.pop("sequence_id")
+        saved["results"] = {}
+        saved["name"] += " · " + suffix
+        self.sequence = Sequence.restore(saved)
+        self.sequences.append(self.sequence)
+        self.dirty()
+        self.refresh()
+
+    def pattern_callback(self: Any, row, dataset, phase, options):
+        checksum = source_checksum(dataset, phase, options)
+        expected = self.sequence.results.get(row.dataset_id, {}).get("revision")
+        identity = self.sequence.sequence_id
+        def apply(result, settings):
+            if (self.task is not None or self.sequence.sequence_id != identity or row not in self.sequence.patterns or
+                    settings.phase_id != phase.dataset_id or settings.dataset_id != dataset.dataset_id):
+                return False
+            current = self.sequence.results.get(row.dataset_id, {}).get("revision")
+            live = self.datasets.get(row.dataset_id)
+            cif = self.phases.get(phase.dataset_id)
+            effective = self.sequence.effective(row)
+            if live is None or cif is None or effective.phase_id != phase.dataset_id or current != expected or source_checksum(live, cif, effective) != checksum:
+                return False
+            from materials_data_studio.modules.xrd.cif_backend import (
+                extract_cif_symmetry,
+                extract_cif_tables,
+            )
+            from materials_data_studio.modules.xrd.peak_fitting.configuration import phase_document
+            from materials_data_studio.modules.xrd.sequential import assemble_result
+
+            document = phase_document(cif)
+            cell_, _sites, _warnings = extract_cif_tables(document)
+            symmetry = extract_cif_symmetry(document)
+            record = assemble_result(result, options, row, [], set(), 0., checksum, ["Applied from Peak Fitting."],
+                                     initial_cell=cell_, crystal_system=symmetry.crystal_system)
+            record["manual_fit"] = {"fit_range": settings.fit_range, "excluded": settings.excluded_ranges,
+                                    "radiation": settings.radiation, "cycles": settings.le_bail_cycles,
+                                    "weighting": settings.weighting, "loss": settings.loss,
+                                    "parameters": {name: asdict(value) for name, value in settings.parameters.items()}}
+            self.sequence.commit(row.dataset_id, record)
+            self.sync_workbench()
+            self.dirty()
+            self.refresh()
+            return True
+        return apply

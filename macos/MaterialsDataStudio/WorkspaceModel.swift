@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class WorkspaceModel: ObservableObject {
+    var reopenSequence = false
     @Published var workspace = WorkspaceState()
     @Published var preview: NSImage?
     @Published var phasePreview: NSImage?

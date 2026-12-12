@@ -8,8 +8,13 @@ struct RefinementState: Decodable {
     }
     struct Pattern: Decodable, Identifiable {
         let id, name, condition, status, rwp, warnings: String
-        let enabled, fitted, reference: Bool
+        let enabled, fitted, reference, member: Bool
+        let branch, segment, log: String
     }
+    let editing: RefinementOptions?
+    let strategy: RefinementOptions
+    let phases: [String: String]
+    let parameters, policies, backgrounds, failures, segments: [String]
     let choices: [String: Choice]
     let rows: [Pattern]
     let metrics, axes: [String]
@@ -21,6 +26,15 @@ struct RefinementState: Decodable {
 
 struct SequenceEditor: View {
     @ObservedObject var model: WorkspaceModel
+    @State private var strategyDraft: StrategyDraft?
+    @State private var assignment: RefinementState.Pattern?
+    @State private var branch = ""
+    @State private var segment = ""
+    @State private var infer = false
+    @State private var prefix = ""
+    @State private var suffix = ""
+    @State private var expression = ""
+    @State private var factor = "1"
     @State private var minimum = ""
     @State private var maximum = ""
     @State private var conditions: [String: String] = [:]
@@ -56,7 +70,10 @@ struct SequenceEditor: View {
                             .frame(minWidth: 170, idealWidth: 320)
                     }
                 }
-                Text(state.message).foregroundStyle(.secondary).textSelection(.enabled)
+                if !state.message.isEmpty {
+                    ScrollView { Text(state.message).foregroundStyle(.secondary).textSelection(.enabled) }
+                        .frame(maxHeight: 75)
+                }
                 HStack {
                     Button("Export CSV…") { exportCSV() }.disabled(state.busy)
                     Button("Graph Editor…") { showGraph = true }
@@ -80,6 +97,15 @@ struct SequenceEditor: View {
                 minimum = state.limits?.first.map { String($0) } ?? ""
                 maximum = state.limits?.last.map { String($0) } ?? ""
                 conditions = [:]
+            }
+            .sheet(item: $strategyDraft) { draft in
+                RefinementOptionsEditor(model: model, state: state, draft: draft)
+            }
+            .sheet(item: $assignment) { row in assignmentEditor(row) }
+            .sheet(isPresented: $infer) { conditionEditor }
+            .onChange(of: state.limits) { _, limits in
+                minimum = limits?.first.map { String($0) } ?? ""
+                maximum = limits?.last.map { String($0) } ?? ""
             }
             .onChange(of: state.preview) { _, data in
                 preview = data.flatMap { NSImage(data: $0) }
@@ -134,6 +160,9 @@ struct SequenceEditor: View {
         }.disabled(state.busy || model.busy)
         HStack {
             Text("Patterns").font(.headline)
+            sequenceActions(state)
+            Button("Preflight Check") { model.run("sequence_preflight", ["minimum": minimum, "maximum": maximum]) }
+                .disabled(state.busy || model.busy || !canRun(state))
             Spacer()
             Button {
                 name = state.name
@@ -189,6 +218,23 @@ struct SequenceEditor: View {
                 Text(LocalizedStringKey(row.status)).frame(minWidth: 85)
                 Text(row.rwp.isEmpty ? "—" : "Rwp " + row.rwp).monospacedDigit().frame(width: 112)
                 Menu {
+                    Button("Branch and Segment…") {
+                        branch = row.branch
+                        segment = row.segment
+                        assignment = row
+                    }
+                    if row.member {
+                        Button("Pattern Overrides…") { inspect("pattern", row.id) }
+                        Button("Clear Overrides") { model.run("sequence_inherit", ["id": row.id]) }
+                        Button("Move Up") { model.run("sequence_move", ["id": row.id, "direction": -1]) }
+                        Button("Move Down") { model.run("sequence_move", ["id": row.id, "direction": 1]) }
+                        Button("Run from Selected") { model.run("sequence_from", ["id": row.id]) }.disabled(!row.enabled)
+                        Button("Remove from Sequence") { model.run("sequence_remove", ["id": row.id]) }
+                    }
+                    Divider()
+                    Button("Export Fitted CIF…") { exportCIF(row.id) }.disabled(row.status != "Accepted")
+                    Button("Open in Peak Fitting…") { model.run("sequence_fit", ["id": row.id]) }
+                        .disabled(!row.member)
                     Button("Show Fit") { model.run("sequence_preview", ["id": row.id]) }.disabled(!row.fitted)
                     Button("Edit Fit in Graph Editor") {
                         transfer(["kind": "pattern", "id": row.id])
@@ -199,10 +245,86 @@ struct SequenceEditor: View {
                     Button("Skip") { model.run("sequence_Skipped", ["id": row.id]) }
                     Button("Retry") { model.run("sequence_retry", ["id": row.id]) }
                 } label: { Image(systemName: "ellipsis.circle") }
-                .fixedSize().disabled(!row.enabled)
+                .fixedSize().accessibilityLabel("Pattern Actions")
+            }
+            if !row.branch.isEmpty || !row.segment.isEmpty {
+                Text([row.branch, row.segment].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
+            }
+            if !row.log.isEmpty {
+                DisclosureGroup("Fit Log") { Text(row.log).font(.caption).textSelection(.enabled) }
             }
             if !row.warnings.isEmpty { Text(row.warnings).font(.callout).foregroundStyle(.secondary) }
         }.padding(.vertical, 4)
+    }
+
+    private func inspect(_ target: String, _ key: String) {
+        model.run("sequence_inspect", ["target": target, "id": key]) { success in
+            if success, let options = model.workspace.sequence?.editing {
+                strategyDraft = StrategyDraft(target: target, key: key, options: options)
+            }
+        }
+    }
+
+    private func sequenceActions(_ state: RefinementState) -> some View {
+        Menu("Sequence Actions") {
+            Button("Edit Strategy…") { inspect("sequence", "") }
+            Menu("Phase Segments") {
+                ForEach(state.segments, id: \.self) { name in Button(name) { inspect("segment", name) } }
+            }.disabled(state.segments.isEmpty)
+            Button("Duplicate Sequence") { model.run("sequence_duplicate") }
+            Divider()
+            Button("Enable All") { model.run("sequence_bulk", ["enabled": true]) }
+            Button("Disable All") { model.run("sequence_bulk", ["enabled": false]) }
+            Button("Conditions from Filenames…") { infer = true }
+            Button("Export Detailed Fits…") {
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = false
+                panel.canChooseDirectories = true
+                if panel.runModal() == .OK, let path = panel.url?.path {
+                    model.run("sequence_details", ["path": path])
+                }
+            }
+        }.fixedSize().disabled(state.busy || model.busy)
+    }
+
+    private func assignmentEditor(_ row: RefinementState.Pattern) -> some View {
+        Form {
+            Text(row.name).font(.headline)
+            TextField("Branch", text: $branch)
+            TextField("Segment", text: $segment)
+            HStack {
+                Button("Cancel") { assignment = nil }
+                Button("Apply") {
+                    let request: [String: Any] = ["id": row.id, "enabled": row.enabled,
+                        "condition": row.condition, "branch": branch, "segment": segment]
+                    model.run("sequence_pattern", request) { if $0 { assignment = nil } }
+                }.keyboardShortcut(.defaultAction)
+            }
+        }.padding().frame(width: 380)
+    }
+
+    private var conditionEditor: some View {
+        Form {
+            TextField("Prefix", text: $prefix)
+            TextField("Suffix", text: $suffix)
+            TextField("Regular expression", text: $expression)
+            TextField("Scale factor", text: $factor)
+            HStack {
+                Button("Cancel") { infer = false }
+                Button("Apply") {
+                    infer = false
+                    model.run("sequence_infer", ["prefix": prefix, "suffix": suffix, "expression": expression, "factor": factor])
+                }.keyboardShortcut(.defaultAction)
+            }
+        }.padding().frame(width: 420)
+    }
+
+    private func exportCIF(_ id: String) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "refined.cif"
+        if panel.runModal() == .OK, let path = panel.url?.path {
+            model.run("sequence_cif", ["id": id, "path": path])
+        }
     }
 
     private func transfer(_ options: [String: Any]) {
