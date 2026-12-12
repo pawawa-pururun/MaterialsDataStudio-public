@@ -20,6 +20,7 @@ struct MaterialsDataStudioApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
     @StateObject private var model = WorkspaceModel()
     @State private var showInspector = true
+    @State private var showSidebar = true
 
     private func openManual(_ name: String) {
         let repository = "https://github.com/pawawa-pururun/MaterialsDataStudio-public"
@@ -165,7 +166,7 @@ struct MaterialsDataStudioApp: App {
 
     var body: some Scene {
         Window("Materials Data Studio", id: "workspace") {
-            WorkspaceView(model: model, showInspector: $showInspector)
+            WorkspaceView(model: model, showInspector: $showInspector, showSidebar: $showSidebar)
                 .frame(minWidth: 820, minHeight: 520)
                 .controlSize(model.interfaceSize)
                 .preferredColorScheme(model.colorScheme)
@@ -194,9 +195,11 @@ struct MaterialsDataStudioApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             UpdateCommands(model: model)
-            SidebarCommands()
             ToolbarCommands()
-            CommandGroup(after: .sidebar) {
+            CommandGroup(replacing: .sidebar) {
+                Button(showSidebar ? "Hide Sidebar" : "Show Sidebar") { showSidebar.toggle() }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                    .disabled(model.workspace.kind == "welcome")
                 Button(showInspector ? "Hide Inspector" : "Show Inspector") { showInspector.toggle() }
                     .keyboardShortcut("i", modifiers: [.control, .command])
                     .disabled(model.workspace.kind == "welcome")

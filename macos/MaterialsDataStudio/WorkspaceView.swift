@@ -7,7 +7,7 @@ struct WorkspaceView: View {
     #if DEBUG
     @Environment(\.openSettings) private var openSettings
     #endif
-    @State private var columns: NavigationSplitViewVisibility = .all
+    @Binding var showSidebar: Bool
     @State private var filter = ""
     @State private var tableIsWave: Bool?
     @State private var showCommands = false
@@ -45,7 +45,7 @@ struct WorkspaceView: View {
             #if DEBUG
             .onAppear {
                 if ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_HIDE_PANELS"] == "1" {
-                    columns = .detailOnly
+                    showSidebar = false
                     showInspector = false
                 }
             }
@@ -81,22 +81,19 @@ struct WorkspaceView: View {
                 .navigationTitle("Materials Data Studio")
                 .toolbar { secondaryCommands }
         } else {
-            NavigationSplitView(columnVisibility: $columns) {
-                navigator
-                    .navigationSplitViewColumnWidth(min: 184, ideal: 232, max: 320)
-            } detail: {
-                workspaceDetail
-                    .navigationTitle(model.name)
-                    .toolbar { workspaceToolbar }
-            }
+            workspaceDetail
+                .navigationTitle(model.name)
+                .toolbar { workspaceToolbar }
         }
     }
 
     private var workspaceDetail: some View {
-        // Keep the inspector in the detail pane. Attaching a SwiftUI inspector
-        // to the navigation split can trigger an AppKit constraint loop on macOS 27.
+        // One split owns all three minimum widths, even on a small screen.
         HSplitView {
-            canvas.frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            if showSidebar {
+                navigator.frame(minWidth: 192, idealWidth: 224, maxWidth: 320, maxHeight: .infinity)
+            }
+            canvas.frame(minWidth: 318, maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
             if showInspector {
                 inspector.frame(minWidth: 240, idealWidth: 280, maxWidth: 400)
@@ -177,6 +174,7 @@ struct WorkspaceView: View {
     @ToolbarContentBuilder
     private var workspaceToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
+            toolButton("Sidebar", "sidebar.leading") { showSidebar.toggle() }
             toolButton("Workspaces", "rectangle.grid.2x2") { model.run("welcome") }
         }
         ToolbarItemGroup(placement: .automatic) {
@@ -328,10 +326,20 @@ struct WorkspaceView: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !isGraph { analysisModules.padding(.horizontal, 12).padding(.bottom, 8) }
+            VStack(spacing: 8) {
+                TextField(isGraph ? "Filter experiment" : "Filter datasets", text: $filter)
+                    .textFieldStyle(.roundedBorder)
+                    .overlay(alignment: .trailing) {
+                        if !filter.isEmpty {
+                            Button("Clear", systemImage: "xmark.circle.fill") { filter = "" }
+                                .labelStyle(.iconOnly).buttonStyle(.plain)
+                                .foregroundStyle(.secondary).padding(.trailing, 5)
+                        }
+                    }
+                if !isGraph { analysisModules }
+            }
+            .padding(10)
         }
-        .searchable(text: $filter, placement: .sidebar,
-                    prompt: Text(isGraph ? "Filter experiment" : "Filter datasets"))
         .overlay {
             if !filter.isEmpty && filtered(items).isEmpty
                 && (!isGraph || (filtered(state.waves ?? []).isEmpty && filtered(state.tables ?? []).isEmpty)) {

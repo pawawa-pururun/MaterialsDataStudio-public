@@ -155,8 +155,8 @@ The mounted bundle must pass the native launcher and component checks.
 The in-app updater uses the same checks and offers only releases marked
 `<!-- mds-macos-native-v1 -->` from the installed app's repository.
 
-SwiftUI's navigation split view and sidebar list own the sidebar boundary and row
-selection. A horizontal split in the detail view keeps the inspector resizable.
+A single SwiftUI horizontal split sizes the sidebar, canvas and inspector together.
+The sidebar list owns row selection and keeps its filter above the scrolling content.
 macOS supplies the window materials and accent colors. The scientific preview is
 opaque and zoom uses a system control
 group. Follow the [BAMA macOS design skill](https://github.com/daveebbelaar/bama)

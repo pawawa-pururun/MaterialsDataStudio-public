@@ -485,3 +485,7 @@
 "No newer compatible version is available." = "利用可能な新しいバージョンはありません。";
 "Move the app to a writable Applications folder and open it there to update." = "書き込み可能な「アプリケーション」フォルダにアプリを移動し、そこから開いてください。";
 "Couldn’t check or verify the update. Check your connection and try again." = "アップデートの確認または検証ができませんでした。接続を確認してもう一度お試しください。";
+
+"Sidebar" = "サイドバー";
+"Show Sidebar" = "サイドバーを表示";
+"Hide Sidebar" = "サイドバーを非表示";
