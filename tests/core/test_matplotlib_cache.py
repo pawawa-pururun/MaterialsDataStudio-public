@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QStandardPaths
 
 from materials_data_studio.core.matplotlib_cache import configure_frozen_matplotlib_cache
 
@@ -33,9 +32,16 @@ def test_source_preserves_matplotlib_configuration(monkeypatch, frozen_cache):
 
 def test_frozen_cache_uses_native_user_cache(monkeypatch, frozen_cache, tmp_path: Path):
     monkeypatch.delenv("MDS_MATPLOTLIB_CACHE_DIRECTORY")
-    monkeypatch.setattr(QStandardPaths, "writableLocation", lambda _location: str(tmp_path))
+    if sys.platform == "darwin":
+        monkeypatch.setenv("HOME", str(tmp_path))
+        cache_root = tmp_path / "Library/Caches"
+    else:
+        from PySide6.QtCore import QStandardPaths
+
+        monkeypatch.setattr(QStandardPaths, "writableLocation", lambda _location: str(tmp_path))
+        cache_root = tmp_path
     cache = configure_frozen_matplotlib_cache()
-    assert cache == tmp_path / "org.kageyamalab.MaterialsDataStudio/matplotlib/system-fonts"
+    assert cache == cache_root / "org.kageyamalab.MaterialsDataStudio/matplotlib/system-fonts"
     assert cache.is_dir()
     assert os.environ["MPLCONFIGDIR"] == str(cache)
 
