@@ -34,6 +34,14 @@ def check(work: Path) -> None:
     heat = work / "Synthetic heat capacity.mdss"
     waves = work / "Synthetic waves.csv"
     waves.write_text("Index,Signal\n" + "".join(f"{i},{i * i}\n" for i in range(12)), encoding="utf8")
+    batches = {"analysis-batch": [], "graph-batch": []}
+    for index in (1, 2):
+        pattern = work / f"Pattern {index}.xy"
+        pattern.write_text("".join(f"{15 + i / 10:.1f} {i * index}\n" for i in range(100)), encoding="ascii")
+        wave = work / f"Wave {index}.itx"
+        wave.write_text(f"IGOR\nWAVES/D Signal{index}\nBEGIN\n1\n2\nEND\n", encoding="ascii")
+        batches["analysis-batch"].append(str(pattern))
+        batches["graph-batch"].append(str(wave))
     actions = [
         {"command": "analysis"},
         {"command": "import", "path": str(ROOT / "docs" / "demo_data" / "xrd_observed.xy")},
@@ -63,6 +71,7 @@ def check(work: Path) -> None:
         ("welcome-ja-narrow", None, False, ""), ("welcome-empty", None, False, ""),
         ("analysis-light", session, False, ""), ("analysis-dark", session, True, ""),
         ("graph-light", graph, False, ""), ("graph-dark", graph, True, ""),
+        ("analysis-batch", session, False, ""), ("graph-batch", graph, True, ""),
         ("graph-toolbar-hover", graph, False, ""),
         ("analysis-narrow", session, False, ""), ("graph-ja-narrow", graph, True, ""),
         ("graph-panels-hidden", graph, False, ""),
@@ -83,6 +92,8 @@ def check(work: Path) -> None:
             "MDS_SWIFTUI_TEST_NARROW": str(int(name.endswith("-narrow"))),
             "MDS_SWIFTUI_TEST_HIDE_PANELS": str(int(name.endswith("-hidden"))),
         }
+        if name in batches:
+            scene["MDS_SWIFTUI_TEST_IMPORTS"] = "\n".join(batches[name])
         if doc is not None:
             scene["MDS_SWIFTUI_TEST_DOCUMENT"] = str(doc)
         arguments = [str(executable)]

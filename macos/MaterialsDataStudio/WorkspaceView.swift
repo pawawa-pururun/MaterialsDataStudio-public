@@ -23,6 +23,7 @@ struct WorkspaceView: View {
     @State private var showRecovery = false
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
+    @State private var dropTargeted = false
     @State private var showProgress = false
 
     private var state: WorkspaceState { model.workspace }
@@ -100,16 +101,32 @@ struct WorkspaceView: View {
                 inspector.frame(minWidth: 240, idealWidth: 280, maxWidth: 400)
             }
         }
+        // Keep the AppKit split dividers inside the content safe area.
+        .clipped()
+        .padding(.top, 1)
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self) { urls, _ in
+            model.importFiles(urls)
+        } isTargeted: { targeted in
+            dropTargeted = targeted
+        }
+        .overlay {
+            if dropTargeted && model.canImportFiles {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color.accentColor, lineWidth: 3)
+                    .padding(4).allowsHitTesting(false)
+            }
+        }
     }
 
     private var documentSheets: some View {
         workspaceLayout
             .sheet(item: Binding(get: { state.importPreview }, set: { preview in
                 if preview == nil, state.importPreview != nil { model.run("cancel_import") }
-            })) { mapping in
-                ImportMappingEditor(mapping: mapping, model: model)
+            }), onDismiss: model.continueImports) { mapping in
+                ImportMappingEditor(mapping: mapping, model: model).interactiveDismissDisabled()
             }
-            .sheet(isPresented: $showCif) {
+            .sheet(isPresented: $showCif, onDismiss: model.continueImports) {
                 if let structure = state.cifStructure {
                     CifStructureEditor(structure: structure, model: model).interactiveDismissDisabled()
                 }
@@ -130,7 +147,7 @@ struct WorkspaceView: View {
 
     private var analysisSheets: some View {
         documentSheets
-            .sheet(isPresented: $showGraphImport) {
+            .sheet(isPresented: $showGraphImport, onDismiss: model.continueImports) {
                 if let mapping = state.graphImport {
                     GraphTextImportEditor(model: model, mapping: mapping).interactiveDismissDisabled()
                 }
@@ -219,7 +236,7 @@ struct WorkspaceView: View {
         if state.analysisJobBusy != true {
             if isGraph {
                 toolbarMenu("Add to Graph Document", symbol: "plus", disabled: model.busy) {
-                    Button("Load Waves…") { model.importGraphData() }
+                    Button("Load Waves…") { model.importData() }
                     Button("Create Graph or Table") { showCreateGraph = true }
                         .disabled(state.waves?.isEmpty != false)
                 }

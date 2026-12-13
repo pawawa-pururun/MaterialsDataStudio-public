@@ -150,3 +150,10 @@ Fits** writes the fit data and companion files to the selected folder.
 In **Shannon Radii**, use **Color by** to compare atomic radius, covalent radius
 or Pauling electronegativity. Gray indicates missing data. Select an element
 to see the available ionic radii by coordination and oxidation state.
+
+### Adding multiple files on Mac
+
+Select the target analysis module and use the toolbar’s + button, or choose Load Waves
+from the Graph Editor’s + menu. Select multiple files in the dialog or drag files
+from Finder onto either workspace. Review column mappings and CIF settings for each
+file as needed. Cancel skips that file. Any read failures are listed at the end.

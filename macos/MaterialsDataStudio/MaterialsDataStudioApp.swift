@@ -130,6 +130,23 @@ struct MaterialsDataStudioApp: App {
     private func openTestDocument(_ path: String) {
         model.run("open", ["path": path]) { success in
             let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
+            if success, let paths = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_IMPORTS"] {
+                let urls = paths.components(separatedBy: "\n").map { URL(fileURLWithPath: $0) }
+                let graph = model.workspace.kind == "graph"
+                func count() -> Int {
+                    (graph ? model.workspace.waves : model.workspace.items)?.count ?? 0
+                }
+                let expected = count() + urls.count
+                guard model.importFiles(urls) else { failTestCapture("Batch import was rejected.") }
+                Task { @MainActor in
+                    for _ in 0..<600 {
+                        if !model.importingFiles { break }
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                    captureTestWindow(success: !model.importingFiles && model.error == nil && count() == expected)
+                }
+                return
+            }
             if success && tool == "preferences" { return }
             if success, let tool, !tool.isEmpty {
                 let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_WAVES"]
