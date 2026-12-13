@@ -136,7 +136,7 @@ def test_user_style_template_round_trip(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getItem", lambda *args: (args[3][0], True))
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
     manage_style(window, "save")
-    assert "signal" not in create_settings().value(KEY)
+    assert "signal" not in str(create_settings().value(KEY))
     changed = replace(graph, traces=(replace(graph.traces[0], color_igor=None),),
                       axes=(PxpAxis("left", "New", (0, 10)),))
     window.editor.edit_graph(changed, "Edit")

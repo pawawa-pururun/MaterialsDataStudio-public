@@ -86,6 +86,7 @@ def test_layout_with_image_and_inset():
     assert new_panel.images == new_inset.images
     ref = new_panel.images[0].wave
     assert after.layout[new_panel.name]["colorbars"][ref]["x"] == 0.4
+    assert after.waves is not None
     assert after.waves[-1].shape == (3, 5)
     wrong = Binding(InputColumn("bad", "", make_wave("bad", [1, 2])), "1")
     with pytest.raises(ValueError, match="dimension"):
@@ -121,6 +122,7 @@ def test_custom_assignment_saved_for_next_document(qtbot, monkeypatch, tmp_path)
     assert new.controls["root:volts"].column.currentIndex() == 1
     new.make_graph()
     assert new.result_edit, new.status.text()
+    assert new.result_edit[1].waves is not None
     wave = new.result_edit[1].waves[0]
     assert wave.data_units == "V"
     np.testing.assert_array_equal(wave.data, [21, 22])
