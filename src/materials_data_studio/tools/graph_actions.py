@@ -488,6 +488,13 @@ def install_menus(window: GraphEditorWindow) -> None:
     statistics_menu.addAction("ANOVA Power…", lambda: show_power(window))
     graph = window.menuBar().addMenu("Graph")
     graph.addAction(window.template_action)
+    from materials_data_studio.tools.graph_figure_templates import save_figure
+    graph.addAction("Save Figure as Template…", lambda: save_figure(window))
+    from materials_data_studio.tools.graph_style_templates import manage_style
+    styles = graph.addMenu("Graph Style Templates")
+    styles.addAction("Save Current Style…", lambda: manage_style(window, "save"))
+    styles.addAction("Apply Saved Style…", lambda: manage_style(window, "apply"))
+    styles.addAction("Delete Saved Style…", lambda: manage_style(window, "delete"))
     for title, operation in (("Load General Text…", "load"), ("Make Wave…", "make"), ("Edit Wave…", "edit"),
         ("Duplicate Wave…", "duplicate"), ("Rename Wave…", "rename"), ("Delete Wave…", "delete"),
         ("Change Wave Scaling…", "scaling"), ("Redimension Wave…", "redimension"), ("Insert Points…", "insert"),
