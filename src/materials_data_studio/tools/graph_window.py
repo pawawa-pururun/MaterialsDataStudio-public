@@ -372,10 +372,10 @@ class GraphEditorWindow(PxpViewerWindow):
         add_update_actions(self.help_menu, self)
         self.help_menu.addSeparator()
         self.graph_manual_dialogs: dict[str, Any] = {}
-        self.graph_manual_action = self.help_menu.addAction("Graph Viewer Manual (English)")
+        self.graph_manual_action = self.help_menu.addAction("Graph Editor Manual (English)")
         self.graph_manual_action.setShortcut("F1")
         self.graph_manual_action.triggered.connect(lambda: self.show_graph_manual("en"))
-        self.japanese_graph_manual_action = self.help_menu.addAction("Graph Viewer マニュアル (日本語)")
+        self.japanese_graph_manual_action = self.help_menu.addAction("Graph Editor マニュアル (日本語)")
         self.japanese_graph_manual_action.triggered.connect(lambda: self.show_graph_manual("ja"))
         from materials_data_studio.ui.licenses import show_licenses
         self.english_license_action = self.help_menu.addAction("Licenses and Source (English)", lambda: show_licenses(self, "en"))
@@ -961,7 +961,7 @@ class GraphEditorWindow(PxpViewerWindow):
             try:
                 dialog = UserManualDialog(resolve_graph_manual_path(language), self)
             except (OSError, UnicodeError) as exc:
-                QMessageBox.warning(self, "Graph Viewer Manual", str(exc))
+                QMessageBox.warning(self, "Graph Editor Manual", str(exc))
                 return
             self.graph_manual_dialogs[language] = dialog
         dialog.show()

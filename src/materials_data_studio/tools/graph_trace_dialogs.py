@@ -233,17 +233,39 @@ class ReorderTracesDialog(QDialog):
         self.setWindowTitle("Reorder Traces")
         self.resize(640, 440)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("BACK (top) → FRONT (bottom) • Drag rows to reorder traces"))
+        from materials_data_studio.ui.action_layout import action_row, icon_action
+
+        layout.addWidget(QLabel("BACK (top) → FRONT (bottom)"))
         self.list = QListWidget()
+        self.move_up = icon_action("Move up", "up", lambda: self.move_trace(-1))
+        self.move_down = icon_action("Move down", "down", lambda: self.move_trace(1))
+        layout.addWidget(action_row([self.move_up, self.move_down]))
         self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         for trace in graph.traces:
             self.list.addItem(f"{trace.name}:  {trace.y_wave} vs {trace.x_wave or '_calculated_'}")
             self.list.item(self.list.count() - 1).setData(Qt.ItemDataRole.UserRole, trace.name)
         layout.addWidget(self.list)
+        self.list.currentRowChanged.connect(self.update_move_buttons)
+        self.list.model().rowsMoved.connect(lambda *_: self.update_move_buttons(self.list.currentRow()))
+        self.list.setCurrentRow(0)
+        self.update_move_buttons(self.list.currentRow())
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.apply)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def update_move_buttons(self, row: int) -> None:
+        self.move_up.setEnabled(row > 0)
+        self.move_down.setEnabled(0 <= row < self.list.count() - 1)
+
+    def move_trace(self, step: int) -> None:
+        row = self.list.currentRow()
+        destination = row + step
+        if row >= 0 and 0 <= destination < self.list.count():
+            item = self.list.takeItem(row)
+            if item is not None:
+                self.list.insertItem(destination, item)
+                self.list.setCurrentRow(destination)
 
     def apply(self) -> None:
         self.result_graph = reorder_traces(self.graph, [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())])

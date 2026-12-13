@@ -254,6 +254,8 @@ def export_interactive_plot(widget: pg.PlotWidget, *, default_kind: str = "data"
     if not isinstance(spec, PlotSpec):
         QMessageBox.warning(widget, "Export Interactive Plot", "There is no plot to export.")
         return None
+    if widget.property("plotLegendVisible") is False:
+        spec = replace(spec, legend_enabled=False)
     dialog = InteractiveExportDialog(spec, widget)
     dialog.tabs.setCurrentIndex(
         {"data": 0, "vector": 1, "raster": 2, "h5xp": 3}.get(default_kind, 0)
@@ -355,6 +357,15 @@ def install_legend_toggle(
     return action
 
 
+def set_plot_legend_visible(widget: pg.PlotWidget, shown: bool) -> None:
+    widget.setProperty("plotLegendVisible", shown)
+    spec = getattr(widget, "_materials_plot_spec", None)
+    item = widget.getPlotItem()
+    if item is not None and item.legend is not None:
+        item.legend.setVisible(shown and isinstance(spec, PlotSpec) and spec.legend_enabled
+                               and bool(spec.curves) and active_plot_appearance().show_legend)
+
+
 def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
     """Apply light/dark colors to the graphics scene and its legend."""
     from materials_data_studio.ui.theme import interactive_plot_theme
@@ -450,6 +461,7 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
             and spec.legend_enabled
             and bool(spec.curves)
             and appearance.show_legend
+            and widget.property("plotLegendVisible") is not False
         )
         legend.setBrush(pg.mkBrush(qt_color(colors.legend_background)))
         legend.setPen(pg.mkPen(qt_color(colors.legend_border)))
@@ -541,7 +553,7 @@ def render_plot(widget: pg.PlotWidget, spec: PlotSpec) -> None:
             view.sigResized.connect(legend.restore_if_hidden)
         elif legend is None:
             legend = widget.addLegend()
-        legend.setVisible(True)
+        legend.setVisible(widget.property("plotLegendVisible") is not False)
     elif legend is not None:
         legend.setVisible(False)
     curve_items: list[pg.PlotDataItem] = []

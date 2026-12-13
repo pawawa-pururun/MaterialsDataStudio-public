@@ -2,9 +2,9 @@
 
 [English](graph_viewer_manual_en.md) | [日本語](graph_viewer_manual.md) · [Documentation / 文書一覧](index.md)
 
-**Applies to:** Current development branch (based on v0.18.2)
+**Applies to:** Current development branch (based on v0.18.3)
 
-**Updated:** 2026-12-03
+**Updated:** 2026-12-13
 
 Prepare data, create graphs, analyze, finish and export: this guide follows the working process. Screenshots use synthetic demonstration data.
 
@@ -94,10 +94,10 @@ with the preview. Graph dimensions for figure export are set in Properties.
 Save Session in the main window does not save an independent Graph Editor.
 Undo/Redo (Ctrl+Z/Ctrl+Y) applies to this editor. `[Modified]` indicates unsaved edits.
 
-Open **Help > Graph Viewer Manual (English)** (F1), or its Japanese counterpart, for this guide.
+Open **Help > Graph Editor Manual (English)** (F1), or its Japanese counterpart, for this guide.
 **Help > Python / mds Help…** covers automation. Help stays open while you work.
 
-![Graph Viewer Help menu with generated data](screenshots/77_graph_help_menu.png)
+![Graph Editor Help menu with generated data](screenshots/77_graph_help_menu.png)
 
 Use **View**, immediately left of **Help**, for **Datasets panel**, **Settings panel**,
 **Focus graph**, **Reset layout** and **Restore panels**. The previous row of display
@@ -227,7 +227,7 @@ Use **Graph > New Graph…** to choose a plot type, Y waves, X wave (or scaling)
 To use different X waves for different Y waves, choose each group and click **Queue selected X/Y pairs**.
 **Append Traces** uses the same procedure. In **New Graph**, select **Create a separate graph for each trace** to create separate windows.
 **Append Traces / Images…** adds to the current graph. **Replace X / Y Waves…** changes data while retaining styles.
-**Reorder Traces…** lists BACK at the top and FRONT at the bottom.
+**Reorder Traces…** lists BACK at the top and FRONT at the bottom. Drag a row or select it and use the up and down arrows.
 
 Select a graph in the tree and choose **Edit > Duplicate Graph** or press **Ctrl+D**.
 The new graph keeps its traces, axes, annotations, drawings and inset graphs.
@@ -359,7 +359,7 @@ Use `\ON`, `\OP`, `\OX` and `\OY` for names, indices and coordinates. Arbitrary 
 ### Draw objects
 
 The vertical Text and Draw toolbar provides text, line/arrow, rectangle, oval/arc, polygon/freehand and Bezier tools.
-Click to place text; drag to create shapes. Esc cancels.
+Click to place text and drag to create shapes. Esc cancels. Choose a color from **Fill color** to fill a shape. The **No fill** button below the palette also works for an annotation's **Background color**.
 
 ![Text and Draw toolbar with generated text, oval and arrow](screenshots/49_graph_drawing_toolbar.png)
 

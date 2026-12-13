@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QScrollArea
 
 from materials_data_studio.tools.graph_window import GraphEditorWindow
 from materials_data_studio.tools.pxp_model import PxpDocument
-from materials_data_studio.ui.theme import style_sheet
+from materials_data_studio.ui.theme import apply_application_theme
 
 
 def capture_igor_dialogs(viewer, workspace, app, root, *, file_only=False):
@@ -102,10 +102,10 @@ def main() -> None:
                       str(project / ".test-tmp/manual-capture-igor/qt-settings"))
     app = QApplication.instance() or QApplication([])
     assert isinstance(app, QApplication)
-    from manual_fonts import configure_capture_fonts
+    from manual_fonts import configure_capture_fonts, wait_for_popup
     configure_capture_fonts(app)
     app.setStyle("Fusion")
-    app.setStyleSheet(style_sheet("light"))
+    apply_application_theme(app, "light")
     viewer = GraphEditorWindow()
     viewer.resize(1500, 980)
     source = PxpDocument("generated", "Synthetic_Command_Demo.mdsg", "", 0, "", "MDS", "", status="FULL")
@@ -126,7 +126,7 @@ def main() -> None:
         return
     help_menu = viewer.help_menu
     help_menu.popup(viewer.menuBar().mapToGlobal(viewer.menuBar().actionGeometry(help_menu.menuAction()).bottomLeft()))
-    app.processEvents()
+    wait_for_popup()
     capture = viewer.grab()
     painter = QPainter(capture)
     painter.drawPixmap(viewer.mapFromGlobal(help_menu.pos()), help_menu.grab())

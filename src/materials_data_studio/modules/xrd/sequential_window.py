@@ -13,7 +13,7 @@ from uuid import uuid4
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -94,7 +94,7 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
 from materials_data_studio.ui.action_layout import ActionBar, action_row, set_feedback
 from materials_data_studio.ui.analysis_ranges import parse_excluded_ranges
 from materials_data_studio.ui.file_dialogs import QFileDialog
-from materials_data_studio.ui.icons import interface_icon
+from materials_data_studio.ui.icons import interface_icon, toolbar_icon
 from materials_data_studio.ui.localization import tr, translate_tree
 from materials_data_studio.ui.panels import fit_combo_contents
 from materials_data_studio.ui.tasks import Task, run_task
@@ -223,10 +223,11 @@ class SequentialLeBailWindow(QMainWindow):
         self.tabs.setProperty("flatTabs", True)
         self.tabs.setMinimumWidth(300)
         splitter.addWidget(self.tabs)
-        self.build_views()
+        self.build_views(splitter)
         self.tabs.currentChanged.connect(self.update_view)
         self.build_inspector(splitter)
         install_workspace(layout, splitter, "sequential_le_bail", canvas_controls=False)
+        splitter.focus_action.toggled.connect(self.pattern_header.focus_action.setChecked)
         from materials_data_studio.ui.workspace_layout import panel_button
 
         self.menuBar().setNativeMenuBar(False)
@@ -237,7 +238,11 @@ class SequentialLeBailWindow(QMainWindow):
         for action in splitter.panel_actions:
             panel_row.addWidget(panel_button(action))
         self.menuBar().setCornerWidget(panels, Qt.Corner.TopRightCorner)
-        self.statusBar().addPermanentWidget(button("Send to Graph Editor", self.send_graph, icon="graph"))
+        from materials_data_studio.ui.analysis_canvas import action_button
+
+        self.send_graph_action = QAction("Send to Graph Editor", self)
+        self.send_graph_action.triggered.connect(self.send_graph)
+        self.statusBar().addPermanentWidget(action_button(self.send_graph_action))
         self.progress.connect(self.show_progress)
         menu = self.menuBar().addMenu("File")
         menu.addAction("New sequence", self.new_sequence)
@@ -266,23 +271,38 @@ class SequentialLeBailWindow(QMainWindow):
         splitter.addWidget(pane)
         return pane
 
-    def build_views(self):
-        from materials_data_studio.ui.analysis_canvas import ResultsDrawer
+    def build_views(self, splitter):
+        from materials_data_studio.ui.analysis_canvas import DiffractionPlotHeader, ResultsDrawer
 
         pattern_page = QWidget()
         layout = QVBoxLayout(pattern_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.pattern_plot = create_plot_widget(analysis_legend=True)
+        focus = QAction("Focus plot", self)
+        focus.setCheckable(True)
+        focus.toggled.connect(lambda enabled: splitter.focus_action.setChecked(enabled))
+        self.pattern_header = DiffractionPlotHeader(self.pattern_plot, focus)
+        layout.addWidget(self.pattern_header)
+        pattern_summary = QWidget()
+        pattern_summary.setProperty("plotHeader", True)
+        pattern_summary.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        summary_layout = QVBoxLayout(pattern_summary)
+        summary_layout.setContentsMargins(10, 0, 10, 6)
+        summary_layout.setSpacing(2)
         self.pattern_title = self.heading("Pattern")
-        layout.addWidget(self.pattern_title)
+        summary_layout.addWidget(self.pattern_title)
+        layout.addWidget(pattern_summary)
         self.pattern_review_reason = QLabel()
         self.pattern_review_reason.setWordWrap(True)
         self.pattern_review_reason.setTextFormat(Qt.TextFormat.PlainText)
         self.pattern_review_reason.hide()
-        layout.addWidget(self.pattern_review_reason)
-        self.pattern_plot = create_plot_widget(cursor=False)
+        summary_layout.addWidget(self.pattern_review_reason)
         self.residual_plot = create_plot_widget(cursor=False)
         self.residual_plot.setMinimumHeight(90)
         self.residual_plot.setMaximumHeight(190)
         pattern_panels = QSplitter(Qt.Orientation.Vertical)
+        pattern_panels.setProperty("diffractionResults", True)
         pattern_panels.setChildrenCollapsible(False)
         charts = QWidget()
         charts.setProperty("panelSurface", True)
@@ -1162,7 +1182,7 @@ class SequentialLeBailWindow(QMainWindow):
                                         PlotStyle(color="#357ACC", line_style="none", marker="|", marker_size=6)))
         elif dataset:
             curves = [CurveSpec(np.asarray(dataset.raw_data["x"], dtype=float), np.asarray(dataset.raw_data["intensity"], dtype=float), tr("Observed"), PlotStyle(color="#397DAF"))]
-        render_plot(self.pattern_plot, PlotSpec("", tr("Intensity"), curves, legend_enabled=len(curves) > 1))
+        render_plot(self.pattern_plot, PlotSpec("2θ (deg)", tr("Intensity"), curves, legend_enabled=len(curves) > 1))
         render_plot(self.residual_plot, PlotSpec("2θ (deg)", tr("Residual"), residual, legend_enabled=False))
         self._draw_fit_range(dataset)
         link_residual_plot(self.pattern_plot, self.residual_plot)
@@ -1170,7 +1190,11 @@ class SequentialLeBailWindow(QMainWindow):
         residual_axis.enableAutoSIPrefix(False)
         residual_axis.setStyle(maxTickLevel=0)
         residual_axis.setTickDensity(.45)
-        cast(Any, self.pattern_plot.getPlotItem()).getAxis("bottom").setStyle(showValues=False)
+        show_residual = bool(residual)
+        self.residual_plot.setVisible(show_residual)
+        pattern_axis = cast(Any, self.pattern_plot.getPlotItem()).getAxis("bottom")
+        pattern_axis.setStyle(showValues=not show_residual)
+        pattern_axis.label.setVisible(not show_residual and pattern_axis.label.isVisible())
         parameters = [item for item in fit.parameters.values() if item.name in PARAMETERS] if fit else []
         self.parameters.setRowCount(len(parameters))
         for i, item in enumerate(parameters):
@@ -1495,6 +1519,7 @@ class SequentialLeBailWindow(QMainWindow):
         self.xrd.open_sequence_pattern(dataset.dataset_id, phase.dataset_id, options, self.selected_result(), apply)
 
     def apply_theme(self, theme):
+        self.send_graph_action.setIcon(toolbar_icon("edit_graph", theme))
         for plot in (self.pattern_plot, self.residual_plot, self.trend_plot, self.map_plot):
             apply_plot_theme(plot, theme)
         translate_tree(self)

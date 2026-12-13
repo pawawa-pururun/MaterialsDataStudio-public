@@ -12,12 +12,13 @@ from typing import Any, cast
 
 import numpy as np
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtGui import QAction, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QGroupBox,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -75,6 +76,7 @@ from materials_data_studio.ui.action_layout import (
     action_row,
     button_role,
     compact_action,
+    search_button,
 )
 from materials_data_studio.ui.dialogs import show_error
 from materials_data_studio.ui.file_dialogs import QFileDialog
@@ -127,6 +129,7 @@ class PhaseSearchWindow(QDialog):
         self.tabs = QTabWidget()
         self.tabs.setProperty("flatTabs", True)
         self.tabs.setProperty("sidebarPanel", True)
+        self.tabs.setUsesScrollButtons(True)
         self.peak_table = table(["Use", "2θ (deg)", "Intensity", "Width (deg)", "Origin"])
         peak_page = QWidget()
         peak_layout = QVBoxLayout(peak_page)
@@ -138,7 +141,9 @@ class PhaseSearchWindow(QDialog):
         policy = self.detection_stop_button.sizePolicy()
         policy.setRetainSizeWhenHidden(True)
         self.detection_stop_button.setSizePolicy(policy)
-        peak_layout.addWidget(QLabel("Checked peaks are used for matching. Unchecked peaks remain visible."))
+        peak_note = QLabel("Checked peaks are used for matching. Unchecked peaks remain visible.")
+        peak_note.setWordWrap(True)
+        peak_layout.addWidget(peak_note)
         peak_layout.addWidget(self.form.observation)
         detect_row = ActionBar([[self.detect_button, self.detection_stop_button]])
         detect_row.setMinimumHeight(32)
@@ -152,12 +157,21 @@ class PhaseSearchWindow(QDialog):
         self.tabs.addTab(search_page, "Step 2 · Search settings")
         library_page = QWidget()
         library_layout = QVBoxLayout(library_page)
-        library_layout.addWidget(QLabel("Registered CIFs are local snapshots. Originals are never changed or uploaded."))
+        library_note = QLabel("Registered CIFs are local snapshots. Originals are never changed or uploaded.")
+        library_note.setWordWrap(True)
+        library_layout.addWidget(library_note)
+        self.library_search = QLineEdit()
+        self.library_search.setPlaceholderText("Filter local CIFs…")
+        self.library_search.setClearButtonEnabled(True)
+        self.library_search.textChanged.connect(self._filter_library)
         library_layout.addWidget(action_row([
             self._button("Register CIF files…", self.register_files),
             self._button("Register CIF folder…", self.register_folder),
+            search_button(self.library_search, "Search local library"),
         ]))
+        library_layout.addWidget(self.library_search)
         self.library_table = table(["Filename", "Formula", "Space group", "Identity"])
+        self.library_table.setMinimumWidth(124)
         library_layout.addWidget(self.library_table)
         remove = self._button("Remove selected registrations", self.remove_local)
         button_role(remove, "stop")
@@ -184,22 +198,26 @@ class PhaseSearchWindow(QDialog):
         self.candidate_table.itemChanged.connect(self._candidate_checked)
         self.candidate_check_filter = CandidateCheckFilter(self.candidate_table)
         self.candidate_table.viewport().installEventFilter(self.candidate_check_filter)
-        self.plot = create_plot_widget(cursor=False)
+        self.plot = create_plot_widget(analysis_legend=True)
         self.scale_filter = StickScaleFilter(self.plot)
         self.plot.viewport().installEventFilter(self.scale_filter)
         self.scale_filter.scaled.connect(self.scale_sticks)
         self.details = QPlainTextEdit(self)
         self.details.setReadOnly(True)
         self.details.hide()
-        from materials_data_studio.ui.analysis_canvas import ResultsDrawer
+        from materials_data_studio.ui.analysis_canvas import DiffractionPlotHeader, ResultsDrawer
 
         center = QWidget()
         center.setProperty("panelSurface", True)
         center_layout = QVBoxLayout(center)
-        title = QLabel("Diffraction pattern")
-        title.setProperty("inspectorHeader", True)
-        center_layout.addWidget(title)
+        center_layout.setContentsMargins(0, 0, 0, 0)
+        center_layout.setSpacing(0)
+        focus = QAction("Focus plot", self)
+        focus.setCheckable(True)
+        self.plot_header = DiffractionPlotHeader(self.plot, focus)
+        center_layout.addWidget(self.plot_header)
         previews = QSplitter(Qt.Orientation.Vertical)
+        previews.setProperty("diffractionResults", True)
         previews.setChildrenCollapsible(False)
         previews.addWidget(self.plot)
         self.candidate_drawer = ResultsDrawer(self.candidate_table, previews)
@@ -256,6 +274,7 @@ class PhaseSearchWindow(QDialog):
         review.setProperty("sidebarPanel", True)
         review.setMinimumWidth(208)
         split.addWidget(review)
+        focus.toggled.connect(lambda enabled: (left.setVisible(not enabled), review.setVisible(not enabled)))
         split.setSizes([300, 720, 282])
         split.setStretchFactor(1, 1)
         split.setChildrenCollapsible(False)
@@ -589,6 +608,18 @@ class PhaseSearchWindow(QDialog):
     def refresh_library(self) -> None:
         self.library = self.service.store.library()
         fill_table(self.library_table, [[Path(c.filename).name, c.formula, c.space_group, c.identity[:22]] for c in self.library])
+        self._filter_library(self.library_search.text())
+
+    def _filter_library(self, query: str) -> None:
+        terms = query.casefold().split()
+        for row, candidate in enumerate(self.library):
+            fields = " ".join((Path(candidate.filename).name, candidate.formula, candidate.space_group or "", candidate.identity)).casefold()
+            hidden = not all(term in fields for term in terms)
+            if hidden and self.library_table.selectionModel().isRowSelected(row, self.library_table.rootIndex()):
+                model = self.library_table.selectionModel()
+                model.select(self.library_table.model().index(row, 0),
+                             QItemSelectionModel.SelectionFlag.Deselect | QItemSelectionModel.SelectionFlag.Rows)
+            self.library_table.setRowHidden(row, hidden)
 
     def remove_local(self) -> None:
         indices = {index.row() for index in self.library_table.selectionModel().selectedRows()}

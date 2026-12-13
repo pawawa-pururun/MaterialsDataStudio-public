@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any, cast
 
+import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
@@ -224,8 +226,6 @@ class AnalysisCanvas(QWidget):
                 deck.addTab(output, label)
         fit_tables = any(isinstance(output, FitResultTable) for _, output in entries)
         drawer = ResultsDrawer(deck, self.body, expanded_fraction=1 / 3 if fit_tables else 1 / 4)
-        drawer.setProperty("plotReview", True)
-        drawer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         drawer_layout = drawer.layout()
         assert drawer_layout is not None
         drawer_layout.setContentsMargins(7, 0, 7, 0)
@@ -252,12 +252,55 @@ class AnalysisCanvas(QWidget):
             self.plot.getViewBox().enableAutoRange()
 
 
+class DiffractionPlotHeader(QWidget):
+    """Live plot actions for the XRD analysis windows."""
+    def __init__(self, plot: pg.PlotWidget, focus: QAction) -> None:
+        super().__init__()
+        from materials_data_studio.plotting.pyqtgraph_backend import (
+            export_interactive_plot,
+            install_legend_toggle,
+            set_plot_legend_visible,
+        )
+        from materials_data_studio.ui.icons import toolbar_icon
+        from materials_data_studio.ui.theme import current_theme
+
+        self.setProperty("plotHeader", True)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 2, 10, 7)
+        heading = QLabel("Diffraction pattern")
+        heading.setProperty("inspectorHeader", True)
+        row.addWidget(heading)
+        row.addStretch()
+        auto = QAction(interface_icon("graph"), "Auto range", self)
+        auto.triggered.connect(lambda: plot.getViewBox().enableAutoRange())
+        legend = install_legend_toggle(plot, lambda shown: set_plot_legend_visible(plot, shown))
+        self.legend_action = legend
+        legend.setText("Show legend")
+        legend.setIcon(interface_icon("legend"))
+        cursor = cast(Any, plot)._materials_cursor.action
+        cursor.setIcon(interface_icon("cursor"))
+        theme = current_theme()
+        data = QAction(toolbar_icon("export_data", theme), "Export Data", self)
+        data.triggered.connect(lambda: export_interactive_plot(plot))
+        figure = QAction(toolbar_icon("export_figure", theme), "Export Figure", self)
+        figure.triggered.connect(lambda: export_interactive_plot(plot, default_kind="vector"))
+        focus.setIcon(interface_icon("focus"))
+        self.focus_action = focus
+        for action in (auto, legend, cursor, data, figure, focus):
+            button = action_button(action, icon_only=True)
+            button.setProperty("plotToolbar", True)
+            row.addWidget(button)
+
+
 class ResultsDrawer(QWidget):
     """Let the user open review details without refitting or disturbing plot state."""
 
     def __init__(self, content: QWidget, splitter: QSplitter, *, expanded_fraction: float = 1 / 4) -> None:
         super().__init__()
         self.setObjectName("AnalysisResultsDrawer")
+        self.setProperty("plotReview", True)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)

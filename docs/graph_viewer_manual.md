@@ -2,9 +2,9 @@
 
 [English](graph_viewer_manual_en.md) | [日本語](graph_viewer_manual.md) · [Documentation / 文書一覧](index.md)
 
-**対象:** 現在の開発版（v0.18.2ベース）
+**対象:** 現在の開発版（v0.18.3ベース）
 
-**更新日:** 2026-12-03
+**更新日:** 2026-12-13
 
 データの準備からグラフ作成、解析、仕上げ、出力まで、目的別に使い方をまとめています。画面例は合成データです。
 
@@ -87,10 +87,10 @@ Graph Editorは、wave（数値・文字データ）、グラフ、tableをま�
 メイン画面のSave Sessionは独立したGraph Editorを保存しません。
 編集はこのEditor内のUndo/Redo（Ctrl+Z/Ctrl+Y）で戻せます。`[Modified]` は未保存の編集を表します。
 
-**Help > Graph Viewer Manual (English)**（F1）または日本語版からこのガイドを開けます。
+**Help > Graph Editor Manual (English)**（F1）または日本語版からこのガイドを開けます。
 自動化の説明は **Help > Python / mds Help…** にあります。ヘルプを開いたまま作業できます。
 
-![合成データを用いたGraph ViewerのHelpメニュー](screenshots/77_graph_help_menu.png)
+![合成データを用いたGraph EditorのHelpメニュー](screenshots/77_graph_help_menu.png)
 
 **ヘルプの左隣の「表示（View）」メニュー** に、データセット欄・設定欄の切替、
 グラフを広く表示、配置を初期化、パネルを再表示をまとめています。上部の表示切替ボタン列は廃止しました。
@@ -214,7 +214,7 @@ XRDの参照にCIFを使う場合は、相ごとにCIFを選び、測定時の�
 
 **Graph > New Graph…** でplot種類、Y wave、X wave（またはScaling）、軸、名前を選びます。複数Y waveを同時に選べます。
 **Append Traces / Images…** は現在のグラフへ追加します。**Replace X / Y Waves…** は書式を残してデータを入れ替えます。
-**Reorder Traces…** は上がBACK、下がFRONTです。
+**Reorder Traces…** は上がBACK、下がFRONTです。行をドラッグするか、行を選んで上部の上下矢印を押すと並べ替えられます。
 
 ツリーでグラフを選び、**編集 > グラフを複製** または **Ctrl+D** で複製できます。
 系列・軸・注記・図形・挿入グラフを引き継ぎ、複製後の外観を個別に編集できます。
@@ -311,6 +311,8 @@ Trace Propertiesのpoint-color、point-size、marker-waveにはtraceと同じ長
 RGB直接指定にはN×3/4のchannel waveを使います。これらの設定はline/marker modeで使用してください。
 
 ![合成waveによる点別カラーとColorScale](screenshots/80_graph_point_colors.png)
+
+図形の **Fill color** で色を選ぶと塗りつぶしが有効になります。パレット下の **No fill** は、注釈の **Background color** でも選べます。
 
 ### 軸・目盛り・グラフの寸法
 

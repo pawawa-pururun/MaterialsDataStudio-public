@@ -334,7 +334,7 @@ over-128-MiB profiles are rejected. Dataset behavior after import matches XY.
 
 ![Multiple XRD datasets with matching legend, line, and marker styles](screenshots/02_xrd_multidataset.png)
 
-Use **Analyze** in the work bar for Search–Match, Peak Fitting and Sequential Le Bail.
+Use **Analyze** in the work bar for Search–Match, Peak Fitting and Sequential Le Bail. Above **Diffraction pattern**, you can reset the range, show or hide the legend, enable the cursor, export data or a figure, and focus the plot. In Search–Match, open **Local library** and click the search icon to filter registered CIFs by name, formula or space group.
 
 ### 3.2 X axis, wavelength, normalization, and stacking
 
@@ -885,7 +885,7 @@ icon to transfer the current main plot without requiring Igor Pro.
 
 Use **Graph > Create Graph from Template…** to create an editable figure from measurement files or existing waves. [Templates and instructions](graph_viewer_manual_en.md#create-a-graph-from-a-template)
 
-For all detailed instructions, open the viewer's **Help > Graph Viewer Manual (English)**
+For all detailed instructions, open the viewer's **Help > Graph Editor Manual (English)**
 (F1) or its Japanese manual. Python, allowed modules and the mds API are under
 **Help > Python / mds Help…** in the same viewer.
 
@@ -1184,7 +1184,7 @@ fit/excluded regions and reflection-group updates.
 
 Transfer the displayed plot with **File > Send to Graph Editor** or
 its toolbar icon. The independent editor also provides image ROI/profiles and
-reviewed sharing copies. See **Help > Graph Viewer Manual** inside that editor
+reviewed sharing copies. See **Help > Graph Editor Manual** inside that editor
 for operating details and confidentiality limits.
 
 ### 15.4 Output, recovery, language and independent windows

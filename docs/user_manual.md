@@ -444,6 +444,8 @@ CIF Editorの **Simulation → Radiation** でも選択でき、初回計算、C
 配向面 (h k l) と強さを設定します。強さが1のときはランダム配向で、値を小さくすると
 配向が強くなります。入力を確定するとグラフが更新され、設定はセッションに保存されます。
 
+Search–Match、Peak Fitting、Sequential Le Bailの **回折パターン** 上部から、自動範囲、凡例、カーソル、データ・図の出力、グラフ集中表示を操作できます。Search–Matchの **ローカルライブラリ** では検索アイコンで登録CIFをファイル名、組成式、空間群などから絞り込めます。
+
 ### 3.5 CIF-constrained peak fitting
 
 この機能は、選択した角度分散 XRD と1つの CIF 相を用いる単相 whole-pattern fitting です。
@@ -995,7 +997,7 @@ XRDタブと同じ安全なRASXパーサーを使い、ZIP内 `Data0/Profile0.tx
 
 測定ファイルや読み込み済みのwaveから定型図を作る場合は **Graph > テンプレートから作図…** を使います。[対応する図と操作手順](graph_viewer_manual.md#テンプレートから作図)
 
-詳しい操作はViewerの **Help > Graph Viewer Manual (English)**（F1）または日本語版を
+詳しい操作はViewerの **Help > Graph Editor Manual (English)**（F1）または日本語版を
 参照してください。Python環境・許可module・mds APIは同じHelp内の
 **Python / mds Help…** にまとめています。
 
@@ -1330,7 +1332,7 @@ C/T-T二乗や抵抗の線形化表示では、表示座標から実際の温度
 
 **File > Send to Graph Editor** または対応アイコンで表示中の図を転送します。
 独立したEditorでは画像ROI・断面抽出や共有コピーも利用できます。詳細と共有時の注意は
-Editor内の **Help > Graph Viewer Manual** を参照してください。
+Editor内の **Help > Graph Editor Manual** を参照してください。
 
 ### 15.4 出力・復旧・言語・独立ウィンドウ
 

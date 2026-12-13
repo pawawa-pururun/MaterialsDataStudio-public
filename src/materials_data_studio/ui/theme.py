@@ -702,6 +702,9 @@ def theme_style_sheet(tokens: ThemeTokens, density: str = "standard") -> str:
     QStatusBar {{ background: {tokens.background}; border: none; }}
     QStatusBar::item {{ border: none; }}
     QStatusBar#MaterialsAnalysisStatus {{ max-height: 20px; }}
+    QSplitter[diffractionResults="true"]::handle:vertical {{
+        background: {tokens.control_fill};
+    }}
     QSplitter::handle {{
         background: transparent;
         width: 7px;

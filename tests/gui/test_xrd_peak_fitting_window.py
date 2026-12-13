@@ -394,3 +394,35 @@ def test_peak_fitting_button_explains_missing_phase(qtbot) -> None:  # type: ign
     qtbot.addWidget(widget)
     assert not widget.open_peak_fitting_button.isEnabled()
     assert "simulated CIF phase" in widget.peak_fitting_availability.text()
+
+
+
+def test_peak_fit_plot_header_and_narrow_settings(qtbot):
+    from PySide6.QtWidgets import QScrollArea
+
+    from materials_data_studio.modules.xrd.peak_fitting.fitting_window import XrdPeakFittingWindow
+
+    window = XrdPeakFittingWindow(_state(), apply_callback=lambda *args: None)
+    qtbot.addWidget(window)
+    window.show()
+    window.splitter.setSizes([1, 1000])
+    for index in (0, 1):
+        window.steps.setTabEnabled(index, True)
+        window.steps.setCurrentIndex(index)
+        qtbot.wait(10)
+        page = window.steps.widget(index)
+        scroll = page if isinstance(page, QScrollArea) else page.findChild(QScrollArea)
+        assert scroll is not None
+        assert scroll.horizontalScrollBar().maximum() == 0, f"Step {index + 1} settings require horizontal scrolling"
+    before = tuple(window.main_plot.getPlotItem().items)
+    legend = window.plot_header.legend_action
+    legend.trigger()
+    assert not window.main_plot.getPlotItem().legend.isVisible()
+    assert tuple(window.main_plot.getPlotItem().items) == before
+    legend.trigger()
+    assert window.main_plot.getPlotItem().legend.isVisible()
+    focus = window.plot_header.focus_action
+    focus.trigger()
+    assert window.steps.isHidden()
+    focus.trigger()
+    assert not window.steps.isHidden()

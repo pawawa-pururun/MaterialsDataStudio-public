@@ -317,6 +317,13 @@ def test_gui_workflow_session_and_cancel(qtbot, store, local, pattern, tmp_path)
     parent._phase_search_window = window
     qtbot.addWidget(window)
     window.show()
+    window.tabs.setCurrentIndex(2)
+    assert window.library_table.rowCount() > 0
+    window.library_search.setText("unmatched demonstration query")
+    assert all(window.library_table.isRowHidden(row) for row in range(window.library_table.rowCount()))
+    window.library_search.clear()
+    assert not any(window.library_table.isRowHidden(row) for row in range(window.library_table.rowCount()))
+    window.tabs.setCurrentIndex(0)
     assert window.form.numeric["lower"].value() == 10
     assert window.form.numeric["upper"].value() == 90
     window.form.numeric["lower"].setValue(10)

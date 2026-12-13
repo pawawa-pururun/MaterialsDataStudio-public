@@ -83,9 +83,19 @@ def dataset_toolbar(density, set_visible, move, search: QLineEdit) -> QWidget:
     density.currentIndexChanged.connect(sync)
     density.hide()
     sync(density.currentIndex())
+    return action_row([
+        icon_action("Check all", "check_all", lambda: set_visible(True)),
+        icon_action("Uncheck all", "uncheck_all", lambda: set_visible(False)),
+        icon_action("Move up", "up", lambda: move(-1)),
+        icon_action("Move down", "down", lambda: move(1)), mode,
+        search_button(search, "Search datasets"),
+    ])
+
+
+def search_button(search: QLineEdit, label: str) -> QPushButton:
     search.setProperty("historyObserved", True)
     search.hide()
-    search_toggle = QPushButton("Search datasets")
+    search_toggle = QPushButton(label)
     dataset_action(search_toggle, "search")
     search_toggle.setCheckable(True)
     search_toggle.setProperty("historyObserved", True)
@@ -98,12 +108,7 @@ def dataset_toolbar(density, set_visible, move, search: QLineEdit) -> QWidget:
             search.clear()
 
     search_toggle.toggled.connect(toggle_search)
-    return action_row([
-        icon_action("Check all", "check_all", lambda: set_visible(True)),
-        icon_action("Uncheck all", "uncheck_all", lambda: set_visible(False)),
-        icon_action("Move up", "up", lambda: move(-1)),
-        icon_action("Move down", "down", lambda: move(1)), mode, search_toggle,
-    ])
+    return search_toggle
 
 
 DATASET_SUBTITLE = Qt.ItemDataRole.UserRole + 1
