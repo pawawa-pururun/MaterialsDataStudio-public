@@ -155,7 +155,7 @@ struct MaterialsDataStudioApp: App {
             if success, let paths = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_IMPORTS"] {
                 let urls = paths.components(separatedBy: "\n").map { URL(fileURLWithPath: $0) }
                 let graph = model.workspace.kind == "graph"
-                func count() -> Int {
+                @MainActor func count() -> Int {
                     (graph ? model.workspace.waves : model.workspace.items)?.count ?? 0
                 }
                 let expected = count() + urls.count
