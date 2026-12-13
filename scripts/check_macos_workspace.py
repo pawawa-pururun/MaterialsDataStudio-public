@@ -66,6 +66,10 @@ def check(work: Path) -> None:
     if len(replies) != len(actions) or any("error" in reply for reply in replies):
         raise RuntimeError(f"Failed to build synthetic documents: {[r.get('error') for r in replies]}")
     executable = build_macos_workspace(work / "Materials Data Studio.app", debug=True)
+    if directory := os.getenv("MDS_TEST_WORKSPACE_RESPONSES"):
+        responses = Path(directory).resolve() / "responses.jsonl"
+        subprocess.run([str(executable)], check=True, timeout=120, cwd=ROOT,
+                       env={**env, "MDS_SWIFTUI_TEST_DECODE": str(responses)})
     for name, doc, dark, tool in (
         ("welcome-light", None, False, ""), ("welcome-dark", None, True, ""),
         ("welcome-ja-narrow", None, False, ""), ("welcome-empty", None, False, ""),

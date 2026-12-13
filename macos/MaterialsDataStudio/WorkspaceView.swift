@@ -557,14 +557,17 @@ struct WorkspaceView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else if isGraph {
+                    if let targets = state.formatting, !targets.isEmpty {
+                        FormattingInspector(model: model, targets: targets).id(state.selected)
+                    }
                     FigureTemplateControls(model: model)
                     if state.selected?.isEmpty == false {
                         GraphEditingControls(model: model).id(state.selected)
                     }
+                    if let traces = state.traces, !traces.isEmpty {
+                        TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
+                    }
                     if let axes = state.axes, !axes.isEmpty {
-                        if let traces = state.traces, !traces.isEmpty {
-                            TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
-                        }
                         ForEach(axes) { axis in
                             AxisEditor(axis: axis) { values in model.run("axis", values) }
                                 .id(axis)

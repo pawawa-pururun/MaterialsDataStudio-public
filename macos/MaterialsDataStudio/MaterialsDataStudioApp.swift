@@ -30,6 +30,28 @@ struct MaterialsDataStudioApp: App {
     }
 
     #if DEBUG
+    private func verifyReplies(_ path: String) -> Never {
+        var command = ""
+        var count = 0
+        do {
+            let input = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
+            for line in input.split(separator: 10) {
+                try autoreleasepool {
+                    let data = Data(line)
+                    let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                    command = envelope?["command"] as? String ?? ""
+                    _ = try JSONDecoder().decode(EngineResponse.self, from: data)
+                }
+                count += 1
+            }
+        } catch {
+            failTestCapture("Reply #\(count + 1) (\(command)): \(error)")
+        }
+        if count == 0 { failTestCapture("No worker replies captured.") }
+        print("Decoded \(count) workspace responses")
+        exit(EXIT_SUCCESS)
+    }
+
     private func captureTestWindow(success: Bool) {
         let options = ProcessInfo.processInfo.environment
         guard let output = options["MDS_SWIFTUI_TEST_CAPTURE"] else { return }
@@ -193,6 +215,9 @@ struct MaterialsDataStudioApp: App {
                 .task {
                     delegate.model = model
                     #if DEBUG
+                    if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DECODE"] {
+                        verifyReplies(path)
+                    }
                     if ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DARK"] == "1" {
                         NSApp.appearance = NSAppearance(named: .darkAqua)
                     }

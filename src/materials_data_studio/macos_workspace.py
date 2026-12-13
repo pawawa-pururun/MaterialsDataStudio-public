@@ -44,6 +44,7 @@ from materials_data_studio.macos_analysis_controls import (
 from materials_data_studio.macos_cif_workspace import CifWorkspace
 from materials_data_studio.macos_fields import Task
 from materials_data_studio.macos_fit_workspace import FitWorkspace
+from materials_data_studio.macos_graph_format import NativeProperties
 from materials_data_studio.macos_graph_io import GraphTextImport, export_graph
 from materials_data_studio.macos_phase_workspace import PhaseWorkspace
 from materials_data_studio.macos_preferences import (
@@ -1045,6 +1046,7 @@ class Workspace:
                 selected=self.selection, table=self.table_data() if self.table_name else None,
                 commandOutput=self.command_output,
                 graphFitModels=[*MODELS, *(f"poly:{i}" for i in range(2, 11)), *(f"poly_XOffset:{i}" for i in range(2, 11))],
+                formatting=list(NativeProperties(editor, self.selection).snapshot()) if graph else [],
                 graphFitSummary=self.graph_fit_summary, graphTemplates=self.graph_template_list(),
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
@@ -1084,7 +1086,9 @@ class Workspace:
             if action == "update_install" and (self.analysis_job or self.phase or self.fit or self.workbench
                                                or self.cif_structure or self.graph_import or self.import_preview):
                 raise ValueError("Finish editing before updating.")
-            self.updates.act(action.removeprefix("update_"), confirmed=request.get("confirmed") is True, unsaved=unsaved)
+            self.updates.act(action.removeprefix("update_"), confirmed=request.get("confirmed") is True,
+                             unsaved=unsaved, repository=request.get("repository"), version=request.get("version"),
+                             destination=request.get("destination"))
             return self.snapshot(include_preview=False)
         if self.analysis_job is not None and action not in {"analysis_poll", "analysis_stop"}:
             raise ValueError("Wait for the analysis or stop it before editing the workspace.")
@@ -1219,6 +1223,8 @@ class Workspace:
             self.graph_template(request)
         elif action == "graph_command" and self.kind == "graph":
             self.graph_command(request["source"])
+        elif action == "graph_format" and self.kind == "graph":
+            NativeProperties(self.editor, self.selection).apply(request)
         elif action == "graph_trace" and self.kind == "graph":
             self.graph_trace(request)
         elif action == "fit" and self.kind == "graph":

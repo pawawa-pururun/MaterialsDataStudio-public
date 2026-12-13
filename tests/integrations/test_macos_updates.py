@@ -27,6 +27,7 @@ def image_asset(version, payload=b"test dmg"):
 
 
 def test_catalog_offers_development_and_retained_stable_versions(monkeypatch):
+    monkeypatch.setattr(macos_updates, "bundle_update_repository", lambda _: macos_release.OFFICIAL_REPOSITORY)
     monkeypatch.setattr(macos_updates, "installed_bundle", lambda: Path("/Applications/Test.app"))
     monkeypatch.setattr(macos_updates, "get_release_json", lambda _url: [
         published("0.20.0", image_asset("0.20.0"), image_asset("0.19.0")),
@@ -290,5 +291,43 @@ def test_workspace_updates_skip_old_and_development_builds(monkeypatch):
         service.act("check")
         finish_update(service)
         assert service.status == "failed" and "private" not in str(service.snapshot())
+    finally:
+        service.close()
+
+
+def test_native_version_picker_keeps_manual_images_out_of_installer(monkeypatch, tmp_path):
+    from materials_data_studio import macos_workspace_updates as updates
+
+    official, fork = macos_release.UPDATE_REPOSITORIES
+    monkeypatch.setattr(updates, "__version__", "0.19.0")
+
+    def check(repository):
+        return {"supported": True, "repository": repository, "installedRepository": fork,
+                "plans": [{"version": "0.18.2", "repository": repository, "size": 4,
+                           "filename": "release.dmg", "notes": macos_release.NATIVE_MARKER if repository == fork else ""}]}
+
+    def download(plan, progress):
+        (Path(plan["folder"]) / plan["filename"]).write_bytes(b"test")
+        return {"ready": True}
+
+    monkeypatch.setattr(macos_updates, "check", check)
+    monkeypatch.setattr(macos_updates, "download", download)
+    service = updates.WorkspaceUpdates()
+    try:
+        for repository in (fork, official):
+            service.act("check", repository=repository)
+            finish_update(service)
+            assert service.plan is None and service.snapshot()["versions"] == ["0.18.2"]
+            service.act("select", repository=repository, version="0.18.2")
+            assert service.snapshot()["manual"] == (repository == official)
+        with pytest.raises(ValueError):
+            service.act("select", repository=fork, version="0.18.2")
+        with pytest.raises(ValueError):
+            service.act("download", confirmed=True)
+        service.act("download", confirmed=True, destination=str(tmp_path))
+        finish_update(service)
+        assert service.status == "saved" and (tmp_path / "release.dmg").read_bytes() == b"test"
+        with pytest.raises(ValueError):
+            service.act("install", confirmed=True)
     finally:
         service.close()

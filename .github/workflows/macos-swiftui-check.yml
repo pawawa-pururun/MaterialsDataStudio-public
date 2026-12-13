@@ -39,6 +39,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 20
     env:
+      MDS_TEST_WORKSPACE_RESPONSES: .test-tmp/worker-replies
       UV_PYTHON: '3.12'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'

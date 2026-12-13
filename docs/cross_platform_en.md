@@ -157,3 +157,13 @@ Select the target analysis module and use the toolbar’s + button, or choose Lo
 from the Graph Editor’s + menu. Select multiple files in the dialog or drag files
 from Finder onto either workspace. Review column mappings and CIF settings for each
 file as needed. Cancel skips that file. Any read failures are listed at the end.
+
+### Graph formatting and app versions
+
+Select a graph and choose a target under Detailed Formatting in the right sidebar.
+Search for settings, expand a section, edit the values and press Apply. Use Also apply
+to axes to share just the changed settings with other axes. Undo reverses one application.
+
+In Settings, choose the Software Update source and check for releases. Select a target
+version from that source. Back up your documents before downgrading. For releases
+that require manual installation, save the verified DMG and open it in Finder.
