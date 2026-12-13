@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.search_options import SearchOptions
 from materials_data_studio.ui.action_layout import set_result_table_density
+from materials_data_studio.ui.icons import disclosure_icon
 from materials_data_studio.ui.numeric_inputs import FlexibleDoubleSpinBox
 
 
@@ -142,11 +143,10 @@ class SearchForm(QWidget, SearchOptions):
         self.advanced_search.setText("Advanced search settings…")
         self.advanced_search.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.advanced_search.setCheckable(True)
-        self.advanced_search.setArrowType(Qt.ArrowType.RightArrow)
+        self.advanced_search.setIcon(disclosure_icon(False))
         advanced_search.hide()
         self.advanced_search.toggled.connect(advanced_search.setVisible)
-        self.advanced_search.toggled.connect(lambda expanded: self.advanced_search.setArrowType(
-            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow))
+        self.advanced_search.toggled.connect(lambda expanded: self.advanced_search.setIcon(disclosure_icon(expanded)))
         form.addRow(self.advanced_search)
         form.addRow(advanced_search)
         self.radiation.currentTextChanged.connect(self._radiation)

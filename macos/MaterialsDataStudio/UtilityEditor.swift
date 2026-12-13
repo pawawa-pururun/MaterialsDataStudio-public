@@ -22,6 +22,8 @@ struct UtilityEditor: View {
     @State private var input = ""
     @State private var history: [Calculation] = []
     @State private var selection: Set<UUID> = []
+    @State private var elements: [ElementCell] = []
+    @State private var property = -1
     @State private var radii: [UtilityRadius] = []
     @State private var oxidation: Int?
     @State private var paths: [URL] = []
@@ -50,7 +52,15 @@ struct UtilityEditor: View {
             .padding(.bottom, 16)
             .disabled(model.busy)
         }
-        .frame(minWidth: 620, idealWidth: 700, minHeight: 400, idealHeight: 480)
+        .frame(minWidth: kind == .radii ? 785 : 620, idealWidth: kind == .radii ? 870 : 700,
+               minHeight: kind == .radii ? 665 : 400, idealHeight: kind == .radii ? 710 : 480)
+        .onAppear {
+            if kind == .radii {
+                model.run("utility_elements") { ok in
+                    if ok { elements = model.workspace.utility?.elements ?? [] }
+                }
+            }
+        }
         .background(Color(nsColor: .windowBackgroundColor))
         .interactiveDismissDisabled(model.busy)
         .alert(kind.title, isPresented: Binding(
@@ -106,6 +116,12 @@ struct UtilityEditor: View {
                 TextField("Element Symbol", text: $input).onSubmit(searchRadii)
                 Button("Look Up", action: searchRadii).buttonStyle(.borderedProminent)
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if !elements.isEmpty {
+                ElementGrid(elements: elements, property: $property, selected: input) { symbol in
+                    input = symbol
+                    searchRadii()
+                }
             }
             if !radii.isEmpty {
                 Picker("Oxidation State", selection: $oxidation) {
@@ -213,4 +229,64 @@ private struct Calculation: Identifiable {
     let id = UUID()
     let formula: String
     let mass: Double
+}
+
+private struct ElementGrid: View {
+    let elements: [ElementCell]
+    @Binding var property: Int
+    let selected: String
+    let select: (String) -> Void
+
+    var body: some View {
+        let values = property < 0 ? [] : elements.compactMap { $0.values[property] }
+        let low = values.min() ?? 0
+        let high = values.max() ?? 1
+        VStack {
+            HStack {
+                Picker("Color by", selection: $property) {
+                    Text("Element block").tag(-1)
+                    Text("Atomic radius (Å)").tag(0)
+                    Text("Covalent radius (Å)").tag(1)
+                    Text("Pauling electronegativity").tag(2)
+                }.fixedSize()
+                Spacer()
+                if property >= 0 {
+                    Text(low, format: .number)
+                    LinearGradient(colors: [.purple, .teal, .yellow], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 100, height: 10)
+                    Text(high, format: .number)
+                    Text("Gray: no value").foregroundStyle(.secondary)
+                }
+            }
+            Grid(horizontalSpacing: 3, verticalSpacing: 3) {
+                ForEach(1...9, id: \.self) { row in
+                    GridRow {
+                        ForEach(1...18, id: \.self) { column in
+                            if let cell = elements.first(where: { $0.row == row && $0.column == column }) {
+                                element(cell, low, high)
+                            } else {
+                                Color.clear.frame(height: 33)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func element(_ cell: ElementCell, _ low: Double, _ high: Double) -> some View {
+        let value = property < 0 ? nil : cell.values[property]
+        let ratio = ((value ?? low) - low) / max(high - low, 1e-12)
+        let blockColors: [String: Color] = ["s": .blue, "p": .orange, "d": .teal, "f": .purple]
+        let fill = property < 0 ? blockColors[cell.block] ?? .gray
+            : value == nil ? Color.gray : Color(hue: 0.76 - ratio * 0.6, saturation: 0.83, brightness: 0.87)
+        return Button { select(cell.symbol) } label: {
+            VStack(spacing: 0) {
+                Text(String(cell.id)).font(.system(size: 9))
+                Text(cell.symbol).font(.system(size: 12, weight: .medium))
+            }.frame(maxWidth: .infinity, minHeight: 33)
+                .background(fill.opacity(0.42), in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(selected == cell.symbol ? Color.accentColor : .clear, lineWidth: 2))
+        }.buttonStyle(.plain).help(cell.symbol + " · " + (value.map { String($0) } ?? cell.block))
+    }
 }

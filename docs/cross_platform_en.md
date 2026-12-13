@@ -110,3 +110,43 @@ to create and open an editable experiment.
 The SwiftUI build uses the existing Python session and graph codecs,
 analysis routines and figure exports. Apple Silicon with macOS 15 or later is
 the build target. The zoom controls use Liquid Glass from macOS 26 onward.
+
+### Comparing datasets and refining XRD series on Mac
+
+In Materials Analysis, use the menu beside XRD, MPMS and PPMS to show or hide
+all datasets in the current measurement view or apply a color palette. Control-click
+a dataset to move it up or down. In Graph Editor, select a trace in the Inspector,
+choose its color and opacity, then click **Apply**.
+
+1. Import the measured XRD patterns and a CIF. Open **Sequential Le Bail** in the toolbar.
+2. Choose a phase, radiation and preset. Enable the patterns in the desired order.
+   Enter each condition and press Return. For reference-centered refinement, choose
+   **Set Reference** in the row menu.
+3. Enter both 2θ limits or choose **Use measured limits**, then click **Run**.
+   Pause takes effect after the current pattern. Review Rwp and warnings and use
+   **Show Fit** to inspect the observed, calculated and residual curves.
+4. Use **Export CSV** to save the summary. **Graph Editor…** creates an editable
+   trend or diffraction map. Enter HKL groups such as `1 1 0; 2 0 0` to overlay
+   reflections. Turn off acquisition order to use measured conditions.
+5. Choose **Done** and save the analysis session to keep the sequence and fits.
+
+#### Refinement settings and fit review
+
+In **Sequential Le Bail**, open **Sequence Actions → Edit Strategy** to set
+parameter bounds, initial values, background, stage order and quality thresholds.
+Use **Preflight Check** before a run to check the selected patterns and CIF.
+A check does not replace a fit. Use the menu on a row to assign a branch and
+segment, then choose **Sequence Actions → Phase Segments** to set a different
+CIF and strategy for that segment. A pattern override takes precedence over
+its segment. **Clear Overrides** restores inheritance.
+
+In **Peak Fitting**, choose **Use as Sequential Template** and select the
+current or fitted parameters. To revise one pattern, choose **Open in Peak
+Fitting** on its row and use **Apply to Sequence** to return the fit. **Done**
+returns without applying the changes. Review the fit log before accepting a
+result. Accepted results can be exported as fitted CIFs. **Export Detailed
+Fits** writes the fit data and companion files to the selected folder.
+
+In **Shannon Radii**, use **Color by** to compare atomic radius, covalent radius
+or Pauling electronegativity. Gray indicates missing data. Select an element
+to see the available ionic radii by coordination and oxidation state.

@@ -25,7 +25,9 @@ def input_signature(root: Path) -> str:
     digest = hashlib.sha256()
     for relative in INPUT_FILES:
         digest.update(relative.encode())
-        digest.update((root / relative).read_bytes())
+        # Git can check out the same Python source with CRLF or LF.
+        source = (root / relative).read_bytes().replace(b"\r\n", b"\n")
+        digest.update(source)
     lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
     version = next(p["version"] for p in lock["package"] if p["name"] == "matplotlib")
     digest.update(version.encode())

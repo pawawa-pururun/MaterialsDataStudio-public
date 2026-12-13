@@ -372,9 +372,10 @@ def test_tick_size_fill_dagger_and_label_settings_survive_session(phase_window, 
     assert not widget.phase_label_enabled.isChecked()
     widget.marker.setCurrentText("dagger")
     widget.marker_fill.setText("#abcdef")
-    monkeypatch.setattr('materials_data_studio.modules.xrd.widget.QColorDialog.getColor', lambda *a: QColor("#123456"))
+    monkeypatch.setattr('materials_data_studio.modules.xrd.widget.get_plot_color', lambda *a: QColor("#123456"))
     widget._choose_style_color()
     widget.dataset_list._sync_styles()
+    assert matched.plot_style.color == "#123456"
     assert matched.plot_style.marker_fill_color == "#abcdef"
     widget.phase_label_enabled.setChecked(True)
     widget.phase_label_formula.setChecked(True)

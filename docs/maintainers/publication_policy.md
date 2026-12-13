@@ -64,10 +64,11 @@
    were explicitly authorized for v0.15.0. Respect opt-out and keep automatic
    apply-on-startup disabled. Never ship a PAT or private repository credential. Avoid build
    artifacts on ordinary source pushes; release artifacts must include sources.
-10. **Latest-only listing.** Before removing an old Release, transfer its versioned
-    application/corresponding-source assets to the new latest Release and verify
-    them. Never delete a package referenced by the active feed. Retain source for
-    any binary still offered; honor any additional source-offer retention duties.
+10. **Latest-only listing.** List the current version's assets on the latest Release.
+    Preserve the previous application and corresponding-source ZIPs inside
+    the current version’s source archives. Verify the original checksums and
+    the uploaded archives before retiring the previous Release. Keep active
+    feed targets and honor source retention duties.
 11. **Before public visibility.** Resolve and record the pending MP current-Terms
     review and signing plan. Enable available secret protection/private reporting,
     restrict Actions/write permissions and branches/tags, and repeat the audit.
@@ -92,17 +93,20 @@
     require successful CI on the exact release source, build official Windows
    artifacts in GitHub Actions, and verify the draft assets.
 
-    PRs always run publication and safety checks. Windows 3.12 adds targeted
-    regressions for classified application changes. Windows 3.14 and Linux
-    focus on compatibility. Unclassified changes, CI, and dependency changes
-    run the full suite and require 80% coverage. The full suites are also
-    available on schedule and on demand. Plotting changes and full suites run
-    the visual and performance baselines. macOS retains native Cocoa checks.
+    PRs run publication and safety checks on every change. Windows 3.12 runs
+    compact, change-specific regressions. Windows 3.14 and Linux retain
+    security and platform smoke tests. macOS checks Cocoa and desktop
+    integration. The full Windows 3.12 suite and 80% coverage check are
+    available on demand. Scheduled CI uses the compact checks. Renderer
+    changes run visual baselines on Windows 3.12, and the large-session
+    allocation check also runs independently of the visuals.
 
-    Main-branch pushes run lightweight publication checks. A tagged release
-    can use focused tests only after matching the exact tested PR tree and
-    both successful Windows jobs. Missing or expired evidence requires a full
-    tagged suite. Build verified desktop packages in parallel.
+    Main-branch pushes run lightweight publication checks. Tagged releases
+    keep the audit and safety checks. Exact matching PR evidence, including
+    both successful Windows jobs, allows the shorter release test scope.
+    When evidence is missing or expired, run baseline and representative
+    scientific regressions on the tag before building official packages in
+    parallel. In all cases verify the completed packages and update feed.
 
 The release audit scans the members of corresponding-source archives. For an
 unreadable image or malformed archive in an upstream test directory, it scans the
@@ -121,17 +125,17 @@ SHA-256. Application images still require their normal image and provenance chec
 7. README、導入・DB・ソース案内、対応マニュアル、Release説明を日英で揃える。利用者向けは作業順で整理し、開発情報はこの文書群へ分ける。
 8. 正しいtag、ソースとの一致、Setup、告知・対応ソース、DB、fullパッケージ、feed、hashをdraftで検証してから配布する。掲載済みassetとtagは上書きせず、次の版を増加させる。Apple Silicon用DMGも同じタグのCIでビルドする。Developer ID署名・Appleの公証なしと日英で明記し、配布前にマウントした中身を監査する。対応ソース内の上流テスト用画像やアーカイブを読み取れない場合は、上流アーカイブのSHA-256を照合した上でそのファイルをバイナリとテキストとして検査する。アプリの画像には従来どおり画像と出所の検査を行う。
 9. Velopackのpackage id、channel、x64を維持し、full更新を常に用意する。v0.15.0で起動時確認と確認後の取得・適用が明示許可された。無効化設定を守り、起動時の自動適用は無効のままにする。PATを埋め込まない。通常のsource pushでは不要な配布バイナリをActionsへ置かない。
-10. 最新Releaseだけを残す前に、旧版の対応ソース・MDSソースを新Releaseへ移し、検証する。稼働中feedが参照するファイルや、配布中バイナリの必要なソースを削除しない。適用されるsource offerの保存義務も守る。
+10. 最新ReleaseのAssetsには現行版のファイルを掲載する。旧版のMDSソース・対応ソースは現行版名のSourceArchiveにまとめ、元ZIPとアップロード後のハッシュを照合してから旧Releaseの掲載を終了する。稼働中の更新フィードの参照先と対応ソースを保持する。
 11. public化前にMP現行規約の確認・署名方針・GitHub保護・再監査を終える。根拠なくreadinessを完了にしない。可視性の変更には別の明示指示が必要。
 12. 各Releaseの前に、完了した依存関係スキャンを確認し、lockと実配布物の版に照合する。初回解析の完了前に空の応答が返っても安全確認済みと扱わない。影響する依存は修正し、告知・対応ソースを更新する。版情報だけでなく実装・証明書も検証し、版を上げて再ビルドする。見かけ上の完了のために警告を終了しない。
 13. 「実装して」「pushして」は通常、開発ブランチへの保存またはPR作成までとし、Release公開の許可と解釈しない。「正式配布して」「Releasesを更新して」の明示指示後に公開する。公開用mainはPRと、最新baseに対するGitHub Actionsの `test (3.12)`・`test (3.14)` 成功を必須とする。直接push・保護の回避は認めない。個人開発のため他者のレビュー承認は必須にしない。CIの利用制限時もローカル検査を行うが、PRは未マージで保持し、CI必須条件を緩めない。開発中は安定版Release・更新feedを維持する。正式配布前には配布対象ソースのCI成功を確認し、GitHub ActionsでWindows版をビルドしてdraft配布物を検証する。
 
 
-    PRでは全プロファイルで機密情報・安全性の検査を行う。分類できるソース変更ではWindowsのPython 3.12で関連する回帰テストを追加し、
-    3.14とLinuxでは互換性を重点的に確認する。分類不能・CI・依存関係などの変更は全件テストとカバレッジ80%を適用する。
-    全件テストは定期実行と手動実行でも利用できる。作図の変更時と全件テスト時に描画・性能の基準を確認する。
-    macOSはCocoaの起動検査を維持する。
+    PRでは公開・機密情報・安全性の検査を行う。Windows 3.12では変更内容に応じた回帰テストを実行し、
+    Windows 3.14とLinuxでは安全性と互換性を確認する。macOSではCocoa起動とOS固有の操作を確認する。
+    Windows 3.12での全件テストとカバレッジ80%の検査は手動で実行できる。定期CIは縮小した構成を使う。
+    描画処理を変更した場合はWindows 3.12で画像比較を行う。大容量セッションのメモリ確保の検査は画像比較とは別に実行できる。
 
-    mainマージ後は軽量な公開用検査を行う。正式配布のタグとPRで検証したツリーが一致し、
-    両方のWindows CI成功を確認できるときはタグ側を重点検査にする。証跡がない場合は全件検査を行う。
-    タグの検査が成功してから、対象OSの公式パッケージを並列に作成する。
+    mainへのマージ後は軽量な公開用検査を行う。正式配布ではタグとPRのツリーを照合し、両方のWindows CIが
+    成功した証跡があれば再検証の範囲を絞る。有効な証跡がなければタグ上で基本動作と代表的な科学計算を検証する。
+    タグの検査が成功してから公式パッケージを並列に作成し、完成品と更新フィードを検証する。

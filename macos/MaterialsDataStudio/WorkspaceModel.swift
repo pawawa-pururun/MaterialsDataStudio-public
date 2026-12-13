@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class WorkspaceModel: ObservableObject {
+    var reopenSequence = false
     @Published var workspace = WorkspaceState()
     @Published var preview: NSImage?
     @Published var phasePreview: NSImage?
@@ -16,10 +17,10 @@ final class WorkspaceModel: ObservableObject {
     private var queuedOpen: URL?
 
     var toolIsOpen: Bool {
-        workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil
+        workspace.sequence != nil || workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil
             || workspace.workbench != nil || workspace.recovery != nil || workspace.graphImport != nil
     }
-    var toolIsBusy: Bool { workspace.phase?.busy == true || workspace.fit?.busy == true || workspace.analysisJobBusy == true || workspace.workbench?.busy == true }
+    var toolIsBusy: Bool { workspace.sequence?.busy == true || workspace.phase?.busy == true || workspace.fit?.busy == true || workspace.analysisJobBusy == true || workspace.workbench?.busy == true }
 
     var colorScheme: ColorScheme? {
         switch workspace.appearance {
@@ -65,6 +66,7 @@ final class WorkspaceModel: ObservableObject {
         guard !busy else { return }
         guard workspace.analysisJobBusy != true || ["analysis_poll", "analysis_stop"].contains(command) else { return }
         guard workspace.phase == nil || command.hasPrefix("phase_") else { return }
+        guard workspace.sequence == nil || command.hasPrefix("sequence_") else { return }
         guard workspace.fit == nil || command.hasPrefix("peak_fit_") else { return }
         guard workspace.cifStructure == nil || command.hasPrefix("cif_edit_") else { return }
         guard workspace.workbench == nil || command.hasPrefix("workbench_") else { return }

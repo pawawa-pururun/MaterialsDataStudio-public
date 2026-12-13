@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtGui import QColor
+from matplotlib.colors import to_rgba
+
+from materials_data_studio.core.models import Dataset
 
 PALETTE_STOPS: dict[str, tuple[str, ...]] = {
     "Viridis": ("#440154", "#3B528B", "#21918C", "#5EC962", "#FDE725"),
@@ -15,32 +17,34 @@ PALETTE_STOPS: dict[str, tuple[str, ...]] = {
 
 
 def gradient_colors(stops: tuple[str, ...], count: int) -> list[str]:
-    """Interpolate RGB stops into exactly ``count`` ordered colors."""
+    """Interpolate RGBA stops into exactly ``count`` ordered colors."""
     if count < 0:
         raise ValueError("Color count must not be negative.")
     if count == 0:
         return []
     if not stops:
         raise ValueError("At least one gradient stop is required.")
-    if count == 1:
-        return [QColor(stops[0]).name()]
     positions = np.linspace(0.0, len(stops) - 1, count)
     result: list[str] = []
-    colors = [QColor(value) for value in stops]
-    if not all(color.isValid() for color in colors):
-        raise ValueError("Gradient stops must be valid colors.")
+    colors = [tuple(round(channel * 255) for channel in to_rgba(value)) for value in stops]
     for position in positions:
         lower = min(int(position), len(colors) - 1)
         upper = min(lower + 1, len(colors) - 1)
         fraction = position - lower
-        red = round(colors[lower].red() * (1 - fraction) + colors[upper].red() * fraction)
-        green = round(
-            colors[lower].green() * (1 - fraction)
-            + colors[upper].green() * fraction
+        red, green, blue, alpha = (
+            round(start * (1 - fraction) + end * fraction)
+            for start, end in zip(colors[lower], colors[upper], strict=True)
         )
-        blue = round(
-            colors[lower].blue() * (1 - fraction)
-            + colors[upper].blue() * fraction
-        )
-        result.append(QColor(red, green, blue).name())
+        result.append(f"#{red:02x}{green:02x}{blue:02x}" + (f"{alpha:02x}" if alpha != 255 else ""))
     return result
+
+
+def apply_palette(datasets: list[Dataset], stops: tuple[str, ...]) -> None:
+    for dataset, color in zip(datasets, gradient_colors(stops, len(datasets)), strict=True):
+        dataset.plot_style.color = color
+        dataset.plot_style.marker_edge_color = None
+        for branch in ("zfc_style", "fc_style"):
+            stored = dataset.metadata.get(branch)
+            if isinstance(stored, dict):
+                stored["color"] = color
+                stored["marker_edge_color"] = None

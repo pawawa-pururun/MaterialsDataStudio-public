@@ -24,7 +24,7 @@ from materials_data_studio.tools.pxp_model import (
 
 _WINDOW = re.compile(r"^Window\s+([^()\s]+)\(\)\s*:\s*(Graph|Table|Layout)")
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
-_RGB = re.compile(r"^\((\d+),(\d+),(\d+)\)$")
+_RGB = re.compile(r"^\((\d+),(\d+),(\d+)(?:,(\d+))?\)$")
 _STYLE = re.compile(r"^([A-Za-z][\w]*)(?:\(([^()]*)\))?=(.*)$")
 _FORMAT = re.compile(r"\\(?:F'[^']*'|Zr\d{3}|\]0|Z\d{1,2}|f\d{1,2}|[sK]\([^)]*\)|s[ab][+-]\d{2}|[MBu])")
 _SUPERSCRIPT = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
@@ -119,14 +119,14 @@ def _axis_style(
             axes[index] = replace(axis, style=replace(axis.style, **changes))
 
 
-def _rgb(value: str) -> tuple[int, int, int]:
+def _rgb(value: str) -> tuple[int, ...]:
     match = _RGB.match(re.sub(r"\s+", "", value))
     if not match:
         raise ValueError(value)
-    components = tuple(int(component) for component in match.groups())
+    components = tuple(int(component) for component in match.groups() if component is not None)
     if any(component > 65535 for component in components):
         raise ValueError("RGB components must be in 0..65535")
-    return components  # type: ignore[return-value]
+    return components
 
 
 def _graph_dimension(value: str) -> tuple[float | None, float | None]:
@@ -597,7 +597,7 @@ def _modify_image(
                         issues.append(PxpIssue("ModifyImage", "Invalid color table range"))
             elif key in {"minrgb", "maxrgb", "nanrgb"}:
                 try:
-                    color: tuple[int, int, int] | str | None
+                    color: tuple[int, ...] | str | None
                     color = (
                         _rgb(value)
                         if value.startswith("(")

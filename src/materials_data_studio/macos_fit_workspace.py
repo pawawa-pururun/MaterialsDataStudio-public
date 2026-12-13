@@ -38,6 +38,8 @@ from materials_data_studio.modules.xrd.peak_fitting.reflections import group_ref
 class PeakAnalysis(PeakWorkflow):
     def __init__(self, xrd: Diffraction):
         self.xrd, self.state = xrd, xrd.state
+        self.sequence_apply: Any = None
+        self.sequence_background: Any = None
         self.apply_callback = lambda identity, result, options: xrd._apply_peak_fit_result(identity, result, options, show_progress=False)
         self.splitter = SavedLayout()
         self.status, self.background_status, self.progress_label = Text(), Text(), Text()
@@ -122,7 +124,10 @@ class PeakAnalysis(PeakWorkflow):
         self._background_ready = False
 
         def accept(background):
-            self._save_background(dataset, background, options)
+            if self.sequence_apply is None:
+                self._save_background(dataset, background, options)
+            else:
+                self.sequence_background = background
             self._background_ready = True
             self.state.modified = True
             self.background_status.setText("arPLS background applied.")
@@ -195,7 +200,30 @@ class FitWorkspace:
     def busy(self) -> bool:
         return self.window.job is not None
 
+    def from_sequence(self, sequence, key):
+        from materials_data_studio.modules.xrd.sequential import read_fit
+        from materials_data_studio.modules.xrd.sequential_actions import (
+            pattern_parameters,
+            pattern_settings,
+        )
+
+        row = next(r for r in sequence.sequence.patterns if r.dataset_id == key)
+        dataset, phase, options = sequence.inputs(row)
+        fit = read_fit(sequence.sequence.results.get(key))
+        window = self.window
+        window.sequence_apply = sequence.pattern_callback(row, dataset, phase, options)
+        window.sequence_background = fit.background if fit is not None else None
+        window.restore(pattern_settings(key, phase.dataset_id, options, fit))
+        window.arpls_smoothness.setValue(options.smoothness)
+        window.arpls_ratio.setValue(options.background_ratio)
+        window.arpls_iterations.setValue(options.background_iterations)
+        window._background_ready = fit is not None
+        window._rebuild_parameters(fit.parameters if fit else pattern_parameters(window._initial_parameters(), options))
+        window._refresh_plots()
+
     def save(self) -> None:
+        if self.window.sequence_apply is not None:
+            return
         self.window.xrd.peak_settings = self.window.serialize_state()
 
     def fields(self, labels: dict[str, str]) -> list[dict[str, Any]]:
@@ -255,6 +283,8 @@ class FitWorkspace:
             raise ValueError("Wait for peak fitting or stop it before editing.")
         self.warnings = []
         if action == "choose":
+            if window.sequence_apply is not None and request["key"] in ("phase", "dataset"):
+                raise ValueError("The sequence fixes these inputs.")
             box = self.selectors[request["key"]]
             index = box.findData(request["value"])
             if index < 0:
@@ -317,7 +347,7 @@ class FitWorkspace:
         for key, value in window._current_table_parameters().items():
             parameters.append({**asdict(value), "label": _PARAMETER_LABELS.get(key, key)})
         return {
-            "busy": self.busy, "canStop": True, "hasResult": window._result is not None,
+            "sequenceFit": window.sequence_apply is not None, "busy": self.busy, "canStop": True, "hasResult": window._result is not None,
             "backgroundReady": window._background_ready, "canUndo": window._undo_fit_state is not None,
             "warnings": self.warnings, "backgroundStatus": window.background_status.text(),
             "status": window.status.toPlainText(), "progress": window.progress_bar.value(),

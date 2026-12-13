@@ -16,6 +16,18 @@ def run_utility(command: str, request: dict[str, Any]) -> dict[str, Any]:
     if command == "utility_molar":
         formula = request["formula"].strip()
         return {"molarMass": calculate_molar_mass(formula)}
+    if command == "utility_elements":
+        from pymatgen.core import Element
+
+        from materials_data_studio.tools.shannon import element_position, element_values
+
+        elements = []
+        for number in range(1, 119):
+            element = Element.from_Z(number)
+            row, column, block = element_position(element)
+            elements.append(dict(id=number, symbol=element.symbol, row=row, column=column, block=block,
+                                 values=element_values(element)))
+        return {"elements": elements}
     if command == "utility_radii":
         return {"radii": [{"id": index, **asdict(row)} for index, row in enumerate(shannon_radii_for_element(request["symbol"].strip()))]}
     if command != "utility_rasx":

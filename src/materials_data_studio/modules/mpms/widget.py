@@ -9,10 +9,8 @@ from pathlib import Path
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
-    QColorDialog,
     QComboBox,
     QFormLayout,
     QGroupBox,
@@ -46,6 +44,7 @@ from materials_data_studio.modules.mpms.curie_weiss import (
 from materials_data_studio.modules.mpms.models import FitResult, SweepSegment
 from materials_data_studio.modules.mpms.mpms_workflow import MpmsWorkflow
 from materials_data_studio.modules.mpms.parser import parse_mpms_dc
+from materials_data_studio.plotting.colors import color_code, qt_color
 from materials_data_studio.plotting.matplotlib_backend import (
     FIGURE_FILE_FILTERS,
     export_figure,
@@ -59,7 +58,8 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
     render_plot,
 )
 from materials_data_studio.plotting.styles import default_plot_style
-from materials_data_studio.ui.action_layout import button_role
+from materials_data_studio.ui.action_layout import button_role, install_dataset_import
+from materials_data_studio.ui.analysis_canvas import AnalysisCanvas, ResultsDrawer, reveal_results
 from materials_data_studio.ui.dialogs import show_error, show_warning
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.measurement_tree import MeasurementTree
@@ -67,7 +67,7 @@ from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
 from materials_data_studio.ui.panels import dataset_context, install_settings_panel
-from materials_data_studio.ui.style_inputs import ColorEdit, StyleCombo
+from materials_data_studio.ui.style_inputs import ColorButton, ColorEdit, StyleCombo, get_plot_color
 from materials_data_studio.ui.tasks import run_task
 from materials_data_studio.ui.workspace_layout import (
     WorkspaceSplitter,
@@ -80,6 +80,8 @@ LOGGER = logging.getLogger(__name__)
 
 
 class MpmsWidget(QWidget, MpmsWorkflow):
+    show_results = reveal_results
+
     """Multi-dataset MPMS workspace backed by testable numerical functions."""
 
     def __init__(self, state: ProjectState, parent: QWidget | None = None) -> None:
@@ -183,7 +185,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.style_branch = QComboBox()
         self.style_branch.addItems(["ZFC", "FC"])
         self.style_branch.currentTextChanged.connect(self._load_branch_style)
-        self.branch_color = QPushButton("Choose…")
+        self.branch_color = ColorButton("#2563EB", choose=False)
         self.branch_color.clicked.connect(self._choose_branch_color)
         self.branch_line_style = StyleCombo("line")
         self.branch_line_style.addItems(["-", "--", ":", "-.", "none"])
@@ -195,7 +197,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.branch_marker_size = QDoubleSpinBox()
         self.branch_marker_size.setRange(0, 50)
         self.branch_marker_size.setValue(6)
-        self.branch_marker_fill = ColorEdit("#FFFFFF")
+        self.branch_marker_fill = ColorEdit("#FFFFFF", allow_none=True)
         self.branch_legend = QLineEdit()
         for control in (
             self.branch_line_style,
@@ -207,7 +209,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         ):
             if isinstance(control, QComboBox):
                 control.currentIndexChanged.connect(self._apply_branch_style)
-            elif isinstance(control, QLineEdit):
+            elif isinstance(control, (QLineEdit, ColorEdit)):
                 control.editingFinished.connect(self._apply_branch_style)
             else:
                 control.valueChanged.connect(self._apply_branch_style)
@@ -235,7 +237,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         import_button = QPushButton("Import MPMS Data")
         button_role(import_button, "primary")
         import_button.clicked.connect(self.choose_import_files)
-        left_layout.addWidget(import_button)
+        install_dataset_import(self.dataset_list.toolbar, import_button)
 
         plot_splitter = QSplitter(Qt.Orientation.Vertical)
         plot_splitter.addWidget(self.tabs)
@@ -246,6 +248,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         controls = QWidget()
         controls_layout = QVBoxLayout(controls)
         sample_card = QGroupBox("Sample Information")
+        sample_card.setProperty("sampleScope", True)
         sample_form = QFormLayout(sample_card)
         sample_form.addRow(self.weight_label)
         sample_form.addRow("Sample weight (mg)", self.sample_weight)
@@ -258,7 +261,8 @@ class MpmsWidget(QWidget, MpmsWorkflow):
 
         mt_card = QGroupBox("M–T and Curie-Weiss")
         mt_form = QFormLayout(mt_card)
-        mt_form.addRow("Plot", self.mt_mode)
+        display_card = QGroupBox("M–T display")
+        QFormLayout(display_card).addRow("Plot", self.mt_mode)
         self.manual_split.hide()
         self.fit_branch.hide()
         mt_form.addRow("T min (K)", self.fit_t_min)
@@ -273,7 +277,6 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         button_role(run_fit, "primary")
         run_fit.clicked.connect(self._run_fit)
         mt_form.addRow(run_fit)
-        mt_form.addRow(self.fit_result)
 
         mh_card = QGroupBox("M–H Sweeps")
         mh_form = QFormLayout(mh_card)
@@ -294,24 +297,22 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         style_form.addRow(self.reset_branch_style)
         figure_card = QGroupBox("Export")
         figure_form = QFormLayout(figure_card)
-        figure_form.addRow(self.legend_enabled)
         figure_form.addRow("Width (cm)", self.figure_width)
         figure_form.addRow("Height (cm)", self.figure_height)
         figure_form.addRow("DPI", self.figure_dpi)
         figure_form.addRow(self.transparent)
         figure_form.addRow(self.export_current_view)
-        analysis_log = QPushButton("Export Analysis Log")
-        analysis_log.clicked.connect(self.export_analysis_log)
-        figure_form.addRow(analysis_log)
         controls_layout.addWidget(sample_card)
         controls_layout.addWidget(mt_card)
-        controls_layout.addWidget(mh_card)
         controls_layout.addWidget(style_card)
         controls_layout.addWidget(figure_card)
         controls_layout.addStretch(1)
         controls_scroll = QScrollArea()
         controls_scroll.setWidgetResizable(True)
-        install_settings_panel(controls_scroll, controls, "mpms", "File-shared sample")
+        install_settings_panel(controls_scroll, controls, "mpms", "File-shared sample", sections={
+            mt_card: "Analysis",
+            style_card: "Style", figure_card: "Export",
+        })
 
         splitter = WorkspaceSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(left)
@@ -324,7 +325,22 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.splitter = splitter
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
-        install_workspace(layout, splitter, "mpms")
+        install_workspace(layout, splitter, "mpms", results=[("Curie–Weiss", self.fit_result)])
+        canvas = splitter.widget(1)
+        if isinstance(canvas, AnalysisCanvas):
+            canvas.set_legend(self.legend_enabled)
+            canvas.set_plot_mode(self.tabs)
+            row = canvas.add_plot_settings(display_card, mh_card, visible_when={
+                self.mt_mode: lambda: self.tabs.currentIndex() == 0,
+                self.field_unit: lambda: self.tabs.currentIndex() == 1,
+                self.magnetization_unit: lambda: self.tabs.currentIndex() == 1,
+                self.center_zero: lambda: self.tabs.currentIndex() == 1,
+            })
+            self.tabs.currentChanged.connect(row.refresh)
+            from materials_data_studio.ui.action_layout import icon_action
+            drawer = canvas.findChild(ResultsDrawer)
+            if drawer is not None:
+                drawer.add_header_action(icon_action("Export Analysis Log", "export", self.export_analysis_log))
 
     def choose_import_files(self) -> None:
         """Open a multi-file MPMS chooser."""
@@ -414,7 +430,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.branch_legend.setText(
             style.legend_text or f"{dataset.display_name} {self.style_branch.currentText()}"
         )
-        self.branch_color.setStyleSheet(f"background-color: {style.color};")
+        self.branch_color.set_color(style.color)
         for control in controls:
             control.blockSignals(False)
 
@@ -444,13 +460,13 @@ class MpmsWidget(QWidget, MpmsWorkflow):
             return
         branch = self.style_branch.currentText()
         style = self._branch_style(dataset, branch)
-        color = QColorDialog.getColor(QColor(style.color), self)
+        color = get_plot_color(qt_color(style.color), self)
         if color.isValid():
-            style.color = color.name()
+            style.color = color_code(color)
             dataset.metadata[f"{branch.lower()}_style"] = style.to_dict()
             if dataset.metadata.get("measurement_parent"):
                 dataset.plot_style = style
-            self.branch_color.setStyleSheet(f"background-color: {color.name()};")
+            self.branch_color.set_color(color_code(color))
             self.state.modified = True
             self.dataset_list.refresh_style_indicators()
             self.refresh_plot()

@@ -11,7 +11,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
-    QColorDialog,
     QComboBox,
     QFormLayout,
     QHBoxLayout,
@@ -31,12 +30,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from materials_data_studio.plotting.colors import color_code, qt_color
 from materials_data_studio.tools.pxp_model import PxpDocument, PxpGraph
 from materials_data_studio.tools.pxp_recreation import formatted_text
 from materials_data_studio.tools.pxp_render import render_graph, render_wave
 from materials_data_studio.tools.pxp_style import COLORMAPS, igor_rgb, marker
 from materials_data_studio.tools.windows import ToolWindow
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.style_inputs import ColorButton, get_plot_color
 from materials_data_studio.ui.workspace_layout import (
     WorkspaceSplitter,
     install_workspace,
@@ -54,6 +55,39 @@ class _LazyPxpBackend:
         from materials_data_studio.tools.pxp_backend import Igor2Backend
 
         return Igor2Backend().open(path)
+
+
+class FigurePaper(QWidget):
+    """Scale the editor's paper inside the workspace without changing document geometry."""
+
+    def __init__(self, canvas: FigureCanvasQTAgg) -> None:
+        super().__init__()
+        self.setProperty("figureDesk", True)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.canvas = canvas
+        canvas.setParent(self)
+        self.aspect = 1.6
+        self.scale = 1.0
+
+    def set_page(self, width: float, height: float) -> None:
+        if width > 0 and height > 0:
+            self.aspect = width / height
+            self.position_page()
+
+    def set_scale(self, scale: float) -> None:
+        self.scale = scale
+        self.position_page()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.position_page()
+
+    def position_page(self) -> None:
+        available_w = max(1, self.width() - 34)
+        available_h = max(1, self.height() - 34)
+        width = max(1, int(min(available_w, available_h * self.aspect) * self.scale))
+        height = max(1, int(width / self.aspect))
+        self.canvas.setGeometry((self.width() - width) // 2, (self.height() - height) // 2, width, height)
 
 
 class PxpViewerWindow(ToolWindow):
@@ -104,7 +138,8 @@ class PxpViewerWindow(ToolWindow):
         self.figure = Figure(figsize=(8, 5), dpi=100)
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.canvas.mpl_connect("resize_event", self._canvas_resized)
-        chart_layout.addWidget(self.canvas, 1)
+        self.paper = FigurePaper(self.canvas)
+        chart_layout.addWidget(self.paper, 1)
         self.wave_table = QTableWidget()
         self.wave_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.wave_table.setVisible(False)
@@ -420,7 +455,7 @@ class PxpViewerWindow(ToolWindow):
             selector.setMaximumHeight(105)
             self.option_form.addRow("Trace", selector)
             visible = QCheckBox("Visible")
-            color = QPushButton("Color…")
+            color = ColorButton("#2563EB", choose=False)
             width = QLineEdit()
             marker_box = QComboBox()
             for label, value in [("None", ""), ("Circle", "o"), ("Square", "s"),
@@ -443,8 +478,8 @@ class PxpViewerWindow(ToolWindow):
                 symbol = settings.get("marker", marker(trace.marker) if trace.mode in {2, 3, 4} else "")
                 marker_box.setCurrentIndex(max(0, marker_box.findData(symbol)))
                 current_color = settings.get("color", igor_rgb(trace.color_igor))
-                swatch = current_color if isinstance(current_color, str) else QColor.fromRgbF(*current_color).name()
-                color.setStyleSheet(f"background-color: {swatch};")
+                swatch = current_color if isinstance(current_color, str) else color_code(QColor.fromRgbF(*current_color))
+                color.set_color(swatch)
                 self._building = False
 
             def trace_change(field: str, value: Any) -> None:
@@ -453,10 +488,10 @@ class PxpViewerWindow(ToolWindow):
                     self._change(graph, "traces", graph.traces[index].name, field, value)
 
             def choose_color() -> None:
-                chosen = QColorDialog.getColor(parent=self)
+                chosen = get_plot_color(qt_color(color.color()), parent=self)
                 if chosen.isValid():
-                    trace_change("color", chosen.name())
-                    color.setStyleSheet(f"background-color: {chosen.name()};")
+                    trace_change("color", color_code(chosen))
+                    color.set_color(color_code(chosen))
 
             selector.currentRowChanged.connect(configure)
             visible.toggled.connect(lambda checked: trace_change("visible", checked))

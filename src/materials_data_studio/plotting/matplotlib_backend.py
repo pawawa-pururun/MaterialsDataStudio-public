@@ -166,13 +166,16 @@ def build_figure(
         grid_visible = spec.grid_enabled and appearance.show_grid
         axis.grid(grid_visible)
         if grid_visible:
+            from matplotlib.colors import to_rgba
+
             for gridline in (*axis.get_xgridlines(), *axis.get_ygridlines()):
                 gridline.set_color(colors.grid)
                 gridline.set_linewidth(appearance.grid_width)
-                gridline.set_alpha(appearance.grid_opacity)
+                gridline.set_alpha(to_rgba(colors.grid)[3] * appearance.grid_opacity)
         legend = axis.get_legend()
         if legend is not None:
             legend.set_visible(appearance.show_legend)
+            legend.get_frame().set_alpha(None)
             legend.get_frame().set_facecolor(colors.legend_background)
             legend.get_frame().set_edgecolor(colors.legend_border)
             for text in legend.get_texts():

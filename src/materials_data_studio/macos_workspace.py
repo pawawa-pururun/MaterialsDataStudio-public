@@ -51,6 +51,7 @@ from materials_data_studio.macos_preferences import (
     reset_preferences,
     save_preferences,
 )
+from materials_data_studio.macos_sequence import SequenceWorkspace
 from materials_data_studio.macos_session import AnalysisSession
 from materials_data_studio.macos_utilities import run_utility
 from materials_data_studio.macos_workbench import Workbench
@@ -64,6 +65,7 @@ from materials_data_studio.plotting.appearance import (
 )
 from materials_data_studio.plotting.figure_export import analysis_view_range
 from materials_data_studio.plotting.matplotlib_backend import build_figure, export_figure
+from materials_data_studio.plotting.palettes import PALETTE_STOPS, apply_palette
 from materials_data_studio.plotting.plot_spec import PlotSpec
 from materials_data_studio.tools.command_engine import CommandEngine, execute_document_command
 from materials_data_studio.tools.command_services import DocumentServices
@@ -99,6 +101,7 @@ class Workspace:
         self.cif_structure: CifWorkspace | None = None
         self.phase: PhaseWorkspace | None = None
         self.phase_plot: PlotSpec | None = None
+        self.sequence: SequenceWorkspace | None = None
         self.fit: FitWorkspace | None = None
         self.fit_plot: PlotSpec | PeakFitResult | None = None
         self.analysis_job: Task | None = None
@@ -195,6 +198,40 @@ class Workspace:
             self.fit = FitWorkspace(widget)
         if self.fit is None:
             raise ValueError("Open Peak Fitting first.")
+        if action == "return":
+            window = self.fit.window
+            if self.fit.busy or window.sequence_apply is None:
+                raise ValueError("Finish the sequence fit first.")
+            if request.get("apply"):
+                if window._result is None or not window.sequence_apply(window._result, window._configuration()):
+                    raise ValueError("The fit or its input changed. Reopen the pattern.")
+                self.analysis.checkpoint()
+            self.fit = None
+            self.fit_plot = None
+            return self.snapshot()
+        if action == "template":
+            from materials_data_studio.modules.xrd.sequential import Pattern, Sequence
+            from materials_data_studio.modules.xrd.sequential_actions import template_strategy
+
+            if self.fit.busy:
+                raise ValueError("Wait for peak fitting to finish.")
+            self.fit.set_fields(request)
+            window = self.fit.window
+            config = window._configuration()
+            result = window._result if request.get("fitted") else None
+            options = template_strategy(config, result, (window.arpls_smoothness.value(), window.arpls_ratio.value(),
+                                                         window.arpls_iterations.value()))
+            self.fit.save()
+            saved = window.xrd.sequence_state()
+            sequence = Sequence(name=request.get("name", "").strip() or "Peak Fitting", strategy=options,
+                                patterns=[Pattern(config.dataset_id)], reference_id=config.dataset_id)
+            window.xrd.restore_sequence_state({"active": sequence.sequence_id,
+                "sequences": [*saved.get("sequences", []), sequence.state()]})
+            self.analysis.state.modified = True
+            self.analysis.checkpoint()
+            self.fit = None
+            self.fit_plot = None
+            return self.snapshot()
         if action == "close":
             if self.fit.busy:
                 raise ValueError("Wait for the current calculation before closing Peak Fitting.")
@@ -202,7 +239,7 @@ class Workspace:
             self.fit = None
             self.fit_plot = None
             return self.snapshot()
-        if action != "open":
+        if action not in {"open", "initial"}:
             self.fit.act(action, request)
         fit = self.fit.snapshot()
         if self.fit.pending_checkpoint and not fit["busy"]:
@@ -420,6 +457,22 @@ class Workspace:
             if value not in {"main", "residual"} or (value == "residual" and self.residual_plot(widget) is None):
                 raise ValueError("This plot is unavailable.")
             self.analysis_view = value
+        elif action in {"visibility_all", "palette", "move_dataset"}:
+            datasets = [d for d in window.active_analysis().dataset_list.datasets()
+                        if not d.metadata.get("measurement_container")]
+            if action == "visibility_all":
+                for dataset in datasets:
+                    dataset.visible = request["visible"] is True
+            elif action == "palette":
+                apply_palette(datasets, PALETTE_STOPS[request["name"]])
+            else:
+                direction = request["direction"]
+                if direction not in (-1, 1):
+                    raise ValueError("Invalid move direction.")
+                if not window.state.move_in_subset([d.dataset_id for d in datasets], request["id"], direction):
+                    return
+            window.state.modified = True
+            window.refresh_analysis_modules()
         elif action == "visibility":
             dataset = next(d for d in window.state.datasets if d.dataset_id == request["id"])
             dataset.visible = request["visible"] is True
@@ -436,7 +489,7 @@ class Workspace:
                 raise ValueError("Switch to XRD to edit a diffraction setting.")
             widget = window.active_widget()
             name = request["id"]
-            supported = {"display_axis", "log_y_axis", "normalization", "stacking",
+            supported = {"legend_enabled", "display_axis", "log_y_axis", "normalization", "stacking",
                          "stacking_offset", "scale", "offset", "wavelength"}
             if name not in supported:
                 raise ValueError("Unknown diffraction setting.")
@@ -504,7 +557,7 @@ class Workspace:
         result = []
         for name, label in (
             ("display_axis", "Display axis"), ("log_y_axis", "Logarithmic intensity"),
-            ("stacking", "Stacking"), ("stacking_offset", "Stack offset"),
+            ("legend_enabled", "Show Legend"), ("stacking", "Stacking"), ("stacking_offset", "Stack offset"),
             ("normalization", "Normalization"), ("scale", "Scale"),
             ("offset", "Offset"), ("wavelength", "Wavelength (Å)"),
         ):
@@ -664,8 +717,10 @@ class Workspace:
         field, value = request["field"], request["value"]
         if field == "visible" and isinstance(value, bool):
             option, argument = "hide", str(int(not value))
-        elif field == "color" and isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
-            option, argument = "rgb", "(" + ",".join(str(int(value[i:i + 2], 16) * 257) for i in (1, 3, 5)) + ")"
+        elif field == "color" and isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", value):
+            from materials_data_studio.plotting.colors import igor_color
+
+            option, argument = "rgb", "(" + ",".join(map(str, igor_color(value))) + ")"
         elif field == "mode" and type(value) is int and value in {0, 2, 3, 4, 5, 6}:
             option, argument = "mode", str(value)
         elif field in {"line_width", "marker_size"} and isinstance(value, (int, float)) and not isinstance(value, bool) and .01 <= value <= 100:
@@ -898,7 +953,7 @@ class Workspace:
                 path=str(state.path) if state.path else None,
                 module=state.active_module.value, dirty=state.modified,
                 canUndo=window.history.canUndo(), canRedo=window.history.canRedo(),
-                tabs=self.analysis_fields(), options=self.xrd_options(),
+                palettes=list(PALETTE_STOPS), tabs=self.analysis_fields(), options=self.xrd_options(),
                 analysisControls=describe(active), analysisJobBusy=self.analysis_job is not None,
                 analysisFeedback=self.analysis_feedback,
                 analysisSelected=selected_dataset.dataset_id if selected_dataset else None,
@@ -963,6 +1018,8 @@ class Workspace:
         system_theme = request.get("systemTheme")
         if system_theme in ("light", "dark"):
             self.system_theme = system_theme
+        if self.sequence is not None and not action.startswith("sequence_"):
+            raise ValueError("Close Sequential Le Bail first.")
         if action.startswith("update_"):
             unsaved = bool((self.analysis and self.analysis.state.modified) or self.graph_has_changes)
             if action == "update_install" and (self.analysis_job or self.phase or self.fit or self.workbench
@@ -989,6 +1046,62 @@ class Workspace:
             return self.recovery_action(action.removeprefix("recovery_"), request)
         if action.startswith("phase_") and self.kind == "analysis":
             return self.phase_action(action.removeprefix("phase_"), request)
+        if action.startswith("sequence_") and self.kind == "analysis":
+            assert self.analysis is not None
+            widget = self.analysis.active_widget()
+            if not isinstance(widget, Diffraction):
+                raise ValueError("Select XRD first.")
+            if action == "sequence_inspect" and self.sequence is not None:
+                from dataclasses import asdict
+
+                from materials_data_studio.modules.xrd.sequential import Pattern
+
+                seq = self.sequence.sequence
+                target, key = request["target"], request["id"]
+                pattern = next((r for r in seq.patterns if r.dataset_id == key), Pattern(key))
+                options = (seq.effective(pattern) if target == "pattern" else
+                           seq.effective(Pattern("", segment=key)) if target == "segment" else seq.strategy)
+                return {**self.snapshot(include_preview=False), "sequence": {**self.sequence.snapshot(), "editing": asdict(options)}}
+            if action == "sequence_fit" and self.sequence is not None:
+                if self.sequence.task or self.sequence.queue:
+                    raise ValueError("Stop the sequence first.")
+                adapter = FitWorkspace(widget)
+                adapter.from_sequence(self.sequence, request["id"])
+                self.analysis.checkpoint()
+                self.fit = adapter
+                self.sequence = None
+                return self.fit_action("initial", request)
+            if action == "sequence_graph" and self.sequence is not None:
+                document = self.sequence.graph(request)
+                self.analysis.checkpoint()
+                self.open_graph_document(document)
+                self.sequence = None
+                return self.snapshot()
+            if action == "sequence_preview" and self.sequence is not None:
+                from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+                from materials_data_studio.modules.xrd.sequential import read_fit
+
+                result = read_fit(self.sequence.sequence.results.get(request["id"]))
+                if result is None:
+                    raise ValueError("No fit available.")
+                figure = build_fit_figure(result)
+                figure.set_dpi(120)
+                FigureCanvasAgg(figure)
+                payload = self.sequence.snapshot()
+                payload["preview"] = render_preview(figure)
+                return {**self.snapshot(include_preview=False), "sequence": payload}
+            if action == "sequence_open" and self.sequence is None:
+                self.sequence = SequenceWorkspace(widget)
+            elif self.sequence is not None:
+                self.sequence.act(action.removeprefix("sequence_"), request)
+            else:
+                raise ValueError("Open Sequential Le Bail first.")
+            if action == "sequence_close":
+                self.sequence = None
+                self.analysis.checkpoint()
+                return self.snapshot()
+            return {**self.snapshot(include_preview=False), "sequence": self.sequence.snapshot()}
         if action.startswith("peak_fit_") and self.kind == "analysis":
             return self.fit_action(action.removeprefix("peak_fit_"), request)
         if action == "open":
@@ -1024,7 +1137,7 @@ class Workspace:
             self.cif_action(action.removeprefix("cif_edit_"), request)
             if self.cif_structure is not None:
                 return self.snapshot(include_preview=False)
-        elif action in {"module", "tab", "analysis_view", "visibility", "recipe", "dataset", "xrd_option", "background", "clear_background"} and self.kind == "analysis":
+        elif action in {"module", "tab", "analysis_view", "visibility", "visibility_all", "palette", "move_dataset", "recipe", "dataset", "xrd_option", "background", "clear_background"} and self.kind == "analysis":
             self.analysis_action(action, request)
         elif action == "select" and self.kind == "graph" and self.editor is not None:
             self.editor.document.graph(request["value"])

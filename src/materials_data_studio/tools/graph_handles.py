@@ -101,11 +101,14 @@ class DrawingSelectionOverlay(QWidget):
             self.paint_insertion(insertion)
             return
         index = window.drawing_selected
+        if index is None:
+            self.paint_property_selection()
+            return
         artist = next(
             (a for a, target in window.artist_targets.items() if target == ("drawing", str(index))),
             None,
         )
-        if index is None or artist is None or window.graph() is None:
+        if artist is None or window.graph() is None:
             return
         painter = QPainter(self)
         painter.setPen(QPen(QColor("#246bff"), 1))
@@ -146,6 +149,38 @@ class DrawingSelectionOverlay(QWidget):
                 p = point(xy)
                 painter.setBrush(QColor("#ffffff" if i % 3 == 0 else "#e9416a"))
                 painter.drawRect(QRectF(p.x() - 3, p.y() - 3, 6, 6))
+        painter.end()
+
+    def paint_property_selection(self) -> None:
+        window = self._graph_window
+        page = window.properties.currentWidget()
+        if page is None or not window.options.isVisible() or not window.artist_targets:
+            return
+        kind = page.property("graph_property_kind")
+        if kind not in ("axis", "trace"):
+            return
+        selected = window.property_widgets.get(kind, {}).get("selected", ())
+        targets = [(artist, identifier) for artist, (key, identifier) in window.artist_targets.items()
+                   if key == kind and identifier in selected]
+        if not targets:
+            return
+        ratio, height = window.canvas.device_pixel_ratio, window.figure.bbox.height
+        painter = QPainter(self)
+        painter.setPen(QPen(self.palette().link().color(), 1.3, Qt.PenStyle.DashLine))
+        for artist, _identifier in targets:
+            if kind == "axis" and type(artist).__name__ == "Spine":
+                path = artist.get_path().transformed(artist.get_transform())
+                for start, stop in zip(path.vertices, path.vertices[1:], strict=False):
+                    painter.drawLine(QPointF(start[0] / ratio, (height - start[1]) / ratio),
+                                     QPointF(stop[0] / ratio, (height - stop[1]) / ratio))
+            elif kind == "trace" and hasattr(artist, "get_path"):
+                vertices = artist.get_path().vertices
+                if len(vertices):
+                    points = artist.get_transform().transform(vertices[::max(1, len(vertices) // 64)])
+                    ax = artist.axes
+                    point = next((p for p in points if np.isfinite(p).all() and ax.bbox.contains(*p)), None)
+                    if point is not None:
+                        painter.drawEllipse(QPointF(point[0] / ratio, (height - point[1]) / ratio), 5, 5)
         painter.end()
 
     def insertion_geometry(self, drag: Any) -> tuple[np.ndarray, np.ndarray]:

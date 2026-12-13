@@ -9,14 +9,16 @@ from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QColorDialog, QInputDialog, QMenu, QMessageBox
+from PySide6.QtGui import QAction, QColor
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
 
+from materials_data_studio.plotting.colors import color_code
 from materials_data_studio.tools.graph_actions import graph_action, show_analysis, wave_action
 from materials_data_studio.tools.graph_export import data_columns
 from materials_data_studio.tools.graph_fit import MODELS
 from materials_data_studio.tools.graph_symbols import style_icon, visual_choices
 from materials_data_studio.tools.pxp_model import PxpAxis
+from materials_data_studio.ui.style_inputs import get_plot_color
 
 if TYPE_CHECKING:
     from materials_data_studio.tools.graph_window import GraphEditorWindow
@@ -215,9 +217,9 @@ def graph_context_menu(window: GraphEditorWindow, event: Any) -> QMenu:
         for label, color in (("Black", "#000000"), ("Blue", "#2869ad"), ("Red", "#c73737"), ("Green", "#22865c")):
             action(label, lambda c=color: modify(color=c), color_menu)
         def choose_color() -> None:
-            color = QColorDialog.getColor(parent=window, title="Trace Color")
+            color = get_plot_color(QColor(), window, "Trace Color")
             if color.isValid():
-                modify(color=color.name())
+                modify(color=color_code(color))
         action("Custom…", choose_color, color_menu)
         menu.addSeparator()
         action("Bring to Front", lambda: reorder(len(graph.traces)))

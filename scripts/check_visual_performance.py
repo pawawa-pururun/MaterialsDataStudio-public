@@ -104,10 +104,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--update-baselines", action="store_true")
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--safety-only", action="store_true", help="Check large-profile allocation and round-trip integrity")
     arguments = parser.parse_args()
-    followup = subprocess.run([sys.executable, str(ROOT / "scripts/benchmark_followup.py")], check=True,
-                              timeout=120, capture_output=True, text=True, encoding="utf-8")
-    report = {"visual": visual_checks(arguments.update_baselines), "performance": performance_checks(), "startup": startup_check(), "followup": json.loads(followup.stdout), "python": sys.version.split()[0], "platform": sys.platform}
+    report = {"performance": performance_checks(), "python": sys.version.split()[0], "platform": sys.platform}
+    if not arguments.safety_only:
+        followup = subprocess.run([sys.executable, str(ROOT / "scripts/benchmark_followup.py")], check=True,
+                                  timeout=120, capture_output=True, text=True, encoding="utf-8")
+        report.update(visual=visual_checks(arguments.update_baselines), startup=startup_check(),
+                      followup=json.loads(followup.stdout))
     payload = json.dumps(report, indent=2)
     if arguments.report:
         arguments.report.parent.mkdir(parents=True, exist_ok=True)

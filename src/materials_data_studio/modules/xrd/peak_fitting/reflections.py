@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+from numpy.typing import NDArray
 
 from materials_data_studio.core.exceptions import AnalysisError
 from materials_data_studio.modules.xrd.cif_backend import UnitCell, independent_cell_parameters
@@ -13,8 +14,10 @@ from materials_data_studio.modules.xrd.peak_fitting.models import (
 from materials_data_studio.modules.xrd.simulation import parse_hkl_label as parse_hkl_label
 
 
-def d_spacing(hkl: tuple[int, int, int], cell: UnitCell) -> float:
-    """Calculate d(hkl) from the inverse direct-lattice metric tensor."""
+def d_spacings(hkls: tuple[tuple[int, int, int], ...], cell: UnitCell) -> NDArray[np.float64]:
+    """Calculate all d(hkl) values using a single reciprocal metric per cell."""
+    if not hkls:
+        return np.empty(0, dtype=float)
     if min(cell.a, cell.b, cell.c) <= 0:
         raise AnalysisError("Lattice lengths must be positive.")
     if any(not 0 < angle < 180 for angle in (cell.alpha, cell.beta, cell.gamma)):
@@ -32,11 +35,26 @@ def d_spacing(hkl: tuple[int, int, int], cell: UnitCell) -> float:
         reciprocal_metric = np.linalg.inv(metric)
     except np.linalg.LinAlgError as exc:
         raise AnalysisError("The lattice metric is singular.") from exc
-    indices = np.asarray(hkl, dtype=float)
-    inverse_d_squared = float(indices @ reciprocal_metric @ indices)
-    if not np.isfinite(inverse_d_squared) or inverse_d_squared <= 0:
+    indices = np.asarray(hkls, dtype=float)
+    inverse_d_squared = np.sum((indices @ reciprocal_metric) * indices, axis=1)
+    if not np.isfinite(inverse_d_squared).all() or np.any(inverse_d_squared <= 0):
         raise AnalysisError("The reflection does not have a positive finite d spacing.")
-    return float(1.0 / np.sqrt(inverse_d_squared))
+    return 1.0 / np.sqrt(inverse_d_squared)
+
+
+def d_spacing(hkl: tuple[int, int, int], cell: UnitCell) -> float:
+    return float(d_spacings((hkl,), cell)[0])
+
+
+def shifted_two_thetas(spacings: NDArray[np.float64], wavelength: float,
+                      zero_shift: float, displacement: float) -> NDArray[np.float64]:
+    if wavelength <= 0 or not np.isfinite(wavelength):
+        raise AnalysisError("Wavelength must be positive and finite.")
+    argument = wavelength / (2.0 * spacings)
+    if not np.isfinite(argument).all() or np.any((argument < 0) | (argument > 1)):
+        raise AnalysisError("A reflection lies outside the valid Bragg-law domain.")
+    theta = np.arcsin(argument)
+    return np.rad2deg(2.0 * theta) + zero_shift + displacement * np.cos(theta)
 
 
 def shifted_two_theta(

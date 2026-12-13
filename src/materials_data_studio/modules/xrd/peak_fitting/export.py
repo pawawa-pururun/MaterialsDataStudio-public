@@ -19,8 +19,11 @@ from materials_data_studio.modules.xrd.peak_fitting.models import (
 )
 from materials_data_studio.version import __version__
 
+FIT_ARRAY_FIELDS = ("x", "observed", "calculated", "background", "residual", "weighted_residual",
+                    "fit_mask", "excluded_mask")
 
-def result_to_state(result: PeakFitResult) -> dict[str, Any]:
+
+def result_to_state(result: PeakFitResult, *, include_arrays: bool = True) -> dict[str, Any]:
     """Convert a fit result to JSON-compatible session state."""
     return {
         "parameters": {
@@ -68,14 +71,7 @@ def result_to_state(result: PeakFitResult) -> dict[str, Any]:
             }
             for group in result.groups
         ],
-        "x": result.x.tolist(),
-        "observed": result.observed.tolist(),
-        "calculated": result.calculated.tolist(),
-        "background": result.background.tolist(),
-        "residual": result.residual.tolist(),
-        "weighted_residual": result.weighted_residual.tolist(),
-        "fit_mask": result.fit_mask.tolist(),
-        "excluded_mask": result.excluded_mask.tolist(),
+        **({name: getattr(result, name).tolist() for name in FIT_ARRAY_FIELDS} if include_arrays else {}),
         "statistics": {
             name: getattr(result.statistics, name)
             for name in result.statistics.__dataclass_fields__

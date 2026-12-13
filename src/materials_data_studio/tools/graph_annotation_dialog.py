@@ -8,7 +8,6 @@ from dataclasses import replace
 from typing import Any
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.colors import to_rgb
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -30,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from materials_data_studio.plotting.colors import igor_color
 from materials_data_studio.tools.graph_document import EditableGraphDocument
 from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer, explicit_font
 from materials_data_studio.tools.graph_trace_dialogs import unique_name
@@ -38,11 +38,7 @@ from materials_data_studio.tools.pxp_style import COLORMAPS
 from materials_data_studio.ui.style_inputs import ColorEdit, FontEdit, colormap_swatches
 
 
-def rgb(value: str) -> tuple[int, int, int]:
-    return tuple(round(v * 65535) for v in to_rgb(value))  # type: ignore[return-value]
-
-
-def color_text(value: tuple[int, int, int] | None) -> str:
+def color_text(value: tuple[int, ...] | None) -> str:
     return "#" + "".join(f"{round(v / 257):02x}" for v in (value or (0, 0, 0)))
 
 
@@ -278,7 +274,7 @@ class AnnotationDialog(QDialog):
         style_keys = {"anchor", "x_percent", "y_percent", "frame", "frame_style", "frame_width", "transparent", "background_mode", "exterior", "padding", "shadow", "font_size", "line_spacing",
                       "symbol_size", "symbol_width", "symbol_min_width", "symbol_max_width", "vertical", "width", "height", "height_percent", "log_axis"}
         style = replace(self.annotation_style, **{k: v for k, v in values.items() if k in style_keys},
-                        color=rgb(values["color"]), frame_color=rgb(values["frame_color"]), background_color=rgb(values["background_color"]))
+                        color=igor_color(values["color"]), frame_color=igor_color(values["frame_color"]), background_color=igor_color(values["background_color"]))
         if style.font_size != self.annotation_style.font_size:
             style = replace(style, inherit_graph_font=style.font_size == 0)
         if style.padding != self.annotation_style.padding:
@@ -286,7 +282,7 @@ class AnnotationDialog(QDialog):
         if self.kind == "Tag":
             line_color = values["tag_line_color"]
             tag_style = {key: value for key, value in values.items() if key.startswith("tag_")}
-            tag_style["tag_line_color"] = rgb(line_color) if line_color else None
+            tag_style["tag_line_color"] = igor_color(line_color) if line_color else None
             style = replace(style, **tag_style)
         graph = self.graph
         if self.deleted:

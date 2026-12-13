@@ -398,11 +398,10 @@ def test_long_axis_form_scrolls_without_compressed_controls(qtbot):
     record = window.property_widgets['axis']
     first = record['widgets']['minimum'][0]
     second = record['widgets']['maximum'][0]
-    sections = record['sections']
-    scroll = next(sections.widget(i) for i in range(sections.count())
-                  if sections.widget(i).widget() is first.parentWidget())
+    scroll = record['sections']
     assert isinstance(scroll, QScrollArea)
-    sections.setCurrentWidget(scroll)
+    assert scroll.isAncestorOf(first) and scroll.isAncestorOf(second)
+    assert first.isVisible() and second.isVisible()
     scroll.setFixedHeight(70)
     qtbot.wait(20)
     assert scroll.widget().height() > scroll.viewport().height()

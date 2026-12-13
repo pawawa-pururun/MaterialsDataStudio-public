@@ -23,11 +23,13 @@ from materials_data_studio.ui.style_inputs import colormap_swatches
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_build_rejects_stale_or_damaged_previews(tmp_path: Path):
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_build_rejects_stale_or_damaged_previews(tmp_path: Path, newline: bytes):
     for relative in (*INPUT_FILES, "uv.lock"):
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / relative, path)
+        source = (ROOT / relative).read_bytes().replace(b"\r\n", b"\n")
+        path.write_bytes(source.replace(b"\n", newline))
     shutil.copytree(ROOT / "resources/previews", tmp_path / "resources/previews")
     ensure_assets(tmp_path, check_only=True)
     image = tmp_path / "resources/previews/graph-previews.png"

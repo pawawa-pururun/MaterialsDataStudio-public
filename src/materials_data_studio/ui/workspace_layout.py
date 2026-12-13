@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from contextlib import suppress
 
-from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtCore import QByteArray, QSignalBlocker, Qt
 from PySide6.QtGui import QAction, QColor, QPainter
 from PySide6.QtWidgets import (
     QMainWindow,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.settings import create_settings
+from materials_data_studio.ui.icons import interface_icon
 from materials_data_studio.ui.localization import tr
 
 
@@ -51,100 +52,155 @@ class ResizeHandle(QSplitterHandle):
 class WorkspaceSplitter(QSplitter):
     panel_actions: list[QAction]
     view_actions: list[QAction]
+    focus_action: QAction
 
     def createHandle(self):
         return ResizeHandle(self.orientation(), self)
 
-    def reset_columns(self):
+    def reset_columns(self) -> None:
         if self.count() != 3:
             return
-        for index in (0, 2):
-            widget = self.widget(index)
-            if widget is not None:
-                widget.show()
-        for button in getattr(self, "panel_actions", []):
-            button.setChecked(True)
-        self.setSizes([270, max(200, self.width()-630), 340])
-        self._remember()
+        self.focus_action.setChecked(False)
+        self.panel_preference = [True, True]
+        self.narrow_side = None
+        self.expanded_sizes = [232, max(560, self.width() - 554), 308]
+        self._save_preferences()
+        self.update_panels()
 
-    def _remember(self, *_args):
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not hasattr(self, "panel_preference"):
+            return
+        narrow = self.width() < 1000
+        if self.narrow != narrow:
+            self.narrow = narrow
+            self.narrow_side = None
+            self.update_panels()
+
+    def update_panels(self) -> None:
+        visible = ([False, False] if self.focus_action.isChecked()
+                   else [self.narrow_side == side for side in (0, 2)] if self.narrow
+                   else self.panel_preference)
+        for side, shown, action in zip((0, 2), visible, self.panel_actions, strict=True):
+            pane = self.widget(side)
+            if pane is not None:
+                pane.setVisible(shown)
+            with QSignalBlocker(action):
+                action.setChecked(shown)
+            action.setIcon(panel_icon(side, shown))
+        widths = list(self.expanded_sizes)
+        available = self.width() - self.handleWidth() * sum(visible)
+        if available > 0:
+            widths[1] = max(560, available - sum(widths[i] for i, shown in zip((0, 2), visible, strict=True) if shown))
+        self.setSizes(widths)
+
+    def toggle_panel(self, side: int, shown: bool) -> None:
+        self.focus_action.setChecked(False)
+        if self.narrow:
+            self.narrow_side = side if shown else None
+        else:
+            self.panel_preference[side // 2] = shown
+            self._save_preferences()
+        self.update_panels()
+
+    def focus_canvas(self, focused: bool) -> None:
+        if focused:
+            self._remember()
+        window = self.window()
+        workspace = getattr(window, "command_workspace", None)
+        if isinstance(window, QMainWindow) and workspace is not None:
+            saved = window.property("mdsFocusedDockState")
+            if focused:
+                window.setProperty("mdsFocusedDockState", window.saveState())
+                workspace.console_dock.hide()
+                workspace.procedure_dock.hide()
+            elif isinstance(saved, QByteArray):
+                window.restoreState(saved)
+                window.setProperty("mdsFocusedDockState", None)
+        self.update_panels()
+
+    def _save_preferences(self) -> None:
+        settings = create_settings()
         key = self.property("workspaceKey")
-        if key and self.count() == 3:
-            settings = create_settings()
-            # Keep usable expanded widths when temporarily focusing the plot.
-            if all((widget := self.widget(i)) is not None and not widget.isHidden() for i in (0, 2)):
-                settings.setValue(f"ui/columns/{key}", self.sizes())
+        for side, shown in zip((0, 2), self.panel_preference, strict=True):
+            settings.setValue(f"ui/panels/{key}/{side}", shown)
+        settings.setValue(f"ui/columns/{key}", self.expanded_sizes)
+
+    def _remember(self, *_args) -> None:
+        if self.narrow or self.count() != 3:
+            return
+        self.expanded_sizes = self._visible_sizes()
+        self._save_preferences()
+
+    def session_sizes(self) -> list[int]:
+        if self.narrow or self.focus_action.isChecked():
+            return list(self.expanded_sizes)
+        return self._visible_sizes()
+
+    def _visible_sizes(self) -> list[int]:
+        return [size if size else remembered
+                for size, remembered in zip(self.sizes(), self.expanded_sizes, strict=True)]
+
+    def restore_session_sizes(self, sizes) -> None:
+        if not isinstance(sizes, list) or len(sizes) != 3:
+            return
+        with suppress(TypeError, ValueError):
+            self.expanded_sizes = [value if (value := int(size)) > 0 else remembered
+                                   for size, remembered in zip(sizes, self.expanded_sizes, strict=True)]
+            self.update_panels()
 
 
-def install_workspace(layout: QVBoxLayout, splitter: WorkspaceSplitter, key: str) -> None:
+def install_workspace(
+    layout: QVBoxLayout, splitter: WorkspaceSplitter, key: str,
+    *, results: list[tuple[str, QWidget]] | None = None,
+    canvas_controls: bool = True,
+) -> None:
     splitter.setProperty("workspaceKey", key)
     splitter.setHandleWidth(7)
     splitter.setChildrenCollapsible(False)
     for index in range(3):
         splitter.setStretchFactor(index, 1 if index == 1 else 0)
-    saved = create_settings().value(f"ui/columns/{key}")
-    sizes = [270, 850, 340]
+    settings = create_settings()
+    splitter.narrow = False
+    splitter.narrow_side = None
+    splitter.panel_preference = [str(settings.value(f"ui/panels/{key}/{side}", "true")).lower() != "false"
+                                 for side in (0, 2)]
+    saved = settings.value(f"ui/columns/{key}")
+    splitter.expanded_sizes = [232, 850, 308]
     if isinstance(saved, list) and len(saved) == 3:
         with suppress(ValueError, TypeError):
-            sizes = [max(0, int(value)) for value in saved]
-    splitter.setSizes(sizes)
-    splitter.splitterMoved.connect(splitter._remember)
+            splitter.expanded_sizes = [max(1, int(value)) for value in saved]
     splitter.panel_actions = []
-    splitter.view_actions = []
-    for title, index in (("Datasets panel", 0), ("Settings panel", 2)):
-        button = QAction(title, splitter)
-        button.setCheckable(True)
-        button.setChecked(True)
-        def toggle(shown, number=index):
-            if not shown:
-                splitter._remember()
-            widget = splitter.widget(number)
-            if widget is not None:
-                widget.setVisible(shown)
-            create_settings().setValue(f"ui/panels/{key}/{number}", shown)
-            if shown:
-                values = create_settings().value(f"ui/columns/{key}")
-                if isinstance(values, list) and len(values) == 3:
-                    splitter.setSizes([int(v) for v in values])
-        button.toggled.connect(toggle)
-        splitter.view_actions.append(button)
-        splitter.panel_actions.append(button)
+    for title, side in (("Datasets panel", 0), ("Settings panel", 2)):
+        action = QAction(title, splitter)
+        action.setCheckable(True)
+        action.toggled.connect(lambda shown, index=side: splitter.toggle_panel(index, shown))
+        splitter.panel_actions.append(action)
     focus = QAction("Focus graph" if key == "graph_editor" else "Focus plot", splitter)
-    def focus_plot():
-        splitter._remember()
-        for button in splitter.panel_actions:
-            button.setChecked(False)
-        workspace = getattr(splitter.window(), "command_workspace", None)
-        if workspace is not None:
-            window = splitter.window()
-            if isinstance(window, QMainWindow) and window.property("mdsFocusedDockState") is None:
-                window.setProperty("mdsFocusedDockState", window.saveState())
-            for name in ("console_dock", "procedure_dock"):
-                dock = getattr(workspace, name)
-                create_settings().setValue(f"ui/dockHeight/{name}", dock.height())
-                dock.setProperty("mdsFocusWasVisible", dock.isVisible())
-                dock.hide()
-    focus.triggered.connect(focus_plot)
-    splitter.view_actions.append(focus)
+    focus.setCheckable(True)
+    focus.toggled.connect(splitter.focus_canvas)
+    splitter.focus_action = focus
     reset = QAction("Reset layout", splitter)
     reset.triggered.connect(splitter.reset_columns)
-    splitter.view_actions.append(reset)
+    splitter.view_actions = [*splitter.panel_actions, focus, reset]
     if key == "graph_editor":
         restore = QAction("Restore panels", splitter)
-        def restore_panels():
-            window = splitter.window()
-            state = window.property("mdsFocusedDockState")
-            if isinstance(window, QMainWindow) and isinstance(state, QByteArray):
-                window.restoreState(state)
-                window.setProperty("mdsFocusedDockState", None)
-            for button in splitter.panel_actions:
-                button.setChecked(True)
-        restore.triggered.connect(restore_panels)
+        restore.triggered.connect(lambda: focus.setChecked(False) if focus.isChecked() else splitter.reset_columns())
         splitter.view_actions.append(restore)
+    elif canvas_controls:
+        center = splitter.widget(1)
+        if center is not None:
+            from materials_data_studio.ui.analysis_canvas import AnalysisCanvas
+
+            canvas = AnalysisCanvas(center, focus)
+            canvas.setMinimumWidth(560)
+            if results:
+                canvas.add_results(results)
+            splitter.insertWidget(1, canvas)
+            splitter.setStretchFactor(1, 1)
     layout.addWidget(splitter, 1)
-    for index, button in zip((0, 2), splitter.panel_actions, strict=True):
-        shown = str(create_settings().value(f"ui/panels/{key}/{index}", "true")).lower() != "false"
-        button.setChecked(shown)
+    splitter.update_panels()
+    splitter.splitterMoved.connect(splitter._remember)
     for index in (0, 1):
         widget = splitter.widget(index)
         if widget is not None:
@@ -212,7 +268,8 @@ def restore_graph_panels(window: QMainWindow) -> None:
 
 
 def save_graph_panels(window: QMainWindow) -> None:
-    create_settings().setValue("ui/graphDockState", window.saveState())
+    saved = window.property("mdsFocusedDockState")
+    create_settings().setValue("ui/graphDockState", saved if isinstance(saved, QByteArray) else window.saveState())
     workspace = getattr(window, "command_workspace", None)
     if workspace is not None:
         create_settings().setValue("graph/console_expanded", workspace.console_expanded)
@@ -242,3 +299,16 @@ def populate_view_menu(menu: QMenu, splitter: WorkspaceSplitter, *, prepend: boo
         menu.insertAction(anchor, action) if anchor is not None else menu.addAction(action)
     if anchor is not None:
         menu.insertSeparator(anchor)
+
+
+def panel_icon(side: int, visible: bool):
+    return interface_icon("panel_left" if side == 0 else "panel_right",
+                          tone="primary" if visible else "text_muted")
+
+
+def panel_button(action: QAction):
+    from materials_data_studio.ui.analysis_canvas import action_button
+
+    button = action_button(action, icon_only=True)
+    button.setProperty("panelToggle", True)
+    return button

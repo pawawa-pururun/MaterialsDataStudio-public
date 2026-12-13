@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QInputDialog,
     QLabel,
     QLayout,
@@ -46,12 +47,13 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QTabWidget,
-    QToolButton,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 from shiboken6 import isValid
 
+from materials_data_studio.plotting.colors import igor_color, qt_color
 from materials_data_studio.tools.graph_actions import (
     edit_annotation,
     import_itx,
@@ -76,6 +78,7 @@ from materials_data_studio.tools.graph_drawing import (
 from materials_data_studio.tools.graph_handles import DrawingSelectionOverlay, modifier
 from materials_data_studio.tools.graph_history import GraphEditorController
 from materials_data_studio.tools.graph_menus import graph_context_menu, zoom_region
+from materials_data_studio.tools.graph_property_panels import AxisSelector, PropertySections
 from materials_data_studio.tools.graph_render import (
     IgorMatplotlibRenderer,
     explicit_font,
@@ -99,9 +102,10 @@ from materials_data_studio.tools.pxp_render import (
 )
 from materials_data_studio.tools.pxp_style import COLORMAPS
 from materials_data_studio.tools.pxp_window import PxpViewerWindow
+from materials_data_studio.ui.action_layout import compact_action
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.icons import toolbar_icon
-from materials_data_studio.ui.panels import compact_forms
+from materials_data_studio.ui.panels import compact_forms, fit_combo_contents
 from materials_data_studio.ui.style_inputs import ColorEdit, FontEdit, colormap_swatches
 from materials_data_studio.ui.tasks import blocking_task, run_task
 
@@ -195,6 +199,11 @@ class GraphEditorWindow(PxpViewerWindow):
         # the first press resizes the canvas and invalidates the blit background
         # and Axes held by an in-progress drawing.
         self.statusBar()
+        center = self.splitter.widget(1)
+        center_layout = center.layout() if center is not None else None
+        if isinstance(center_layout, QVBoxLayout):
+            center_layout.removeWidget(self.compatibility)
+        self.statusBar().addWidget(self.compatibility, 1)
         self.navigation = NavigationToolbar2QT(self.canvas, self)
         self.navigation.hide()
         self.canvas.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -209,15 +218,22 @@ class GraphEditorWindow(PxpViewerWindow):
         self.option_layout.insertWidget(1, self.property_selector)
         self.property_selector.currentIndexChanged.connect(self.properties.setCurrentIndex)
         self.properties.currentChanged.connect(self.property_selector.setCurrentIndex)
+        self.properties.currentChanged.connect(self._property_category_changed)
+        self.property_breadcrumb = QLabel()
+        self.property_breadcrumb.setWordWrap(True)
+        self.property_breadcrumb.setTextFormat(Qt.TextFormat.PlainText)
+        self.property_breadcrumb.setProperty("mdsLiteralData", True)
+        self.property_breadcrumb.setProperty("inspectorHeader", True)
+        self.option_layout.insertWidget(1, self.property_breadcrumb)
         self.property_search = QLineEdit()
-        self.property_search.setPlaceholderText("Search properties…")
+        self.property_search.setPlaceholderText("Search current properties…")
         self.property_search.setClearButtonEnabled(True)
-        self.option_layout.insertWidget(2, self.property_search)
-        self._property_hits: list[tuple[QWidget, QTabWidget, QScrollArea, QWidget]] = []
+        self.option_layout.insertWidget(3, self.property_search)
+        self._property_hits: list[tuple[PropertySections, str, QWidget]] = []
         self.property_matches = QListWidget()
         self.property_matches.setMaximumHeight(106)
         self.property_matches.hide()
-        self.option_layout.insertWidget(3, self.property_matches)
+        self.option_layout.insertWidget(4, self.property_matches)
         self.property_search.textChanged.connect(self._refresh_property_search)
         self.property_search.returnPressed.connect(self._jump_to_property)
         for key, step in ((Qt.Key.Key_Down, 1), (Qt.Key.Key_Up, -1)):
@@ -228,7 +244,7 @@ class GraphEditorWindow(PxpViewerWindow):
         self.property_matches.itemActivated.connect(lambda _item: self._jump_to_property())
         self.property_matches.itemClicked.connect(lambda _item: self._jump_to_property())
         self.option_layout.takeAt(self.option_layout.count() - 1)
-        self.options.setMinimumWidth(330)
+        self.options.setMinimumWidth(300)
         self.property_widgets: dict[str, dict[str, Any]] = {}
         heading_item = self.option_layout.itemAt(0)
         heading = heading_item.widget() if heading_item is not None else None
@@ -257,7 +273,13 @@ class GraphEditorWindow(PxpViewerWindow):
         )
         self._action("Create reviewed sharing copy…", lambda: share_graphs(self))
         self._action("Image ROI / line profiles…", lambda: roi_dialog(self))
-        self._action("Compatibility report…", lambda: compatibility_dialog(self))
+        compatibility_action = self._action("Compatibility report…", lambda: compatibility_dialog(self))
+        from materials_data_studio.ui.analysis_canvas import action_button
+        from materials_data_studio.ui.icons import interface_icon
+        compatibility_action.setIcon(interface_icon("info"))
+        compatibility_button = action_button(compatibility_action, icon_only=True)
+        compatibility_button.setProperty("statusIcon", True)
+        self.statusBar().addWidget(compatibility_button)
         self._action("Processing history / command recipe…", lambda: history_dialog(self))
         self.edit_menu = self.menuBar().addMenu("Edit")
         self.quick_toolbar = self.addToolBar("Graph Quick Actions")
@@ -279,10 +301,34 @@ class GraphEditorWindow(PxpViewerWindow):
         self.redo_action.setEnabled(False)
         self.quick_toolbar.addAction(self.undo_action)
         self.quick_toolbar.addAction(self.redo_action)
+        fit_page = QAction(interface_icon("graph"), "Fit page", self)
+        self.page_zoom = QComboBox()
+        self.page_zoom.setAccessibleName("Page zoom")
+        self.page_zoom.setProperty("mdsTranslateItems", True)
+        self.page_zoom.addItem("Fit page", 1.0)
+        for percentage in (90, 75, 60):
+            self.page_zoom.addItem(f"{percentage}%", percentage / 100)
+        self.page_zoom.currentIndexChanged.connect(lambda _value: self.paper.set_scale(self.page_zoom.currentData()))
+        fit_page.triggered.connect(lambda: self.page_zoom.setCurrentIndex(0))
+        self.quick_toolbar.addWidget(self.page_zoom)
+        self.quick_toolbar.addAction(fit_page)
+        from materials_data_studio.ui.workspace_layout import panel_button
+
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.quick_toolbar.addWidget(spacer)
+        self.pane_controls = QWidget()
+        row = QHBoxLayout(self.pane_controls)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        for action in self.splitter.panel_actions:
+            row.addWidget(panel_button(action))
+        self.quick_toolbar.addWidget(self.pane_controls)
         self.update_icons()
         self.drawing_grid_overlay = DrawingGridOverlay(self.canvas)
         self.drawing_selection_overlay = DrawingSelectionOverlay(self)
         self.drawing_selection_overlay.show()
+        self.tree.itemExpanded.connect(self._expand_graph_targets)
         install_drawing_toolbar(self)
         self._insert_drag: dict[str, Any] | None = None
         self.rubber_band = GraphSelectionBand(QRubberBand.Shape.Rectangle, self.canvas)
@@ -338,7 +384,6 @@ class GraphEditorWindow(PxpViewerWindow):
         self.history_memory = QLabel()
         self.history_memory.setProperty("mdsLiteralData", True)
         self.statusBar().addPermanentWidget(self.history_memory)
-        from PySide6.QtWidgets import QHBoxLayout
 
         from materials_data_studio.tools.graph_actions import graph_action
         self.start_panel = QWidget()
@@ -691,6 +736,7 @@ class GraphEditorWindow(PxpViewerWindow):
         self._title()
         if hasattr(self, "property_matches"):
             self._refresh_property_search()
+            self._describe_property_target()
 
     def _state_changed(self, *_args: Any) -> None:
         from shiboken6 import isValid
@@ -716,6 +762,7 @@ class GraphEditorWindow(PxpViewerWindow):
         if self.editor is None:
             return
         self._resize_timer.stop()
+        self.paper.set_page(*self.renderer.export_size(graph))
         self._drag = None
         self.clear_region()
         previous = getattr(self, "_rendered_state", None)
@@ -786,6 +833,42 @@ class GraphEditorWindow(PxpViewerWindow):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         ) == QMessageBox.StandardButton.Yes
 
+    def _expand_graph_targets(self, item: QTreeWidgetItem) -> None:
+        if self.document is None or item.childCount():
+            return
+        value = item.data(0, Qt.ItemDataRole.UserRole)
+        if not isinstance(value, tuple) or value[0] != "graph":
+            return
+        graph = next((candidate for candidate in self.document.graphs if candidate.name == value[1]), None)
+        if graph is None:
+            return
+        from materials_data_studio.ui.localization import tr
+
+        for kind, caption, names in (
+            ("axis", "Axes", [axis.name for axis in graph.axes]),
+            ("trace", "Traces", [trace.name for trace in graph.traces]),
+        ):
+            if names:
+                container = QTreeWidgetItem(item, [tr(caption)])
+                for name in names:
+                    child = QTreeWidgetItem(container, [name])
+                    child.setData(0, Qt.ItemDataRole.UserRole, (kind, name, graph.name))
+
+    def _selected(self, item: QTreeWidgetItem | None, old: QTreeWidgetItem | None) -> None:
+        value = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
+        if isinstance(value, tuple) and len(value) == 3:
+            kind, identifier, name = value
+            category = item.parent() if item is not None else None
+            graph_item = category.parent() if category is not None else None
+            if self._selection != ("graph", name):
+                super()._selected(graph_item, old)
+            if self._selection == ("graph", name):
+                self.select_target(kind, identifier)
+            return
+        super()._selected(item, old)
+        if item is not None and isinstance(value, tuple) and value[0] == "graph":
+            self._expand_graph_targets(item)
+
     def _show_selection(self) -> None:
         graph = self.graph()
         if hasattr(self, "duplicate_graph_action"):
@@ -830,6 +913,7 @@ class GraphEditorWindow(PxpViewerWindow):
         self.options.setEnabled(True)
         super()._show_selection()
         self._refresh_property_search()
+        self._describe_property_target()
         self.send_to_igor_action.setEnabled(self.editor is not None)
         if self.editor is not None and self._selection[0] == "table":
             from materials_data_studio.tools.graph_tables import show_table
@@ -845,6 +929,7 @@ class GraphEditorWindow(PxpViewerWindow):
             wave = next((w for w in self.document.waves if w.id == self._selection[1]), None) if self.document else None
             if wave:
                 button = QPushButton("Edit working wave…")
+                compact_action(button, "rename")
                 button.clicked.connect(lambda _checked=False, path=wave.igor_path: wave_action(self, "edit", path))
                 self.option_form.addRow(button)
                 self.compatibility.setText(f"{wave.igor_path} · {wave.dtype} · {wave.shape} · Working wave (original PXP preserved)")
@@ -945,22 +1030,45 @@ class GraphEditorWindow(PxpViewerWindow):
             *[(f"margin_{side}", f"{side.title()} margin", display(dict(graph.style.margins).get(side)), float)
               for side in ("left", "right", "bottom", "top")]]
 
+    def _property_category_changed(self, *_args) -> None:
+        if hasattr(self, "property_search"):
+            self.property_search.clear()
+            self._describe_property_target()
+
+    def _describe_property_target(self) -> None:
+        from materials_data_studio.ui.localization import tr
+
+        active = self.properties.currentWidget()
+        name = str(active.property("graph_property_kind")) if active is not None else ""
+        record = self.property_widgets.get(name, {})
+        graph = self.graph()
+        if graph is not None and record:
+            targets = ", ".join(record.get("selected", ()))
+            title = tr(record["title"])
+            self.property_breadcrumb.setText(f"{graph.name} › {title}" + (f" ({targets})" if targets else ""))
+            self.property_search.setToolTip(tr("Search only the current property category."))
+        else:
+            self.property_breadcrumb.clear()
+        if hasattr(self, "drawing_selection_overlay"):
+            self.drawing_selection_overlay.update()
+
     def _refresh_property_search(self) -> None:
         from materials_data_studio.ui.localization import tr
         from materials_data_studio.ui.panels import matches_ui_text
 
-        query = self.property_search.text().strip()
         self.property_matches.clear()
         self._property_hits.clear()
+        query = self.property_search.text().strip()
         self.property_matches.setVisible(bool(query))
         if not query:
             return
-        for record in self.property_widgets.values():
-            category = record["title"]
-            for key, caption, section, group, scroll, control in record.get("search_fields", ()):
-                if control.isEnabled() and matches_ui_text(query, key.replace("_", " "), caption, section, group, category):
-                    self._property_hits.append((record["page"], record["sections"], scroll, control))
-                    self.property_matches.addItem(f"{tr(caption)}\n{tr(category)} › {tr(section)}")
+        active = self.properties.currentWidget()
+        name = str(active.property("graph_property_kind")) if active is not None else ""
+        record = self.property_widgets.get(name, {})
+        for key, caption, section, group, control in record.get("search_fields", ()):
+            if control.isEnabled() and matches_ui_text(query, key.replace("_", " "), caption, section, group, record["title"]):
+                self._property_hits.append((record["sections"], section, control))
+                self.property_matches.addItem(f"{tr(caption)}\n{tr(section)}")
         if self._property_hits:
             self.property_matches.setCurrentRow(0)
         else:
@@ -970,32 +1078,21 @@ class GraphEditorWindow(PxpViewerWindow):
         row = self.property_matches.currentRow()
         if not 0 <= row < len(self._property_hits):
             return
-        page, sections, scroll, control = self._property_hits[row]
+        sections, section, control = self._property_hits[row]
         if not control.isEnabled():
             self._refresh_property_search()
             return
-        self.properties.setCurrentWidget(page)
-        sections.setCurrentWidget(scroll)
         self.property_search.clear()
-        scroll.ensureWidgetVisible(control, 8, 20)
-        control.setFocus(Qt.FocusReason.OtherFocusReason)
-
-    @staticmethod
-    def _property_section_menu(sections: QTabWidget, menu: QMenu) -> None:
-        menu.clear()
-        for index in range(sections.count()):
-            action = menu.addAction(sections.tabText(index))
-            action.setCheckable(True)
-            action.setChecked(index == sections.currentIndex())
-            action.triggered.connect(lambda _checked=False, target=index: sections.setCurrentIndex(target))
+        sections.focus_property(section, control)
 
     def _tab(self, title: str, kind: str, identifiers: list[str], fields: Any) -> None:
-        from materials_data_studio.tools.graph_property_panels import AxisSelector
         page = QWidget()
         page.setProperty("graph_property_kind", kind)
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
         header = QFormLayout()
+        header.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        header.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         if kind == "axis":
             graph = self.graph()
             horizontal = {"bottom", "top", *(t.x_axis for t in graph.traces)} if graph else {"bottom", "top"}
@@ -1005,22 +1102,7 @@ class GraphEditorWindow(PxpViewerWindow):
             selector.addItems(identifiers)
         header.addRow("Selected object", selector)
         outer.addLayout(header)
-        sections = QTabWidget()
-        sections.setDocumentMode(True)
-        sections.setUsesScrollButtons(True)
-        sections.tabBar().setExpanding(False)
-        sections.tabBar().setProperty("navigation", "inspector")
-        sections.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
-        more_sections = QToolButton()
-        more_sections.setText("⋯")
-        more_sections.setToolTip("Show all property sections")
-        more_sections.setAccessibleName("Show all property sections")
-        more_sections.setProperty("sectionToggle", True)
-        section_menu = QMenu(more_sections)
-        section_menu.aboutToShow.connect(lambda: self._property_section_menu(sections, section_menu))
-        more_sections.setMenu(section_menu)
-        more_sections.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        sections.setCornerWidget(more_sections)
+        sections = PropertySections()
         outer.addWidget(sections, 1)
         index = self.properties.addTab(page, title)
         record: dict[str, Any] = {"selector": selector, "page": page, "sections": sections, "title": title,
@@ -1037,6 +1119,7 @@ class GraphEditorWindow(PxpViewerWindow):
             incoming = fields(identifier)
             if record.get("selected") == selected and {key for key, *_ in incoming} == set(record["widgets"]):
                 self._sync_property_values(record, incoming, fields, selected)
+                self._describe_property_target()
                 return
             if kind == "axis":
                 self._selected_property_axes = selected
@@ -1058,15 +1141,12 @@ class GraphEditorWindow(PxpViewerWindow):
                     apply_fields(previous)
                     return
             record["identifier"], record["selected"] = identifier, selected
+            self._describe_property_target()
             record["widgets"], record["initial"] = {}, {}
-            old_section = sections.tabBar().tabData(sections.currentIndex())
-            while sections.count():
-                old = sections.widget(0)
-                sections.removeTab(0)
-                if old is not None:
-                    old.deleteLater()
-            forms = {}
-            scrolls = {}
+            previous_sections = {name for name, (_, toggle, _) in sections.sections.items() if toggle.isChecked()}
+            initial = not sections.sections
+            sections.clear()
+            forms: dict[str, QFormLayout] = {}
             record["search_fields"] = []
             groups = {}
             other_fields = [{k: v for k, _caption, v, _parser in fields(name)} for name in selected[1:]]
@@ -1074,22 +1154,16 @@ class GraphEditorWindow(PxpViewerWindow):
                 property_group,
                 property_section,
             )
-            for key, caption, value, parser in fields(identifier):
+            primary_sections = {"axis": ("Axis Range", "Auto / Man Ticks", "Axis Label", "Grid"),
+                                "trace": ("Line", "Symbol", "Error Bars"),
+                                "geometry": ("Size", "Margins", "Fonts")}.get(kind, ())
+            order = {name: index for index, name in enumerate(primary_sections)}
+            ordered_fields = sorted(incoming, key=lambda entry: order.get(property_section(kind, entry[0]), len(order)))
+            for key, caption, value, parser in ordered_fields:
                 section = property_section(kind, key)
                 if section not in forms:
-                    content = QWidget()
-                    form = QFormLayout(content)
-                    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-                    scroll = QScrollArea()
-                    scroll.setProperty("sidebarPanel", True)
-                    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-                    scroll.setWidgetResizable(True)
-                    scroll.setWidget(content)
-                    section_index = sections.addTab(scroll, section)
-                    sections.tabBar().setTabData(section_index, section)
-                    sections.setTabToolTip(section_index, section)
-                    forms[section] = form
-                    scrolls[section] = scroll
+                    expanded = section in previous_sections or (initial and len(forms) < 2)
+                    forms[section] = sections.add_section(section, expanded)
                 form = forms[section]
                 group = property_group(kind, key)
                 if group:
@@ -1098,6 +1172,7 @@ class GraphEditorWindow(PxpViewerWindow):
                         box.setProperty("flatSection", True)
                         group_form = QFormLayout(box)
                         group_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+                        group_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
                         form.addRow(box)
                         groups[group] = group_form
                     form = groups[group]
@@ -1115,6 +1190,7 @@ class GraphEditorWindow(PxpViewerWindow):
                         if key == "color_table":
                             colormap_swatches(widget)
                         widget.setCurrentIndex(max(0, widget.findData(value)))
+                    fit_combo_contents(widget)
                     value = widget.currentData()
                 elif parser is bool:
                     widget = QCheckBox()
@@ -1122,7 +1198,8 @@ class GraphEditorWindow(PxpViewerWindow):
                     value = bool(value)
                 else:
                     control = FontEdit if key in {"font", "font_family"} else ColorEdit if key in {"color", "marker_fill", "marker_edge"} or key.endswith("_color") else QLineEdit
-                    widget = control("" if value is None else str(value))
+                    color_value = "" if value is None else str(value)
+                    widget = ColorEdit(color_value, allow_none=True) if key == "marker_fill" else control(color_value)
                     if parser in {float, int}:
                         widget.setPlaceholderText("Auto / inherited")
                     value = widget.text()
@@ -1147,7 +1224,7 @@ class GraphEditorWindow(PxpViewerWindow):
                 caption_label = QLabel(caption)
                 caption_label.setWordWrap(True)
                 form.addRow(caption_label, widget)
-                record["search_fields"].append((key, caption, section, group or "", scrolls[section], widget))
+                record["search_fields"].append((key, caption, section, group or "", widget))
                 record["widgets"][key] = (widget, parser)
                 record["initial"][key] = value
                 def commit_value(*_args, field=key, control=widget):
@@ -1165,13 +1242,12 @@ class GraphEditorWindow(PxpViewerWindow):
                     widget.stateChanged.connect(commit_value)
                 else:
                     widget.editingFinished.connect(commit_value)
-                    if isinstance(widget, ColorEdit):
-                        widget.colorChosen.connect(commit_value)
             record["form"] = next(iter(forms.values()), None)
             if kind == "axis":
                 button = QPushButton("New From Auto Ticks")
                 forms["Auto / Man Ticks"].addRow(button)
                 auto = QPushButton("Set to auto values")
+                compact_action(auto, "status_stale")
                 forms["Auto / Man Ticks"].addRow(auto)
                 auto.clicked.connect(lambda: self.manual_tick_defaults(record["selected"]))
                 button.clicked.connect(lambda: self.create_user_ticks(record["selected"]))
@@ -1200,14 +1276,12 @@ class GraphEditorWindow(PxpViewerWindow):
             if kind == "trace":
                 error_form = forms["Error Bars"]
                 options = QPushButton("Options…")
+                compact_action(options, "settings")
                 error_form.addRow(options)
                 options.clicked.connect(lambda: self.edit_error_options(record["identifier"]))
                 z_button = QPushButton("Set as f(z)…")
                 forms["Set as f(z)"].addRow(z_button)
                 z_button.clicked.connect(lambda: self.edit_z_options(record["identifier"]))
-            for i in range(sections.count()):
-                if sections.tabBar().tabData(i) == old_section:
-                    sections.setCurrentIndex(i)
             compact_forms(page)
             from materials_data_studio.ui.localization import translate_tree
             translate_tree(page)
@@ -1644,9 +1718,9 @@ class GraphEditorWindow(PxpViewerWindow):
                     changes[formula_key] = source_changes[formula_key]
                     prefix = "x_error" if direction == "X" else "error"
                     changes[prefix + "_low"] = changes[prefix + "_high"] = None
-            rgb = QColor(color.text()) if color.text() else None
-            if rgb is not None and (not rgb.isValid() or rgb.alpha() != 255):
-                raise ValueError("Enter an opaque RGB color or leave the field blank")
+            rgb = qt_color(color.text()) if color.text() else None
+            if rgb is not None and not rgb.isValid():
+                raise ValueError("Enter an RGB color or leave the field blank")
             if shading.isChecked() and boxes.isChecked():
                 raise ValueError("Select either shading or boxes")
             display = "shade" if shading.isChecked() else "box" if boxes.isChecked() else "bars"
@@ -1655,16 +1729,16 @@ class GraphEditorWindow(PxpViewerWindow):
             if display == "box" and not ((changes["error_low"] or changes["y_error_formula"])
                                          and (changes["x_error_low"] or changes["x_error_formula"])):
                 raise ValueError("Error boxes require both X and Y error sources")
-            fill_rgb = QColor(fill.text()) if fill.text() else None
+            fill_rgb = qt_color(fill.text()) if fill.text() else None
             if fill_rgb is not None and not fill_rgb.isValid():
                 raise ValueError("Enter an RGB fill color or leave the field blank")
             self.apply_properties("trace", identifier, dict(
                 changes, error_axis="Y", error_display=display,
-                error_fill=None if fill_rgb is None else tuple(v * 257 for v in (fill_rgb.red(), fill_rgb.green(), fill_rgb.blue())),
+                error_fill=None if fill_rgb is None else igor_color(fill.text()),
                 error_width=float(width.text()), x_error_cap=float(x_cap.text()),
                 y_error_cap=float(y_cap.text()),
                 error_cap_thickness=float(thickness.text()), error_clip=clip.isChecked(),
-                error_color=None if rgb is None else tuple(v * 257 for v in (rgb.red(), rgb.green(), rgb.blue())),
+                error_color=None if rgb is None else igor_color(color.text()),
             ))
         except (ValueError, TypeError) as exc:
             QMessageBox.warning(self, "Invalid Graph Property", str(exc))
@@ -1708,7 +1782,7 @@ class GraphEditorWindow(PxpViewerWindow):
                     return value or None
                 rgb_color = QColor(value)
                 if not rgb_color.isValid() or rgb_color.alpha() != 255:
-                    raise ValueError("Enter an opaque RGB color or transparent")
+                    raise ValueError("Enter an RGB color or transparent")
                 return tuple(channel * 257 for channel in (rgb_color.red(), rgb_color.green(), rgb_color.blue()))
             table = name(rgb.currentData()) if rgb.currentData() else ""
             self.apply_properties("trace", identifier, {
@@ -1725,7 +1799,7 @@ class GraphEditorWindow(PxpViewerWindow):
             QMessageBox.warning(self, "Invalid Graph Property", str(exc))
 
     @staticmethod
-    def _hex(color: tuple[int, int, int] | None) -> str:
+    def _hex(color: tuple[int, ...] | None) -> str:
         return "#" + "".join(f"{round(value / 257):02x}" for value in color) if color else "#000000"
 
     def _annotation_fields(self, identifier: str) -> list[Any]:
@@ -1848,15 +1922,12 @@ class GraphEditorWindow(PxpViewerWindow):
                 value = changes[key]
                 if value is None or value == "":
                     changes[key] = None
-                elif isinstance(value, (tuple, list)) and len(value) == 3 and all(
+                elif isinstance(value, (tuple, list)) and len(value) in {3, 4} and all(
                     isinstance(channel, int) and not isinstance(channel, bool) and 0 <= channel <= 65535 for channel in value
                 ):
                     changes[key] = tuple(value)
                 else:
-                    color = QColor(str(value))
-                    if not color.isValid() or color.alpha() != 255:
-                        raise ValueError(f"{key}: enter an opaque RGB color or leave blank to inherit")
-                    changes[key] = tuple(channel * 257 for channel in (color.red(), color.green(), color.blue()))
+                    changes[key] = igor_color(str(value))
             if {"tick_enable_min", "tick_enable_max"}.intersection(changes):
                 previous = _style(graph, identifier).tick_enable or (-math.inf, math.inf)
                 lo = changes.pop("tick_enable_min", previous[0])
@@ -2051,8 +2122,7 @@ class GraphEditorWindow(PxpViewerWindow):
                 offset_x, offset_y = annotation_offsets(style, x, y)
                 changes.update(x_percent=offset_x, y_percent=offset_y)
             if "color" in changes:
-                from matplotlib.colors import to_rgb
-                changes["color"] = tuple(round(v * 65535) for v in to_rgb(changes["color"]))
+                changes["color"] = igor_color(changes["color"])
             raw = explicit_font(raw, changes.get("font_size"), settings.get("font") if "font" in settings else None)
             if "font_size" in changes:
                 changes["inherit_graph_font"] = changes["font_size"] == 0
@@ -2134,8 +2204,12 @@ class GraphEditorWindow(PxpViewerWindow):
         record = self.property_widgets.get(kind)
         if record:
             selector = record["selector"]
-            selector.setCurrentText(identifier)
+            if isinstance(selector, AxisSelector):
+                selector.select_axes((identifier,))
+            else:
+                selector.setCurrentText(identifier)
             self.properties.setCurrentWidget(record["page"])
+            self._describe_property_target()
 
     def pointer_press(self, event: Any) -> None:
         if not self.editor or self.graph() is None:

@@ -28,23 +28,11 @@ MDS Match ScoreはQualX FOMや相の存在確率ではありません。
 
 ## Materials Project
 
-**MDSからMP索引は現在配布していません。** 以下は適法に入手した互換索引の読込手順です。
-
-`MaterialsProject-2026-09-28-part1-of2.zip` と `MaterialsProject-2026-09-28-part2-of2.zip`
-を同じフォルダへ、名前を変えずに保存します。**Import MP Index…** でどちらかを選びます。
-両方のmanifest、復元したDBのhashを検証します。手動の展開・結合は不要です。
-
-出典：[Materials Project AWS Open Data](https://registry.opendata.aws/materials-project/)。
-summary Delta transaction 1、snapshot 2026-09-28。
-配布索引は元の `builder_meta.license` がBY-Cの154,369件で、BY-NC・不明・GNoMEの制限batchは除外しています。
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)として帰属表示します。
-DFT緩和構造から回折ピークと可逆なローカル索引を作成したもので、元のデータに追加の利用制限を課しません。
-引用：[Jainほか2013](https://doi.org/10.1063/1.4812323)。
-
-DFT緩和構造は実験による確認ではありません。強度はpymatgenのXRDモデルを使用します。
-各ZIPのNOTICEと [MP利用規約](https://materialsproject.org/about/terms)を確認してください。
-提供された公式規約を2026-10-30に確認しました。CC BY 4.0での再配布を認める一方、一般公開で再パッケージ・再配布する前に謝辞について連絡することを求めています。
-この連絡は未実施のため、MDSのReleasesからMPのZIPを取り下げました。ローカルMP読込機能は維持し、制限データの再配布を許可するものではありません。
+**MDSのReleasesで配布する参照データベースはCOD Inorganicのみです。**
+Materials Project（MP）のデータベースや索引ZIPは配布していません。
+適法に入手した互換ローカル索引がある場合は、分割ファイルを同じ場所に置き、
+**Import MP Index…** でいずれかを選択してください。登録前にマニフェストと
+データの整合性を確認します。出典の表示と [Materials Project利用規約](https://materialsproject.org/about/terms) に従ってください。
 
 ## User CIFと共有
 

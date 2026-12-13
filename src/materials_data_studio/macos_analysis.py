@@ -55,6 +55,9 @@ class Selection:
 
 
 class Analysis:
+    def show_results(self, index: int) -> None:
+        """SwiftUI reads all result fields from the next workspace snapshot."""
+
     kind: str | None = None
     module = ModuleType.PPMS
 
@@ -105,6 +108,7 @@ class Diffraction(Analysis, XrdWorkflow, XrdModuleState):
         self._live_cif_previews = {}
         self._occupancy_preview_models = {}
         self._peak_fitting_window: Any = None
+        self.sequence_settings: dict = {}
         self.peak_settings: dict = {}
         self.search_settings: dict = {}
         self.compatibility_warning = Text()
@@ -159,6 +163,12 @@ class Diffraction(Analysis, XrdWorkflow, XrdModuleState):
         pattern = simulate_cif(document, **{k: settings[k] for k in (
             "wavelength_a", "two_theta_range", "fwhm_deg", "profile_step_deg", "radiation")})
         self._finish_cif_import(path, document, settings, pattern)
+
+    def restore_sequence_state(self, saved):
+        self.sequence_settings = saved
+
+    def sequence_state(self):
+        return self.sequence_settings
 
     def restore_peak_fitting_state(self, saved):
         self.peak_settings = saved

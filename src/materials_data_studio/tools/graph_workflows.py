@@ -10,6 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from materials_data_studio.plotting.colors import igor_color
 from materials_data_studio.plotting.igor_export import GraphExportWave
 from materials_data_studio.plotting.plot_spec import PlotSpec
 from materials_data_studio.tools.graph_document import EditableGraphDocument
@@ -26,9 +27,8 @@ from materials_data_studio.tools.pxp_model import (
 )
 
 
-def rgb(color: str) -> tuple[int, int, int]:
-    from matplotlib.colors import to_rgb
-    return tuple(round(value * 65535) for value in to_rgb(color))  # type: ignore[return-value]
+def rgb(color: str) -> tuple[int, ...]:
+    return igor_color(color)
 
 
 def from_plot_spec(spec: PlotSpec, *, extra_waves: Sequence[GraphExportWave] = ()) -> EditableGraphDocument:

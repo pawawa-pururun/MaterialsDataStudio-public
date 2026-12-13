@@ -73,9 +73,9 @@ class PxpTrace:
     marker: int | None = None
     marker_size: float | None = None
     line_width: float | None = None
-    color_igor: tuple[int, int, int] | None = None
-    marker_fill_igor: tuple[int, int, int] | None = None
-    marker_stroke_igor: tuple[int, int, int] | None = None
+    color_igor: tuple[int, ...] | None = None
+    marker_fill_igor: tuple[int, ...] | None = None
+    marker_stroke_igor: tuple[int, ...] | None = None
     marker_thickness: float | None = None
     opaque: bool = False
     use_marker_stroke: bool = False
@@ -101,7 +101,7 @@ class PxpTrace:
     point_range: tuple[int, int] | None = None
     x_error_low: str | None = None
     x_error_high: str | None = None
-    error_color: tuple[int, int, int] | None = None
+    error_color: tuple[int, ...] | None = None
     error_width: float = .9
     error_cap: float = 2
     error_cap_thickness: float = 1
@@ -210,11 +210,11 @@ class PxpAxisStyle:
     tick_prefix_exponent: bool | None = None
     tick_units_every: int | None = None
     reverse: bool | None = None
-    axis_color: tuple[int, int, int] | None = None
-    label_color: tuple[int, int, int] | None = None
-    tick_color: tuple[int, int, int] | None = None
-    tick_label_color: tuple[int, int, int] | None = None
-    grid_color: tuple[int, int, int] | None = None
+    axis_color: tuple[int, ...] | None = None
+    label_color: tuple[int, ...] | None = None
+    tick_color: tuple[int, ...] | None = None
+    tick_label_color: tuple[int, ...] | None = None
+    grid_color: tuple[int, ...] | None = None
     tick_count: int | None = None
     tick_separation: float | None = None
     user_ticks: tuple[str, str] | None = None
@@ -238,8 +238,8 @@ class PxpAxisStyle:
     notation: int | None = None
     zero_is_zero: bool | None = None
     tick_enable: tuple[float, float] | None = None
-    major_tick_color: tuple[int, int, int] | None = None
-    minor_tick_color: tuple[int, int, int] | None = None
+    major_tick_color: tuple[int, ...] | None = None
+    minor_tick_color: tuple[int, ...] | None = None
     subminor_length: float | None = None
     subminor_thickness: float | None = None
     tick_zap: tuple[float, ...] | None = None
@@ -278,7 +278,7 @@ class PxpGraphStyle:
     height_aspect: float | None = None
     margins: tuple[tuple[str, float], ...] = ()
     axis_defaults: PxpAxisStyle = field(default_factory=PxpAxisStyle)
-    plot_background: tuple[int, int, int] | None = None
+    plot_background: tuple[int, ...] | None = None
     window_size: tuple[float, float] | None = None
     dash_patterns: tuple[tuple[int, tuple[float, ...]], ...] = ()
     font_size: float | None = None
@@ -297,7 +297,7 @@ class PxpAnnotationStyle:
     y_percent: float = 0
     frame: int = 2
     transparent: bool = False
-    color: tuple[int, int, int] | None = None
+    color: tuple[int, ...] | None = None
     font_size: float = 12
     width: float = 15
     height: float = 0
@@ -306,8 +306,8 @@ class PxpAnnotationStyle:
     vertical: bool = True
     log_axis: bool = False
     frame_width: float = 0.5
-    frame_color: tuple[int, int, int] = (0, 0, 0)
-    background_color: tuple[int, int, int] = (65535, 65535, 65535)
+    frame_color: tuple[int, ...] = (0, 0, 0)
+    background_color: tuple[int, ...] = (65535, 65535, 65535)
     padding: float = 0
     shadow: float = 0
     line_spacing: float = 0
@@ -324,7 +324,7 @@ class PxpAnnotationStyle:
     padding_explicit: bool = False
     tag_standoff: float = 0
     tag_line_width: float = 0
-    tag_line_color: tuple[int, int, int] | None = None
+    tag_line_color: tuple[int, ...] | None = None
     tag_line_dash: int = 0
     tag_head_length: float = 0
     tag_head_ratio: float = 0
@@ -343,13 +343,13 @@ class PxpImage:
     colorbar_visible: bool = False
     colorbar_label_raw: str = ""
     hidden: bool = False
-    min_color: tuple[int, int, int] | str | None = None
-    max_color: tuple[int, int, int] | str | None = None
+    min_color: tuple[int, ...] | str | None = None
+    max_color: tuple[int, ...] | str | None = None
     interpolation: bool = False
     colorbar_style: PxpAnnotationStyle = field(default_factory=PxpAnnotationStyle)
     color_lut: tuple[tuple[int, ...], ...] = ()
     lut_provenance: str = ""
-    nan_color: tuple[int, int, int] | str | None = "transparent"
+    nan_color: tuple[int, ...] | str | None = "transparent"
     lut_name: str = ""
     x_wave: str | None = None
     y_wave: str | None = None
@@ -378,7 +378,7 @@ class PxpDrawing:
     arrow_length: float = 10
     arrow_fat: float = 0.5
     line_width: float = 1
-    color: tuple[int, int, int] = (0, 0, 0)
+    color: tuple[int, ...] = (0, 0, 0)
     font_size: float = 12
     font_style: int = 0
     layer: str = "UserFront"
@@ -388,7 +388,7 @@ class PxpDrawing:
     line_style: int = 0
     line_cap: int = 0
     line_join: int = 0
-    fill_color: tuple[int, int, int] = (65535, 65535, 65535)
+    fill_color: tuple[int, ...] = (65535, 65535, 65535)
     fill_mode: int = 0
     round_radius: float = 0.1
 

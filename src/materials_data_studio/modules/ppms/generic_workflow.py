@@ -298,6 +298,7 @@ class GenericWorkflow:
         upper: float,
         fit: Any,
     ) -> None:
+        self.show_results(0)
         dataset.analysis_results["generic_fit"] = {
             "formula": formula,
             "minimum_x": lower,
@@ -356,7 +357,7 @@ class GenericWorkflow:
             "figure_height": self.figure_height.value(),
             "figure_dpi": self.figure_dpi.value(),
             "transparent": self.transparent.isChecked(),
-            "splitter_sizes": self.splitter.sizes(),
+            "splitter_sizes": self.splitter.session_sizes(),
         }
 
     def restore_state(self: Any, state: dict[str, Any]) -> None:
@@ -369,9 +370,7 @@ class GenericWorkflow:
         self.figure_height.setValue(float(state.get("figure_height", 11)))
         self.figure_dpi.setValue(int(state.get("figure_dpi", 300)))
         self.transparent.setChecked(bool(state.get("transparent", False)))
-        sizes = state.get("splitter_sizes")
-        if isinstance(sizes, list):
-            self.splitter.setSizes([int(value) for value in sizes])
+        self.splitter.restore_session_sizes(state.get("splitter_sizes"))
         self.refresh()
         for combo, key in (
             (self.x_axis, state.get("x_key")),

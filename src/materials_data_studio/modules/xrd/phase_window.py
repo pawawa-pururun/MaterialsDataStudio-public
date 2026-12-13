@@ -49,7 +49,12 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
     render_plot,
     update_rendered_plot_data,
 )
-from materials_data_studio.ui.action_layout import ActionBar, button_role
+from materials_data_studio.ui.action_layout import (
+    ActionBar,
+    action_row,
+    button_role,
+    compact_action,
+)
 from materials_data_studio.ui.dialogs import show_error
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.localization import StatusLabel, tr
@@ -100,6 +105,8 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.dataset_combo = QComboBox()
         self.form = SearchForm(1.540598)
         self.tabs = QTabWidget()
+        self.tabs.setProperty("flatTabs", True)
+        self.tabs.setProperty("sidebarPanel", True)
         self.peak_table = table(["Use", "2θ (deg)", "Intensity", "Width (deg)", "Origin"])
         peak_page = QWidget()
         peak_layout = QVBoxLayout(peak_page)
@@ -126,13 +133,18 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         library_page = QWidget()
         library_layout = QVBoxLayout(library_page)
         library_layout.addWidget(QLabel("Registered CIFs are local snapshots. Originals are never changed or uploaded."))
-        library_layout.addWidget(self._button("Register CIF files…", self.register_files))
-        library_layout.addWidget(self._button("Register CIF folder…", self.register_folder))
+        library_layout.addWidget(action_row([
+            self._button("Register CIF files…", self.register_files),
+            self._button("Register CIF folder…", self.register_folder),
+        ]))
         self.library_table = table(["Filename", "Formula", "Space group", "Identity"])
         library_layout.addWidget(self.library_table)
-        library_layout.addWidget(self._button("Remove selected registrations", self.remove_local))
+        remove = self._button("Remove selected registrations", self.remove_local)
+        button_role(remove, "stop")
+        library_layout.addWidget(remove)
         self.tabs.addTab(library_page, "Local library")
         left = QWidget()
+        left.setProperty("sidebarPanel", True)
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(QLabel("Experimental dataset"))
         left_layout.addWidget(self.dataset_combo)
@@ -156,19 +168,39 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.scale_filter = StickScaleFilter(self.plot)
         self.plot.viewport().installEventFilter(self.scale_filter)
         self.scale_filter.scaled.connect(self.scale_sticks)
-        self.details = QPlainTextEdit()
+        self.details = QPlainTextEdit(self)
         self.details.setReadOnly(True)
-        self.details.setMinimumHeight(74)
-        right = QWidget()
-        right_layout = QVBoxLayout(right)
+        self.details.hide()
+        from materials_data_studio.ui.analysis_canvas import ResultsDrawer
+
+        center = QWidget()
+        center.setProperty("panelSurface", True)
+        center_layout = QVBoxLayout(center)
+        title = QLabel("Diffraction pattern")
+        title.setProperty("inspectorHeader", True)
+        center_layout.addWidget(title)
         previews = QSplitter(Qt.Orientation.Vertical)
         previews.setChildrenCollapsible(False)
-        previews.addWidget(self.candidate_table)
         previews.addWidget(self.plot)
-        previews.addWidget(self.details)
-        previews.setSizes([140, 450, 110])
-        previews.setStretchFactor(1, 1)
-        right_layout.addWidget(previews, 1)
+        self.candidate_drawer = ResultsDrawer(self.candidate_table, previews)
+        self._candidate_drawer_chosen = False
+        self.candidate_drawer.toggle.clicked.connect(self._remember_candidate_drawer)
+        previews.addWidget(self.candidate_drawer)
+        previews.setStretchFactor(0, 1)
+        center_layout.addWidget(previews, 1)
+        right = QWidget()
+        right.setProperty("sidebarPanel", True)
+        right_layout = QVBoxLayout(right)
+        heading = QLabel("Selected candidate")
+        heading.setProperty("inspectorHeader", True)
+        right_layout.addWidget(heading)
+        self.candidate_info = QLabel()
+        self.candidate_info.setTextFormat(Qt.TextFormat.PlainText)
+        self.candidate_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.candidate_info.setProperty("mdsLiteralData", True)
+        self.candidate_info.setWordWrap(True)
+        self.candidate_info.setMinimumWidth(0)
+        right_layout.addWidget(self.candidate_info)
         self.add_button = self._button("Add calculated pattern to XRD", self.add_overlay)
         self.markers_button = self._button("Add matched markers to XRD", lambda: self.add_annotations("matched"))
         self.ticks_button = self._button("Add phase ticks to XRD", lambda: self.add_annotations("ticks"))
@@ -176,27 +208,45 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.cif_button = self._button("View CIF / structure", self.view_cif)
         button_role(self.add_button, "primary")
         use_results = QGroupBox("Working with results")
+        use_results.setProperty("flatSection", True)
         use_layout = QVBoxLayout(use_results)
-        use_layout.addWidget(ActionBar([[self.add_button]]))
-        use_layout.addWidget(ActionBar([[self.markers_button, self.ticks_button]]))
+        for button, caption in ((self.add_button, "Add calculated pattern"),
+                                (self.markers_button, "Add matched markers"), (self.ticks_button, "Add phase ticks")):
+            button.setToolTip(button.text())
+            button.setText(caption)
+            use_layout.addWidget(button)
         references = QGroupBox("Reference information")
+        references.setProperty("flatSection", True)
         reference_layout = QVBoxLayout(references)
-        reference_layout.addWidget(ActionBar([[self.url_button, self.cif_button]]))
-        right_layout.addWidget(ActionBar([[use_results], [references]]))
-        right_layout.addWidget(QLabel("Score is a search ranking. Ctrl + wheel changes calculated-stick intensity. Cu Kα1/2 fits a constrained doublet."))
+        reference_layout.addWidget(self.url_button)
+        reference_layout.addWidget(self.cif_button)
+        right_layout.addWidget(use_results)
+        right_layout.addWidget(references)
+        right_layout.addWidget(self._button("Score details…", self._show_score_details))
+        score_note = QLabel("Score is a search ranking. Ctrl + wheel changes calculated-stick intensity.")
+        score_note.setWordWrap(True)
+        right_layout.addWidget(score_note)
+        right_layout.addStretch(1)
         self.status = StatusLabel("Step 1: confirm radiation and detect observed peaks. Step 2: set chemical filters and search. Results are saved in the MDS session.")
         self.status.setWordWrap(True)
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(left)
-        split.addWidget(right)
-        split.setSizes([420, 980])
+        split.addWidget(center)
+        review = self._scroll(right)
+        review.setProperty("sidebarPanel", True)
+        review.setMinimumWidth(208)
+        split.addWidget(review)
+        split.setSizes([300, 720, 282])
+        split.setStretchFactor(1, 1)
+        split.setChildrenCollapsible(False)
         layout = QVBoxLayout(self)
-        layout.addWidget(split)
+        layout.addWidget(split, 1)
         layout.addWidget(self.status)
         self.progress.connect(self._progress, Qt.ConnectionType.QueuedConnection)
         self.dataset_combo.currentIndexChanged.connect(self.dataset_changed)
         self.peak_table.itemChanged.connect(self.peak_changed)
         self.candidate_table.itemSelectionChanged.connect(self._candidate_selection_changed)
+        self.candidate_table.currentCellChanged.connect(lambda *_: self._summarize_candidate(self.current_results()))
         for key, field in self.form.numeric.items():
             field.valueChanged.connect(self.refilter if key == "min_score" else self.settings_changed)
         self.form.radiation.currentTextChanged.connect(self.settings_changed)
@@ -215,6 +265,31 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.apply_theme(current_theme())
         self.preview()
 
+    def _remember_candidate_drawer(self) -> None:
+        self._candidate_drawer_chosen = True
+
+    def _show_score_details(self) -> None:
+        from materials_data_studio.ui.action_layout import show_details
+
+        show_details(self, self.details.toPlainText())
+
+    def _summarize_candidate(self, current: bool) -> None:
+        candidate = self.selected_candidate()
+        result = self.selected_result()
+        if candidate is None or result is None or not current:
+            self.candidate_info.setText(tr("Select a current candidate to inspect its match.") if current else tr("No current search results."))
+            return
+        match = result["match"]
+        coverage = match["components"].get("observed_coverage")
+        self.candidate_info.setText("\n".join((
+            candidate.formula,
+            f"{tr('Space group')}  {candidate.space_group or '—'}",
+            f"{tr('MDS Match Score')}  {match['score']:.2f}",
+            f"{tr('Peak coverage')}  " + (f"{coverage:.1%}" if coverage is not None else "—"),
+            f"{tr('Source')}  {candidate.source} · {candidate.identity[:20]}",
+        )))
+        self.candidate_info.setToolTip(candidate.identity)
+
     def apply_theme(self, theme: str) -> None:
         self._theme = theme
         apply_plot_theme(self.plot, theme)
@@ -223,6 +298,11 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
     @staticmethod
     def _button(label, callback) -> QPushButton:
         button = QPushButton(label)
+        icon = {
+            "Register CIF files…": "import", "Register CIF folder…": "folder",
+        }.get(label)
+        if icon:
+            compact_action(button, icon)
         button.clicked.connect(callback)
         return button
 
@@ -230,6 +310,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
     def _scroll(widget: QWidget) -> QScrollArea:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidget(widget)
         return scroll
 
@@ -280,6 +361,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
             self.queue_preview()
 
     def _buttons(self, signature: str | None = None) -> None:
+        self._summarize_candidate(self.current_results(signature))
         result = self.selected_result()
         ready = self._step1_ready and not self._busy and self.current_results(signature) and bool(self.selected_results())
         self.add_button.setEnabled(ready)
@@ -447,6 +529,9 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
                          f"{result['match']['score']:.2f}", len(result["match"]["assignments"]), f"{result['match']['components'].get('observed_coverage', 0):.1%}", ", ".join(f"{v:.4g}" for v in c.lattice),
                          result.get("source_rank", ""), result.get("possible_group", ""), "" if result.get("mp_details", {}).get("energy_above_hull") is None else result["mp_details"]["energy_above_hull"], f"{result.get('lattice_scale', 1):.6f}", c.revision])
         fill_table(self.candidate_table, rows)
+        self.candidate_drawer.summary.setText(tr("{count} matching candidates").format(count=len(rows)))
+        if rows and not self._candidate_drawer_chosen:
+            self.candidate_drawer.toggle.setChecked(True)
         self.candidate_table.blockSignals(True)
         try:
             for row, (_, result) in enumerate(matches):
@@ -529,6 +614,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
                                      "mp_details": result.get("mp_details", {}), "lattice_scale": result.get("lattice_scale", 1),
                                      "scale_penalty": result.get("scale_penalty", 0), "cif_provenance": result.get("cif_provenance", {})}, indent=2, ensure_ascii=False) + "\n\n" + result["cif"])
         export = QPushButton("Export selected CIF…")
+        compact_action(export, "export")
         def save_cif():
             name, _ = QFileDialog.getSaveFileName(dialog, "Export CIF", result["candidate"]["identity"] + ".cif", "CIF (*.cif)")
             if name:

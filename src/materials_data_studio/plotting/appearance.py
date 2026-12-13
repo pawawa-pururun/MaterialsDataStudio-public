@@ -110,7 +110,7 @@ DEFAULT_PLOT_APPEARANCE = PlotAppearance(
     ),
 )
 
-_COLOR_PATTERN = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_COLOR_PATTERN = re.compile(r"^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
 _active_appearance = DEFAULT_PLOT_APPEARANCE
 
 

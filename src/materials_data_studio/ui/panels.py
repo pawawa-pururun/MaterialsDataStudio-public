@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
+    QComboBox,
     QFormLayout,
     QGroupBox,
     QLabel,
@@ -14,11 +15,14 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
+
+from materials_data_studio.ui.icons import disclosure_icon
 
 
 class CardCollapse(QObject):
@@ -36,9 +40,10 @@ class CardCollapse(QObject):
         outer.addWidget(self.body)
         self.toggle = QToolButton(card)
         self.toggle.setProperty("sectionToggle", True)
+        self.toggle.setProperty("historyObserved", True)
         self.toggle.setCheckable(True)
         self.toggle.setChecked(True)
-        self.toggle.setArrowType(Qt.ArrowType.DownArrow)
+        self.toggle.setIcon(disclosure_icon(True))
         self.toggle.setAccessibleName("Expand or collapse section")
         self.toggle.setToolTip("Expand or collapse section")
         self.toggle.setGeometry(4, 0, 20, 20)
@@ -52,7 +57,7 @@ class CardCollapse(QObject):
     def set_expanded(self, expanded: bool) -> None:
         self.closed = not expanded
         self.body.setVisible(expanded)
-        self.toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+        self.toggle.setIcon(disclosure_icon(expanded))
         self.card.updateGeometry()
         from materials_data_studio.core.settings import create_settings
         create_settings().setValue(self.key, expanded)
@@ -66,6 +71,13 @@ def matches_ui_text(query: str, *captions: str) -> bool:
     return all(word in text for word in query.casefold().split())
 
 
+def fit_combo_contents(combo: QComboBox, length: int = 8) -> None:
+    """Long item names should fit the popup without widening the inspector."""
+    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    if combo.minimumContentsLength() == 0:
+        combo.setMinimumContentsLength(length)
+
+
 def compact_forms(root: QWidget) -> None:
     from materials_data_studio.ui.theme import DENSITIES, interface_density
 
@@ -75,9 +87,16 @@ def compact_forms(root: QWidget) -> None:
         label.setMinimumWidth(0)
         label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    for combo in root.findChildren(QComboBox):
+        fit_combo_contents(combo)
+    for slider in root.findChildren(QSlider):
+        slider.setMinimumWidth(0)
+        slider.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
     for form in root.findChildren(QFormLayout):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        wrap = (QFormLayout.RowWrapPolicy.WrapAllRows if form.property("wrapInspectorRows")
+                else QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setRowWrapPolicy(wrap)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setHorizontalSpacing(8)
         form.setVerticalSpacing(gap)
@@ -86,11 +105,23 @@ def compact_forms(root: QWidget) -> None:
         layout.setSizeConstraint(QLayout.SizeConstraint.SetDefaultConstraint)
 
 
-def settings_tabs(root: QWidget, key: str = "workspace", sample_scope: str = "Selected dataset") -> QTabWidget:
+def settings_tabs(
+    root: QWidget, key: str, sample_scope: str,
+    sections: dict[QGroupBox, str] | None = None,
+) -> QTabWidget:
     """Move existing cards without changing their controls, signals or state."""
+    from materials_data_studio.ui.action_layout import button_role, compact_action
+
     compact_forms(root)
+    icons = {
+        "Reset Style": "status_stale", "Reset Branch Style": "status_stale",
+        "Clear fit result": "status_cross", "Clear Background": "status_cross",
+        "Duplicate": "duplicate", "Edit data…": "rename", "Edit CIF": "rename",
+        "Export Analysis Log": "export",
+    }
     tabs = QTabWidget()
     tabs.setObjectName("SettingsNavigation")
+    tabs.setProperty("historyObserved", True)
     tabs.tabBar().setProperty("navigation", "dialog")
     tabs.tabBar().setExpanding(False)
     tabs.setMinimumWidth(0)
@@ -100,6 +131,7 @@ def settings_tabs(root: QWidget, key: str = "workspace", sample_scope: str = "Se
     for title in ("Data", "Style", "Analysis", "Export"):
         page = QWidget()
         page.setProperty("sidebarPanel", True)
+        page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout = QVBoxLayout(page)
         layout.setContentsMargins(4, 4, 4, 4)
         search = QLineEdit()
@@ -119,24 +151,16 @@ def settings_tabs(root: QWidget, key: str = "workspace", sample_scope: str = "Se
         tabs.addTab(page_host, title)
         layouts[title] = layout
     for card in root.findChildren(QGroupBox, options=Qt.FindChildOption.FindDirectChildrenOnly):
-        title = card.title().lower()
-        category = (
-            "Export"
-            if "export" in title or "figure" in title
-            else "Style"
-            if "style" in title or "appearance" in title
-            else "Analysis"
-            if title in {"particle size & strain", "preferred orientation"} or any(
-                word in title
-                for word in ("fit", "curie", "background", "lattice", "entropy", "calculation")
-            )
-            else "Data"
-        )
+        category = (sections or {}).get(card)
+        if category is None:
+            category = "Export" if card.title() == "Figure Export" else "Data"
         layouts[category].addWidget(card)
         card.setProperty("settingsPage", list(layouts).index(category))
         card.setProperty("settingsKey", key)
+        card.setProperty("plotWide", category == "Export")
         card.setProperty("sectionSource", card.title())
-        scope = "Plot display / selected wavelength" if title == "axis" else "Plot-wide" if "figure" in title else sample_scope if "sample" in title else "Selected dataset / branch"
+        scope = ("Plot-wide" if category == "Export" else sample_scope if card.property("sampleScope")
+                 else "Selected dataset / branch")
         card.setToolTip(scope)
         badge = QLabel(scope)
         badge.setWordWrap(True)
@@ -163,6 +187,12 @@ def settings_tabs(root: QWidget, key: str = "workspace", sample_scope: str = "Se
             card_layout.insertRow(0, badge)
         elif isinstance(card_layout, QVBoxLayout):
             card_layout.insertWidget(0, badge)
+        for action in card.findChildren(QPushButton):
+            icon = icons.get(action.text())
+            if icon:
+                compact_action(action, icon, role="stop" if icon == "status_cross" else "tertiary")
+            elif action.text().startswith("Apply ") and action.text().endswith(" to All"):
+                button_role(action, "link")
         CardCollapse(card)
         searches[category].textChanged.connect(lambda text, target=card: target.setVisible(
             target.property("settingsAvailable") is not False
@@ -172,7 +202,8 @@ def settings_tabs(root: QWidget, key: str = "workspace", sample_scope: str = "Se
     for layout in layouts.values():
         layout.addStretch(1)
     for index, layout in enumerate(layouts.values()):
-        tabs.setTabVisible(index, layout.count() > 2)
+        is_in_canvas = index == 3 and sections is not None
+        tabs.setTabVisible(index, layout.count() > 2 and not is_in_canvas)
     root.deleteLater()
     from materials_data_studio.ui.settings_actions import ExecutionFooter
     for index in range(tabs.count()):
@@ -189,7 +220,10 @@ def settings_tabs(root: QWidget, key: str = "workspace", sample_scope: str = "Se
     return tabs
 
 
-def install_settings_panel(scroll: QScrollArea, root: QWidget, key: str = "workspace", sample_scope: str = "Selected dataset") -> None:
+def install_settings_panel(
+    scroll: QScrollArea, root: QWidget, key: str = "workspace", sample_scope: str = "Selected dataset",
+    *, sections: dict[QGroupBox, str] | None = None,
+) -> None:
     """Keep category navigation reachable while the central plot absorbs resizing."""
     host = QWidget()
     host.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
@@ -200,18 +234,29 @@ def install_settings_panel(scroll: QScrollArea, root: QWidget, key: str = "works
     heading = QLabel("Inspector")
     heading.setProperty("inspectorHeader", True)
     layout.addWidget(heading)
+    selection = QWidget()
+    selection.setProperty("sidebarPanel", True)
+    selected_layout = QVBoxLayout(selection)
+    selected_layout.setContentsMargins(8, 4, 8, 4)
     scope = QLabel("Editing target")
     scope.setProperty("scopeBadge", True)
-    layout.addWidget(scope)
+    selected_layout.addWidget(scope)
     target = QLabel("Select a dataset or branch")
     target.setObjectName("SettingsTarget")
     target.setWordWrap(True)
-    target.setMaximumHeight(42)
+    target.setTextFormat(Qt.TextFormat.PlainText)
     target.setProperty("mdsLiteralData", True)
-    layout.addWidget(target)
-    tabs = settings_tabs(root, key, sample_scope)
+    selected_layout.addWidget(target)
+    notice = QLabel()
+    notice.setObjectName("InspectorSelectionNotice")
+    notice.setWordWrap(True)
+    notice.setProperty("mdsLiteralData", True)
+    notice.hide()
+    selected_layout.addWidget(notice)
+    layout.addWidget(selection, 1)
+    tabs = settings_tabs(root, key, sample_scope, sections)
     tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-    layout.addWidget(tabs, 1)
+    selected_layout.addWidget(tabs, 1)
     # The existing outer shell is a fixed viewport. Only category pages scroll;
     # QScrollArea's widget size-hint negotiation would clip the pinned footer.
     viewport_layout = QVBoxLayout(scroll.viewport())
@@ -237,19 +282,22 @@ def dataset_context(root: QWidget, enabled) -> None:
             label.setProperty("mdsCaptionRendered", tr("Select a dataset or branch"))
             label.setToolTip("")
         else:
+            from pathlib import Path
+
+            from materials_data_studio.ui.action_layout import dataset_subtitle
+
             label.setProperty("mdsLiteralData", True)
             state = getattr(root, "state", None)
             from materials_data_studio.core.measurement_branches import root_dataset
             parent = root_dataset(state, dataset) if state else dataset
-            names = [parent.display_name]
+            filename = Path(parent.source_filename).name
             branch = dataset.metadata.get("measurement_branch", {})
-            if branch.get("bridge"):
-                names.append(f"Bridge {branch['bridge']}")
-            if dataset is not parent:
-                names.append(dataset.display_name)
-            text = " → ".join(names)
-            label.setText(label.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, max(180, root.width()//3)))
-            label.setToolTip(dataset.source_filename + "\n" + text)
+            bridge = f"{tr('Bridge')} {branch['bridge']}" if branch.get("bridge") else ""
+            detail = " · ".join(dataset_subtitle(dataset, True) or ())
+            names = (parent.display_name, filename, bridge, dataset.display_name if dataset is not parent else "", detail)
+            text = "\n".join(dict.fromkeys(filter(None, names)))
+            label.setText(text)
+            label.setToolTip(text)
     for button in root.findChildren(QPushButton):
         source = str(button.property("mdsCaptionSource") or button.text())
         if source.startswith("Import "):
@@ -259,7 +307,22 @@ def dataset_context(root: QWidget, enabled) -> None:
                 button_role(button, "primary")
     for card in root.findChildren(QGroupBox):
         if card.property("settingsPage") is not None:
-            card.setEnabled(bool(enabled))
+            card.setEnabled(bool(enabled) or card.property("plotWide") is True)
+    from materials_data_studio.ui.analysis_canvas import ResultsDrawer
+    drawer = root.findChild(ResultsDrawer)
+    if drawer is not None:
+        drawer.summary.setText(tr("Results available") if dataset and dataset.analysis_results else tr("No fit result"))
+
+
+def update_selection_scope(root: QWidget, count: int) -> None:
+    from materials_data_studio.ui.localization import tr
+
+    notice = root.findChild(QLabel, "InspectorSelectionNotice")
+    settings = root.findChild(QTabWidget, "SettingsNavigation")
+    if notice is not None and settings is not None:
+        notice.setText(tr("{count} selected. Select one dataset to edit its settings.").format(count=count) if count > 1 else "")
+        notice.setVisible(count > 1)
+        settings.setEnabled(count <= 1)
 
 
 def reveal_settings(card: QGroupBox) -> None:

@@ -68,6 +68,7 @@ def check(work: Path) -> None:
         ("graph-panels-hidden", graph, False, ""),
         ("phase-search", session, False, "phase_open"), ("peak-fitting", session, True, "peak_fit_open"),
         ("mpms-light", magnetization, False, ""), ("heat-capacity-dark", heat, True, ""),
+        ("sequence-light", session, False, "sequence_open"), ("sequence-ja-dark-narrow", session, True, "sequence_open"),
         ("analysis-workbench", session, True, "workbench_open"),
         ("recovery-center", session, False, "recovery_list"),
         ("settings", session, False, "preferences"),
@@ -107,7 +108,7 @@ def check(work: Path) -> None:
                 "recovery_list": (760, 420), "preferences": (600, 500),
             }.get(tool, (800 if tool else 820, 520))
             if image.width < minimum_width or image.height < minimum_height or len(image.convert("RGB").getcolors(128) or []) == 1:
-                raise RuntimeError(f"Invalid or blank native workspace capture: {name}")
+                raise RuntimeError(f"Invalid or blank native workspace capture: {name} {image.size}")
             if name == "graph-toolbar-hover":
                 with Image.open(capture.with_name(f"{name}-idle.png")) as idle:
                     # The top band contains the title and toolbar. Ignore changes over the plot.

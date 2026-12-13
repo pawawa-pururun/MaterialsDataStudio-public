@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -53,7 +53,7 @@ from materials_data_studio.core.startup_routing import (
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.icons import resource_root, toolbar_icon
 from materials_data_studio.ui.localization import tr
-from materials_data_studio.ui.theme import DARK, LIGHT, ThemeTokens, current_theme
+from materials_data_studio.ui.theme import DARK, LIGHT, current_theme
 from materials_data_studio.ui.workspace_preferences import show_preferences, startup_choices
 from materials_data_studio.version import __version__
 
@@ -63,88 +63,15 @@ if TYPE_CHECKING:
 _PATH = Qt.ItemDataRole.UserRole
 _PINNED = _PATH + 1
 _DATE = _PATH + 2
+_KIND = _PATH + 3
 _ASSETS = resource_root() / "resources/icons"
 
 
-class _WorkspacePreview(QWidget):
-    """Paint distinct synthetic previews at a shared, fixed aspect ratio."""
-
-    def __init__(self, kind: str) -> None:
-        super().__init__()
-        self.kind = kind
-        self.setFixedHeight(74)
-
-    def paintEvent(self, event) -> None:
-        tokens = DARK if current_theme() == "dark" else LIGHT
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        width, height = 172, 66
-        scale = min((self.width() - 20) / width, (self.height() - 8) / height)
-        painter.translate((self.width() - width * scale) / 2, (self.height() - height * scale) / 2)
-        painter.scale(scale, scale)
-        if self.kind == "analysis":
-            self._diffraction(painter, tokens)
-        else:
-            self._fit(painter, tokens)
-
-    @staticmethod
-    def _diffraction(painter: QPainter, tokens: ThemeTokens) -> None:
-        peaks = [(0, 0), (18, 0), (24, 2), (29, 14), (33, 1), (53, 0), (57, 2),
-                 (62, 9), (66, 1), (85, 0), (92, 2), (97, 17), (101, 2),
-                 (111, 0), (123, 0), (130, 7), (133, 1), (151, 0), (156, 5),
-                 (160, 0), (168, 0)]
-        for baseline, amplitude, color in (
-            (18, .8, tokens.text_muted), (36, .74, tokens.text_muted), (54, 1., tokens.primary),
-        ):
-            path = QPainterPath()
-            path.moveTo(2, baseline)
-            for x, y in peaks[1:]:
-                path.lineTo(2 + x, baseline - amplitude * y)
-            painter.setPen(QPen(QColor(color), 1.5))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(path)
-        painter.setPen(QPen(QColor(tokens.primary), 1))
-        for x in (31, 64, 99, 132, 158):
-            painter.drawLine(x, 59, x, 65)
-
-    @staticmethod
-    def _fit(painter: QPainter, tokens: ThemeTokens) -> None:
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(tokens.text_muted), 1))
-        painter.drawLine(9, 4, 9, 60)
-        painter.drawLine(9, 60, 169, 60)
-        for x in (41, 73, 105, 137):
-            painter.drawLine(x, 60, x, 63)
-        for y in (16, 32, 48):
-            painter.drawLine(6, y, 9, y)
-
-        curve = QPainterPath()
-        curve.moveTo(15, 53)
-        curve.cubicTo(63, 55, 66, 39, 84, 30)
-        curve.cubicTo(103, 19, 115, 13, 159, 11)
-        painter.setPen(QPen(QColor(tokens.primary), 2))
-        painter.drawPath(curve)
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(tokens.text_muted))
-        for x, y in ((19, 56), (40, 48), (56, 51), (67, 36), (100, 27),
-                     (114, 15), (129, 18), (146, 9), (157, 14)):
-            painter.drawEllipse(QPointF(x, y), 2.4, 2.4)
-        selected_x, selected_y = 84, 30
-        guide = QPen(QColor(tokens.text_muted), 1, Qt.PenStyle.DashLine)
-        painter.setPen(guide)
-        painter.drawLine(9, selected_y, selected_x - 5, selected_y)
-        painter.drawLine(selected_x, selected_y + 5, selected_x, 60)
-        painter.setPen(QPen(QColor(tokens.primary), 1.5))
-        painter.setBrush(QColor(tokens.surface))
-        painter.drawRect(QRect(selected_x - 4, selected_y - 4, 8, 8))
-
-
 class _RecentDocumentDelegate(QStyledItemDelegate):
-    """Two text levels with a separate timestamp and middle elision."""
+    """Filename, document type, and actual last-open time in fixed column roles."""
 
     def sizeHint(self, option, index) -> QSize:
-        return QSize(0, max(44, option.fontMetrics.height() * 2 + 10))
+        return QSize(0, max(30, option.fontMetrics.height() + 10))
 
     def paint(self, painter, option, index) -> None:
         tokens = DARK if current_theme() == "dark" else LIGHT
@@ -166,23 +93,23 @@ class _RecentDocumentDelegate(QStyledItemDelegate):
         if isinstance(icon, QIcon):
             icon.paint(painter, QRect(rect.left() + 10, rect.center().y() - 12, 24, 24))
         metrics = option.fontMetrics
-        height = metrics.height()
-        top = rect.center().y() - height + 1
+        height = rect.height()
         x = rect.left() + 44
         width = max(0, rect.right() - x - 10)
         date = str(index.data(_DATE) or "")
-        date_width = min(metrics.horizontalAdvance(date), width // 3)
-        name_width = max(0, width - date_width - 14)
+        name_width = width // 2
+        kind_width = width // 5
+        date_width = width - name_width - kind_width
         align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         painter.setFont(option.font)
         painter.setPen(QColor(tokens.text))
-        painter.drawText(QRect(x, top, name_width, height), align,
-                         metrics.elidedText(str(index.data()), Qt.TextElideMode.ElideMiddle, name_width))
+        painter.drawText(QRect(x, rect.y(), name_width, height), align,
+                         metrics.elidedText(str(index.data()), Qt.TextElideMode.ElideMiddle, name_width - 8))
         painter.setPen(QColor(tokens.text_muted))
-        directory = str(Path(str(index.data(_PATH))).parent)
-        painter.drawText(QRect(x, top + height, width, height), align,
-                         metrics.elidedText(directory, Qt.TextElideMode.ElideMiddle, width))
-        painter.drawText(QRect(x + width - date_width, top, date_width, height), align,
+        painter.drawText(QRect(x + name_width, rect.y(), kind_width, height), align,
+                         metrics.elidedText(str(index.data(_KIND) or ""), Qt.TextElideMode.ElideRight, kind_width - 4))
+        painter.drawText(QRect(x + name_width + kind_width, rect.y(), date_width, height),
+                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                          metrics.elidedText(date, Qt.TextElideMode.ElideRight, date_width))
         painter.restore()
 
@@ -241,8 +168,8 @@ class WelcomeWindow(QMainWindow):
         self.manager = manager
         self.setWindowTitle("Welcome Screen")
         self.setAcceptDrops(True)
-        self.resize(780, 562)
-        self.setMinimumSize(570, 340)
+        self.resize(830, 420)
+        self.setMinimumSize(620, 330)
         self._icons: list[tuple[QPushButton, str]] = []
         scroll = QScrollArea()
         scroll.setObjectName("WelcomeScroll")
@@ -259,31 +186,49 @@ class WelcomeWindow(QMainWindow):
         content.setSpacing(8)
         content.addLayout(self._header())
         content.addSpacing(4)
+        file_menu = self.menuBar().addMenu("File")
+        file_menu.addAction("Open files…", self._browse, QKeySequence.StandardKey.Open)
+        file_menu.addAction("New Analysis Session", lambda: self._new("analysis"))
+        file_menu.addAction("New Graph Document", lambda: self._new("graph"))
+        help_menu = self.menuBar().addMenu("Help")
+        help_menu.addAction("Documentation", self._documentation)
+        help_menu.addAction("Recovery Center", lambda: manager.recovery(self))
+        help_menu.addAction("Check for updates…", self._check_updates)
 
-        cards = QHBoxLayout()
-        cards.setSpacing(12)
-        cards.addWidget(self._card("analysis", "Materials Analysis",
-                                  "Analyze XRD, magnetism, heat capacity, and electrical transport data.",
-                                  "New Analysis Session", "Open Analysis Session…"), 1)
-        cards.addWidget(self._card("graph", "Graph Editor",
-                                  "Create scientific plots, process waves, and prepare publication figures.",
-                                  "New Graph Document", "Open Graph Document…"), 1)
-        content.addLayout(cards)
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        launch = QWidget()
+        launch.setProperty("sidebarPanel", True)
+        actions = QVBoxLayout(launch)
+        actions.setContentsMargins(8, 6, 8, 6)
+        actions.addWidget(_label("Start", "section"))
+        for title, handler, icon in (
+            ("Open files…", self._browse, "open"),
+            ("New Analysis Session", lambda: self._new("analysis"), "new"),
+            ("New Graph Document", lambda: self._new("graph"), "new"),
+            ("Example Data", self._examples, "examples"),
+        ):
+            button = _button(title, handler, primary=icon == "open", quiet=icon != "open")
+            self._icons.append((button, icon))
+            actions.addWidget(button)
+        actions.addStretch(1)
+        body.addWidget(launch, 0)
+        recent = QVBoxLayout()
+        recent.addWidget(_label("Recent Files", "section"))
+        header = QHBoxLayout()
+        header.setContentsMargins(44, 0, 10, 0)
+        for label, stretch in (("Name", 5), ("Type", 2), ("Last opened", 3)):
+            text = _label(label, "muted")
+            if label == "Last opened":
+                text.setAlignment(Qt.AlignmentFlag.AlignRight)
+            header.addWidget(text, stretch)
+        self.recent_header = QWidget()
+        self.recent_header.setLayout(header)
+        recent.addWidget(self.recent_header)
+        recent.addWidget(self._recent_panel(), 1)
+        body.addLayout(recent, 1)
+        content.addLayout(body, 1)
 
-        recent_heading = QHBoxLayout()
-        recent_heading.addWidget(_label("Recent Files", "section"))
-        recent_heading.addStretch()
-        browse = _button("Browse…", lambda: self._browse(), quiet=True)
-        self._icons.append((browse, "open"))
-        self.recent_browse = browse
-        recent_heading.addWidget(browse)
-        content.addLayout(recent_heading)
-        content.addWidget(self._recent_panel(), 1)
-
-        separator = QFrame()
-        separator.setObjectName("WelcomeSeparator")
-        separator.setFixedHeight(1)
-        content.addWidget(separator)
         startup = QHBoxLayout()
         startup.addWidget(QLabel("On startup"))
         self.startup = startup_choices()
@@ -302,7 +247,6 @@ class WelcomeWindow(QMainWindow):
         footer.setSpacing(4)
         for title, callback, icon in (
             ("Documentation", self._documentation, "documentation"),
-            ("Example Data", self._examples, "examples"),
             ("Recovery Center", lambda: manager.recovery(self), "recovery"),
         ):
             button = _button(title, callback, quiet=True)
@@ -322,45 +266,10 @@ class WelcomeWindow(QMainWindow):
 
     def _header(self) -> QHBoxLayout:
         row = QHBoxLayout()
-        row.setSpacing(12)
-        icon = QLabel()
-        icon.setFixedSize(44, 44)
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        logo = self.windowIcon()
-        if logo.isNull():
-            logo = QIcon(str(_ASSETS / "materials-data-studio.ico"))
-        icon.setPixmap(logo.pixmap(QSize(44, 44), self.devicePixelRatioF()))
-        row.addWidget(icon)
-        titles = QVBoxLayout()
-        titles.setSpacing(1)
-        titles.addWidget(_label(APP_NAME, "product"))
-        titles.addWidget(_label("Scientific data analysis and visualization", "muted"))
-        row.addLayout(titles, 1)
-        row.addWidget(_label(f"v{__version__}", "version"), alignment=Qt.AlignmentFlag.AlignTop)
+        row.addWidget(_label(APP_NAME, "product"))
+        row.addStretch()
+        row.addWidget(_label(f"v{__version__}", "version"))
         return row
-
-    def _card(self, kind: str, title: str, description: str, new: str, opened: str) -> QFrame:
-        panel = QFrame()
-        panel.setObjectName("WelcomeWorkspace")
-        actions = QVBoxLayout(panel)
-        actions.setContentsMargins(12, 10, 12, 10)
-        actions.setSpacing(5)
-        actions.addWidget(_WorkspacePreview(kind))
-        heading = _label(title, "workspace")
-        heading.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        actions.addWidget(heading)
-        label = _label(description, "muted")
-        label.setWordWrap(True)
-        label.setMinimumHeight(max(36, label.fontMetrics().height() * 2))
-        actions.addWidget(label)
-        actions.addStretch()
-        primary = _button(new, lambda: self._new(kind), primary=True)
-        secondary = _button(opened, lambda: self._browse(kind))
-        self._icons.extend(((primary, "new"), (secondary, "open")))
-        for button in (primary, secondary):
-            button.setMinimumHeight(29)
-            actions.addWidget(button)
-        return panel
 
     def _recent_panel(self) -> QStackedWidget:
         self.recent_pages = QStackedWidget()
@@ -401,7 +310,6 @@ class WelcomeWindow(QMainWindow):
         actions = QHBoxLayout()
         actions.addStretch()
         actions.addWidget(_button("Browse files…", lambda: self._browse(), quiet=True))
-        actions.addWidget(_button("Explore example data", self._examples, quiet=True))
         actions.addStretch()
         layout.addLayout(actions)
         layout.addStretch()
@@ -455,12 +363,13 @@ class WelcomeWindow(QMainWindow):
             item.setData(_PATH, entry.path)
             item.setData(_PINNED, entry.pinned)
             item.setData(_DATE, accessed)
+            item.setData(_KIND, kind)
             item.setData(Qt.ItemDataRole.AccessibleTextRole, ", ".join(filter(None, (title, kind, str(path.parent), accessed))))
             item.setToolTip(entry.path)
             self.recent.addItem(item)
             if entry.path == selected_path:
                 self.recent.setCurrentItem(item)
-        self.recent_browse.setVisible(bool(self.recent.count()))
+        self.recent_header.setVisible(bool(self.recent.count()))
         self.recent_pages.setCurrentIndex(0 if self.recent.count() else 1)
         if self.recent.hasFocus() and self.recent.currentRow() < 0 and self.recent.count():
             self.recent.setCurrentRow(0)

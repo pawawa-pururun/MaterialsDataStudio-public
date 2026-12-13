@@ -4,9 +4,9 @@
 
 XRD・MPMS・PPMSの測定データを読み込み、比較・解析し、独立したGraph Editorで発表・論文用の図を作るデスクトップアプリです。
 
-**現行版：0.17.4 · Windows 11/10 x64・Linux x86_64・macOS 15以降のApple Silicon対応。**
+**現行版：0.18.2 · Windows 11/10 x64・Linux x86_64・macOS 15以降のApple Silicon対応。**
 
-v0.17.4ではmacOS 15以降のApple Silicon向けDMGを追加します。Developer ID署名・Appleの公証なしで配布します。Windowsのインストーラ導入版では、アプリ内で最新版を確認できます。Graph Editorでは測定ファイルや読み込み済みのWaveからテンプレートで図を作成でき、ソース版からはオプションの [Graph Editor MCPサーバー](docs/graph_mcp/README_ja.md) を利用できます。
+v0.18.2ではライト・ダークモードの画面デザインを更新しました。材料解析ではグラフの操作をタイトル右側にまとめ、MPMS・PPMSの表示設定をグラフの下から開けます。共通の色選択画面では標準パレット、RGB/HSL、不透明度を設定できます。Windows導入版はアプリ内更新に対応します。Apple Silicon用DMGはDeveloper ID署名とAppleの公証なしで配布します。
 
 この版で新しく保存するセッションは、新形式に対応するv0.15.2以降の版で開いてください。
 旧版でも作業を続ける場合は、元ファイルを別に保管してください。
@@ -19,7 +19,7 @@ v0.17.4ではmacOS 15以降のApple Silicon向けDMGを追加します。Develop
 2. MDSを終了してSetupを実行し、スタートメニューの **Materials Data Studio** を開きます。
 3. インストーラ導入済みの環境では、新しい版のSetupで更新できます。保存済みセッション・設定・外部DBは保持されます。実行PCにPythonや.NETは不要です。
 
-現在のインストーラは**未署名**です。Releaseの `SHA256SUMS` でSHA-256を照合できます。
+現在のインストーラは**未署名**です。Releaseの `release-manifest.json` でSHA-256を照合できます。
 GitHubの **Source code** と `.nupkg` は通常のインストーラではありません。
 従来のportable ZIP利用者は、Setupで一度インストールしてください。古いportableフォルダは自動削除しません。
 [詳しい導入手順](docs/installation_ja.md)。
@@ -47,7 +47,7 @@ macOS 15以降のApple Siliconでは、Releasesに掲載された `macos-arm64.d
 
 ![複数の回折パターンとCIFシミュレーションを重ねた材料解析](docs/screenshots/103_portfolio_diffraction.png)
 
-![観測値・計算値・残差を表示したLe Bailフィット](docs/screenshots/06b_peak_fitting_progress.png)
+![観測値・計算値・残差を表示した逐次Le Bail精密化](docs/screenshots/105_sequential_le_bail.png)
 
 ![応答曲線、回折、転移、ヒートマップを2行2列に配置したGraph Editor](docs/screenshots/104_portfolio_figure.png)
 

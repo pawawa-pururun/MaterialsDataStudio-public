@@ -253,6 +253,9 @@ def test_graph_transfer_fit_table_edit_and_export(tmp_path, monkeypatch):
     workspace.dispatch({"command": "undo"})
     assert editor.document.graph(graph.name) == graph
     trace = graph.traces[0]
+    colored = workspace.dispatch({"command": "graph_trace", "trace": trace.name, "field": "color", "value": "#0077bb80"})
+    assert colored["traces"][0]["color"].lower() == "#0077bb80"
+    workspace.dispatch({"command": "undo"})
     workspace.dispatch({"command": "graph_trace", "trace": trace.name, "field": "line_width", "value": 2.0})
     styled = editor.document.graph(graph.name).traces[0]
     assert styled == replace(trace, line_width=2.0)
@@ -318,7 +321,11 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(tmp_path, monkey
     data = tmp_path / "fit.csv"
     workspace.dispatch({"command": "peak_fit_data", "path": str(data)})
     assert data.is_file() and all(file.is_file() for file in adapter.window.fit_data_companions(data))
-    workspace.dispatch({"command": "peak_fit_close"})
+    workspace.dispatch({"command": "peak_fit_template", "fitted": True, "name": "From fitted values"})
+    seq = workspace.dispatch({"command": "sequence_open"})["sequence"]
+    assert seq["name"] == "From fitted values" and seq["rows"][0]["reference"]
+    assert seq["strategy"]["values"]["wavelength"] == fit.parameters["wavelength"].value
+    workspace.dispatch({"command": "sequence_close"})
 
 
 def test_native_cif_editor_keeps_original_and_uses_exact_simulation(tmp_path, monkeypatch):
@@ -406,6 +413,10 @@ def test_native_mpms_worker_returns_curie_weiss_result(tmp_path, monkeypatch):
 
 def test_native_desktop_utilities_reuse_the_shared_services(tmp_path):
     workspace = Workspace()
+    elements = workspace.dispatch({"command": "utility_elements"})["utility"]["elements"]
+    assert len(elements) == len({(e["row"], e["column"]) for e in elements}) == 118
+    assert elements[25]["symbol"] == "Fe" and elements[25]["values"][2] == pytest.approx(1.83)
+
     element = Element.from_Z(26).symbol
     utility = workspace.dispatch({"command": "utility_molar", "formula": element})["utility"]
     assert utility["molarMass"] == calculate_molar_mass(element)
@@ -479,3 +490,98 @@ def test_native_recovery_keeps_source_and_reopens_an_unsaved_copy(tmp_path, monk
     graph_copy = workspace.graph_recovery_path
     assert graph_copy is not None and graph_copy.is_file()
     assert load_graph_document(graph_copy).render_source().wave("root:ScratchWave") is not None
+
+
+def test_native_sequence_uses_shared_controller(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    workspace.dispatch({"command": "import", "path": str(next(DEMO.glob("*.cif"))), "options": {
+        "minimum": 6, "maximum": 95, "wavelength": 1.540598, "radiation": "Custom", "broadened": True, "width": 0.12,
+    }})
+
+    def send(action, **values):
+        return workspace.dispatch({"command": "sequence_" + action, **values})["sequence"]
+
+    initial = send("open")
+    key = initial["rows"][0]["id"]
+    assert send("labels", name="Heating", variable="Temperature", unit="K")["variable"] == "Temperature"
+    send("pattern", id=key, enabled=True, condition="2.5", branch="Heating", segment="First")
+    state = send("inspect", target="segment", id="First")
+    assert state["segments"] == ["First"]
+    strategy = state["editing"]
+    with pytest.raises(ValueError):
+        send("strategy", target="sequence", strategy=strategy | {"stages": []})
+    send("strategy", target="segment", id="First", strategy=strategy | {"max_rwp": 0.33})
+    assert send("inspect", target="pattern", id=key)["editing"]["max_rwp"] == 0.33
+    send("strategy", target="pattern", id=key, strategy=strategy)
+    send("inherit", id=key)
+    assert send("preflight", minimum="16", maximum="50")["busy"]
+    wait_until(lambda: not send("poll")["busy"], timeout=30000)
+    assert send("poll")["message"]
+    send("duplicate")
+    send("bulk", enabled=False)
+    assert not send("poll")["rows"][0]["enabled"]
+    send("remove", id=key)
+    send("sequences_box", index=0)
+    with pytest.raises(ValueError):
+        send("run", minimum="50", maximum="10")
+    send("run", minimum="16", maximum="50")
+    wait_until(lambda: not send("poll")["busy"], timeout=60000)
+    state = send("poll")
+    assert state["rows"][0]["fitted"], state["rows"][0]
+    assert state["limits"] == (16, 50)
+    assert base64.b64decode(send("preview", id=key)["preview"]).startswith(b"\x89PNG")
+    assert send("reference", id=key)["rows"][0]["reference"]
+    manual = workspace.dispatch({"command": "sequence_fit", "id": key})["fit"]
+    assert manual["hasResult"] and manual["sequenceFit"]
+    workspace.dispatch({"command": "peak_fit_return", "apply": True})
+    assert send("open")["rows"][0]["fitted"]
+    output = tmp_path / "summary.csv"
+    send("export", path=str(output))
+    assert "Rwp" in output.read_text(encoding="utf-8-sig")
+    send("details", path=str(tmp_path))
+    assert list(tmp_path.glob("pattern_*.csv"))
+    send("Accepted", id=key)
+    send("cif", id=key, path=str(tmp_path / "refined.cif"))
+    assert (tmp_path / "refined.cif").is_file()
+
+    workspace.dispatch({"command": "sequence_close"})
+    path = tmp_path / "sequence.mdss"
+    workspace.dispatch({"command": "save", "path": str(path)})
+    workspace.dispatch({"command": "open", "path": str(path)})
+    saved = send("open")["rows"][0]
+    assert saved["condition"] == "2.5" and saved["fitted"] and saved["reference"]
+    assert not send("new")["rows"][0]["enabled"]
+    assert send("sequences_box", index=0)["rows"][0]["fitted"]
+    for options in ({"kind": "pattern", "id": key}, {"kind": "trend", "metric": "Rwp", "compare": True, "review": False},
+                    {"kind": "map", "axis": "2θ (deg)", "field": "Observed", "order": False,
+                     "branch": "Heating", "step": "1", "hkl": ""},
+                    {"kind": "map", "axis": "2θ (deg)", "field": "Observed", "order": True, "hkl": "1 1 0"}):
+        graph = workspace.dispatch({"command": "sequence_graph", **options})
+        assert graph["kind"] == "graph" and graph["preview"]
+        workspace.dispatch({"command": "open", "path": str(path)})
+        send("open")
+
+
+def test_native_dataset_actions_use_shared_order_and_colors(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    for name in ("first.xy", "second.xy"):
+        path = tmp_path / name
+        path.write_bytes((DEMO / "xrd_observed.xy").read_bytes())
+        workspace.dispatch({"command": "import", "path": str(path)})
+    hidden = workspace.dispatch({"command": "visibility_all", "visible": False})
+    assert len(hidden["items"]) == 2 and not any(item["visible"] for item in hidden["items"])
+    first, second = hidden["items"]
+    shown = workspace.dispatch({"command": "visibility_all", "visible": True})
+    assert all(item["visible"] for item in shown["items"])
+    moved = workspace.dispatch({"command": "move_dataset", "id": second["id"], "direction": -1})
+    assert moved["items"] == [second | {"visible": True}, first | {"visible": True}]
+    workspace.dispatch({"command": "palette", "name": "Viridis"})
+    assert workspace.analysis is not None
+    assert [d.plot_style.color for d in workspace.analysis.state.datasets] == ["#440154", "#fde725"]

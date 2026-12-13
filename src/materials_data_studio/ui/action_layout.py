@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QLineEdit,
+    QMenu,
     QPushButton,
     QSizePolicy,
     QStyle,
@@ -26,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from materials_data_studio.ui.icons import interface_icon
+from materials_data_studio.ui.icons import disclosure_icon, interface_icon
 from materials_data_studio.ui.localization import tr
 
 if TYPE_CHECKING:
@@ -42,14 +44,85 @@ def dataset_density(parent: QWidget) -> QComboBox:
 
 
 
+def action_row(buttons: list[QWidget]) -> QWidget:
+    host = QWidget()
+    row = QHBoxLayout(host)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(4)
+    for button in buttons:
+        row.addWidget(button)
+    row.addStretch()
+    return host
+
+
+def icon_action(label, icon, callback) -> QPushButton:
+    button = QPushButton(label)
+    compact_action(button, icon)
+    button.clicked.connect(callback)
+    return button
+
+
+def dataset_toolbar(density, set_visible, move, search: QLineEdit) -> QWidget:
+    mode = QToolButton()
+    mode.setProperty("sectionToggle", True)
+    mode.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    menu = QMenu(mode)
+    for index, (label, icon) in enumerate((("Compact", "compact"), ("Detailed", "detailed"))):
+        action = menu.addAction(interface_icon(icon), label)
+        action.setCheckable(True)
+        action.triggered.connect(lambda _checked=False, value=index: density.setCurrentIndex(value))
+    mode.setMenu(menu)
+    mode.setAccessibleName("Dataset display")
+    mode.setToolTip("Dataset display")
+
+    def sync(index):
+        mode.setIcon(interface_icon("detailed" if index == 1 else "compact"))
+        for i, action in enumerate(menu.actions()):
+            action.setChecked(i == index)
+
+    density.currentIndexChanged.connect(sync)
+    density.hide()
+    sync(density.currentIndex())
+    search.setProperty("historyObserved", True)
+    search.hide()
+    search_toggle = QPushButton("Search datasets")
+    dataset_action(search_toggle, "search")
+    search_toggle.setCheckable(True)
+    search_toggle.setProperty("historyObserved", True)
+
+    def toggle_search(shown: bool) -> None:
+        search.setVisible(shown)
+        if shown:
+            search.setFocus()
+        else:
+            search.clear()
+
+    search_toggle.toggled.connect(toggle_search)
+    return action_row([
+        icon_action("Check all", "check_all", lambda: set_visible(True)),
+        icon_action("Uncheck all", "uncheck_all", lambda: set_visible(False)),
+        icon_action("Move up", "up", lambda: move(-1)),
+        icon_action("Move down", "down", lambda: move(1)), mode, search_toggle,
+    ])
+
+
 DATASET_SUBTITLE = Qt.ItemDataRole.UserRole + 1
 
 
 def dataset_subtitle(dataset: Dataset, detailed: bool) -> tuple[str, str] | None:
-    if not detailed:
-        return None
     parts = []
-    tags = ", ".join(dataset.metadata.get("tags", []))
+    tags = ", ".join(dataset.metadata.get("tags", [])) if detailed else ""
+    branch = dataset.metadata.get("measurement_branch", {})
+    if not isinstance(branch, dict):
+        branch = {}
+    for name, unit in (("pressure_gpa", "GPa"), ("temperature_k", "K"), ("field_oe", "Oe")):
+        value = dataset.metadata.get(name, branch.get(name))
+        if isinstance(value, (float, int)) and abs(value) < float("inf"):
+            parts.append(f"{value:g} {unit}")
+    if dataset.metadata.get("is_simulated_phase"):
+        parts.append(tr("CIF calculation"))
+    if not detailed:
+        return ("", " · ".join(parts)) if parts else None
     wavelength = dataset.metadata.get("wavelength_a")
     if isinstance(wavelength, (int, float)) and 0 < wavelength < float("inf"):
         parts.append(f"λ {wavelength:g} Å")
@@ -150,15 +223,21 @@ def button_role(button: QPushButton, role: str) -> None:
 
 
 
-def dataset_action(button: QPushButton, name: str) -> None:
+def compact_action(button: QPushButton, name: str, *, role: str = "tertiary") -> None:
+    """Use the shared line icon while retaining the action's localized name."""
     label = button.text()
-    button.setIcon(interface_icon(name))
+    button.setIcon(interface_icon(name, tone="danger" if role == "stop" else "text_muted"))
     button.setIconSize(QSize(16, 16))
     button.setProperty("sidebarIcon", True)
     button.setToolTip(label)
     button.setAccessibleName(label)
     button.setText("")
-    button_role(button, "tertiary")
+    button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    button_role(button, role)
+
+
+def dataset_action(button: QPushButton, name: str) -> None:
+    compact_action(button, name)
     if name == "remove":
         button.setProperty("removeDataset", True)
 
@@ -289,8 +368,8 @@ def diagnostic_row(label: DiagnosticLabel, owner: QWidget, actions: list[QPushBu
     return row
 
 
-def palette_section(combo: QWidget, buttons: list[QWidget], key: str) -> QWidget:
-    """Keep optional color tools accessible without crowding the dataset list."""
+def sidebar_disclosure(title: str, body: QWidget, key: str, icon: str = "") -> QWidget:
+    """Keep optional tools accessible below the dataset list."""
     from materials_data_studio.core.settings import create_settings
     host = QWidget()
     host.setProperty("sidebarSeparator", True)
@@ -301,32 +380,48 @@ def palette_section(combo: QWidget, buttons: list[QWidget], key: str) -> QWidget
     row = QHBoxLayout(header)
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(0)
-    toggle = QPushButton("Series colors")
-    toggle.setIcon(interface_icon("palette"))
+    toggle = QPushButton(title)
+    if icon:
+        toggle.setIcon(interface_icon(icon))
     toggle.setProperty("sidebarDisclosure", True)
+    toggle.setProperty("historyObserved", True)
     toggle.setCheckable(True)
     arrow = QToolButton()
     arrow.setProperty("sectionToggle", True)
     arrow.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     arrow.setIconSize(QSize(12, 12))
-    arrow.setAccessibleName("Series colors")
+    arrow.setAccessibleName(title)
+    arrow.setProperty("historyObserved", True)
     arrow.clicked.connect(toggle.toggle)
     row.addWidget(toggle, 1)
     row.addWidget(arrow)
+    def expand(shown):
+        body.setVisible(shown)
+        arrow.setIcon(disclosure_icon(shown))
+        create_settings().setValue(f"ui/disclosures/{key}", shown)
+    toggle.toggled.connect(expand)
+    layout.addWidget(header)
+    layout.addWidget(body)
+    settings = create_settings()
+    previous = settings.value(f"ui/datasetColors/{key}", "false")
+    shown = str(settings.value(f"ui/disclosures/{key}", previous)).lower() == "true"
+    toggle.setChecked(shown)
+    expand(shown)
+    return host
+
+
+def palette_section(combo: QWidget, buttons: list[QWidget], key: str) -> QWidget:
     body = QWidget()
     fields = QVBoxLayout(body)
     fields.setContentsMargins(0, 0, 0, 0)
     fields.setSpacing(4)
     fields.addWidget(combo)
     fields.addWidget(ActionBar([buttons]))
-    def expand(shown):
-        body.setVisible(shown)
-        arrow.setIcon(interface_icon("collapse" if shown else "expand"))
-        create_settings().setValue(f"ui/datasetColors/{key}", shown)
-    toggle.toggled.connect(expand)
-    layout.addWidget(header)
-    layout.addWidget(body)
-    shown = str(create_settings().value(f"ui/datasetColors/{key}", "false")).lower() == "true"
-    toggle.setChecked(shown)
-    expand(shown)
-    return host
+    return sidebar_disclosure("Series colors", body, key, "palette")
+
+
+def install_dataset_import(toolbar: QWidget, button: QPushButton) -> None:
+    dataset_action(button, "add")
+    layout = toolbar.layout()
+    assert isinstance(layout, QHBoxLayout)
+    layout.insertWidget(0, button)

@@ -560,6 +560,8 @@ class XrdModuleState:
                 "current_view": self.widget.export_current_view.isChecked(),
             }
             self._state["peak_fitting"] = self.widget.peak_fitting_state()
+            if sequence := self.widget.sequence_state():
+                self._state["sequential_le_bail"] = sequence
             self._state["phase_search"] = self.widget.phase_search_state()
         return dict(self._state)
 
@@ -612,5 +614,6 @@ class XrdModuleState:
             self.widget.restore_peak_fitting_state(
                 peak_fitting if isinstance(peak_fitting, dict) else {}
             )
+            self.widget.restore_sequence_state(state.get("sequential_le_bail", {}))
             self.widget.restore_phase_search_state(state.get("phase_search", {}))
             self.widget.refresh()

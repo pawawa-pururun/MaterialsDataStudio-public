@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QPlainTextEdit,
     QPushButton,
@@ -106,15 +107,48 @@ def test_center_absorbs_resize_and_focus_is_reversible(qtbot: Any):
     second = splitter.sizes()
     assert abs(second[0]-first[0]) < 3 and abs(second[2]-first[2]) < 3
     assert second[1] > first[1] + 250
-    next(a for a in splitter.view_actions if a.text() == "Focus plot").trigger()
+    focus = next(a for a in splitter.view_actions if a.text() == "Focus plot")
+    focus.trigger()
     assert splitter.widget(0).isHidden() and splitter.widget(2).isHidden()
     assert not splitter.widget(1).isHidden()
-    for button in splitter.panel_actions:
-        button.trigger()
+    focus.trigger()
     qtbot.wait(10)
     assert all(not splitter.widget(i).isHidden() for i in range(3))
     qtbot.mouseDClick(splitter.handle(1), Qt.MouseButton.LeftButton)
     assert splitter.sizes()[0] > 100 and splitter.sizes()[2] > 100
+
+
+def test_narrow_workspace_restores_saved_sides_without_changing_selection(qtbot: Any):
+    window = QWidget()
+    qtbot.addWidget(window)
+    layout = QVBoxLayout(window)
+    splitter = WorkspaceSplitter()
+    for _ in range(3):
+        splitter.addWidget(QWidget())
+    install_workspace(layout, splitter, "narrow-test")
+    window.resize(1280, 600)
+    window.show()
+    qtbot.wait(10)
+    splitter.panel_actions[0].setChecked(False)
+    qtbot.wait(10)
+    original = splitter.sizes()
+    splitter.focus_action.trigger()
+    qtbot.wait(10)
+    assert splitter.sizes()[1] > original[1]
+    splitter.focus_action.trigger()
+    qtbot.wait(10)
+    assert splitter.sizes() == original
+
+    window.resize(940, 600)
+    qtbot.wait(10)
+    splitter.panel_actions[0].trigger()
+    assert not splitter.widget(0).isHidden()
+    splitter.panel_actions[1].trigger()
+    assert splitter.widget(0).isHidden() and not splitter.widget(2).isHidden()
+    assert splitter.widget(1).minimumWidth() >= 560
+    window.resize(1280, 600)
+    qtbot.wait(10)
+    assert splitter.widget(0).isHidden() and not splitter.widget(2).isHidden()
 
 
 def test_sticky_execution_uses_focused_section_and_respects_disabled_parent(qtbot: Any):
@@ -136,7 +170,7 @@ def test_sticky_execution_uses_focused_section_and_respects_disabled_parent(qtbo
     footer = ExecutionFooter(cards, host)
     layout.addWidget(footer)
     host.show()
-    cards[1].findChild(QPushButton).setFocus()
+    cards[1].findChild(QPlainTextEdit).setFocus()
     qtbot.wait(10)
     assert calls == []
     footer.execute.click()
@@ -197,6 +231,7 @@ def test_main_window_pinned_actions_remain_inside_small_viewport(qtbot: Any):
     window.show()
     mpms = window._ensure_module_widget(1)
     window.module_tabs.setCurrentIndex(1)
+    mpms.splitter.panel_actions[1].setChecked(True)
     tabs = mpms.findChild(QTabWidget, "SettingsNavigation")
     tabs.setCurrentIndex(2)
     qtbot.wait(30)
@@ -206,6 +241,25 @@ def test_main_window_pinned_actions_remain_inside_small_viewport(qtbot: Any):
     assert viewport.rect().contains(footer.mapTo(viewport, footer.rect().bottomRight()))
     assert viewport.rect().contains(footer.mapTo(viewport, footer.rect().topLeft()))
     window.undo_history.reset(clean=True)
+
+
+def test_analyze_menu_and_empty_canvas_keep_existing_routes(qtbot: Any):
+    from materials_data_studio.ui.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    xrd = window.active_widget()
+    assert xrd.findChild(QTabWidget, "InspectorScope") is None
+    from materials_data_studio.ui.analysis_canvas import AnalysisCanvas
+
+    assert xrd.splitter.findChild(AnalysisCanvas) is not None
+    assert xrd.display_axis.isEnabled()
+    clicked = []
+    xrd.open_phase_search_button.clicked.disconnect()
+    xrd.open_phase_search_button.clicked.connect(lambda: clicked.append(True))
+    window._analysis_commands()
+    next(action for action in window.analyze_menu.actions() if action.text() == "Search–Match…").trigger()
+    assert clicked == [True]
 
 
 def test_action_groups_wrap_without_changing_order_or_callbacks(qtbot: Any):
@@ -384,3 +438,156 @@ def test_command_collapse_keeps_draft_and_reopens(qtbot: Any, monkeypatch: Any, 
     qtbot.addWidget(restored)
     assert restored.command_workspace.console_expanded
     assert style_sheet("light", "compact") != style_sheet("light", "comfortable")
+
+
+def test_results_drawer_returns_space_to_plot_and_opens_completed_result(qtbot: Any):
+    from PySide6.QtWidgets import QSplitter
+
+    from materials_data_studio.ui.analysis_canvas import ResultsDrawer, reveal_results
+
+    splitter = QSplitter(Qt.Orientation.Vertical)
+    qtbot.addWidget(splitter)
+    chart = QWidget()
+    splitter.addWidget(chart)
+    result = QTabWidget()
+    result.addTab(QLabel("First calculated result"), "First")
+    result.addTab(QLabel("Second calculated result"), "Second")
+    drawer = ResultsDrawer(result, splitter)
+    splitter.addWidget(drawer)
+    splitter.resize(640, 420)
+    splitter.show()
+    qtbot.wait(10)
+    collapsed_height = chart.height()
+    reveal_results(splitter, 1)
+    qtbot.wait(10)
+    assert result.currentIndex() == 1 and result.isVisible()
+    assert chart.height() < collapsed_height
+    drawer.toggle.click()
+    qtbot.wait(10)
+    assert result.isHidden()
+    assert chart.height() == collapsed_height
+
+
+def test_dataset_toolbar_search_and_palette_swatch(qtbot: Any):
+    from materials_data_studio.ui.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    datasets = window.active_widget().dataset_list
+    toolbar = datasets.toolbar
+    row = toolbar.layout()
+    assert isinstance(row, QHBoxLayout)
+    buttons = [row.itemAt(i).widget() for i in range(row.count()) if row.itemAt(i).widget()]
+    assert buttons[0].accessibleName() == "Import XRD Data"
+    assert buttons[1].accessibleName() == "Check all"
+    assert datasets.search.isHidden()
+    buttons[-1].click()
+    assert not datasets.search.isHidden()
+    datasets.search.setText("synthetic")
+    buttons[-1].click()
+    assert datasets.search.isHidden() and datasets.search.text() == ""
+    assert not window.state.modified
+    assert all(not datasets.palette_combo.itemIcon(i).isNull() for i in range(datasets.palette_combo.count()))
+
+def test_canvas_controls_follow_plot_mode_and_selection(qtbot: Any, monkeypatch):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMessageBox
+
+    from materials_data_studio.ui.analysis_canvas import (
+        AnalysisCanvas,
+        PlotSettingsRow,
+        ResultsDrawer,
+    )
+    from materials_data_studio.ui.main_window import MainWindow
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.resize(1320, 700)
+    window.show()
+    canvas = window.active_widget().findChild(AnalysisCanvas)
+    assert canvas.legend_button.text() == "Show legend"
+    assert canvas.legend_button.isChecked()
+    canvas.legend_button.click()
+    assert not canvas.legend_button.isChecked()
+    canvas.cursor_button.click()
+    assert canvas.cursor_button.isChecked()
+    canvas.focus_button.click()
+    assert canvas.focus_button.isChecked()
+
+    window._select_module(1)
+    mpms = window.active_widget()
+    options = mpms.findChild(PlotSettingsRow)
+    drawer = mpms.findChild(ResultsDrawer)
+    assert options is not None and drawer is not None
+    assert options.isVisible() and options.content.isHidden()
+    assert not mpms.mt_mode.isVisible() and not mpms.field_unit.isVisible()
+    assert options.mapToGlobal(QPoint()).y() < drawer.mapToGlobal(QPoint()).y()
+    options.toggle.click()
+    assert mpms.mt_mode.isVisible() and not mpms.field_unit.isVisible()
+    mpms.tabs.setCurrentIndex(1)
+    assert mpms.mt_mode.parentWidget().isHidden() and mpms.field_unit.isVisible()
+    options.toggle.click()
+    assert options.content.isHidden() and not mpms.field_unit.isVisible()
+
+    window._select_module(2, 1)
+    resistivity = window.active_widget().active_workspace
+    options = resistivity.findChild(PlotSettingsRow)
+    assert options is not None and options.content.isHidden()
+    options.toggle.click()
+    assert resistivity.display_mode.isVisible() and resistivity.field_unit.parentWidget().isHidden()
+    resistivity.display_mode.setCurrentIndex(1)
+    assert resistivity.arrhenius_x.isVisible() and resistivity.log_y.isHidden()
+    resistivity.plot_tabs.setCurrentIndex(1)
+    assert resistivity.arrhenius_x.parentWidget().isHidden() and resistivity.field_unit.isVisible()
+
+
+
+def test_clear_fit_sits_at_right_of_run(qtbot: Any):
+    host = QWidget()
+    qtbot.addWidget(host)
+    layout = QVBoxLayout(host)
+    card = QGroupBox("Fit")
+    card_layout = QVBoxLayout(card)
+    run = QPushButton("Run Fit")
+    clear = QPushButton("Clear fit result")
+    card_layout.addWidget(run)
+    card_layout.addWidget(clear)
+    layout.addWidget(card)
+    footer = ExecutionFooter([card], host)
+    layout.addWidget(footer)
+    host.show()
+    qtbot.wait(10)
+    assert clear.parentWidget() is footer
+    assert clear.x() > footer.execute.x()
+
+
+def test_lattice_controls_fit_the_narrowest_inspector(qtbot):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QScrollArea, QTabWidget
+    from tests.xrd.test_sequential_le_bail import synthetic_series
+
+    from materials_data_studio.ui.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.resize(1100, 795)
+    phase, _scans, _sequence = synthetic_series()
+    window.state.add_dataset(phase)
+    window.show()
+    xrd = window._ensure_module_widget(0)
+    xrd.refresh()
+    xrd.splitter.setSizes([230, 610, 1])
+    items = xrd.dataset_list.list_widget
+    items.setCurrentItem(items.topLevelItem(0))
+    xrd.findChild(QTabWidget, "SettingsNavigation").setCurrentIndex(2)
+    qtbot.waitUntil(xrd.lattice_card.isVisible)
+    viewport = xrd.findChild(QScrollArea, "SettingsPanel").viewport()
+    fields = [*xrd.lattice_fields.values(), xrd.lattice_relative_scale, xrd.lattice_fwhm, xrd.occupancy_value]
+    sliders = [*xrd.lattice_sliders.values(), xrd.lattice_relative_scale_slider,
+               xrd.lattice_fwhm_slider, xrd.occupancy_slider]
+    assert len({field.width() for field in fields}) == 1
+    for control in (*fields, *sliders):
+        x = control.mapTo(viewport, QPoint()).x()
+        assert x >= 0 and x + control.width() <= viewport.width()
+    window.undo_history.reset(clean=True)

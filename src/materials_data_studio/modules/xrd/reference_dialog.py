@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QSizePolicy,
     QVBoxLayout,
 )
 
@@ -25,7 +24,7 @@ from materials_data_studio.modules.xrd.qualx_database import (
     RECORD_URL,
     ReferenceDatabaseManager,
 )
-from materials_data_studio.ui.action_layout import ActionBar
+from materials_data_studio.ui.action_layout import action_row, button_role, compact_action
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.localization import StatusLabel, tr, translate_tree
 from materials_data_studio.ui.tasks import run_task
@@ -51,23 +50,21 @@ class ReferenceDatabaseDialog(QDialog):
         intro = QLabel("Import the official COD Inorganic ZIP, or use an existing QualX database without copying it.")
         intro.setWordWrap(True)
         cod.addWidget(intro)
-        cod.addWidget(ActionBar([
-            [self._button("Install / Import ZIP…", self.import_zip, "primary"),
-             self._button("Open official download page", lambda: QDesktopServices.openUrl(QUrl(RECORD_URL)))],
-            [self._button("Use existing .sq database…", self.import_file),
-             self._button("Use database folder…", self.import_folder)],
-        ]))
-        cod.addWidget(ActionBar([
-            [self._button("Verify", self.verify), self._button("Open Database Folder", self.open_folder)],
-            [self._button("Remove registration", self.remove, "danger")],
+        cod.addWidget(action_row([
+            self._button("Install / Import ZIP…", self.import_zip, "primary"),
+            self._button("Open official download page", lambda: QDesktopServices.openUrl(QUrl(RECORD_URL))),
+            self._button("Use existing .sq database…", self.import_file),
+            self._button("Use database folder…", self.import_folder),
+            self._button("Verify", self.verify), self._button("Open Database Folder", self.open_folder),
+            self._button("Remove registration", self.remove, "stop"),
         ]))
         mp = self._source_section(layout, "Materials Project", self.mp_status)
-        mp.addWidget(ActionBar([
-            [self._button("Import MP Index…", self.import_mp),
-             self._button("Verify MP", self.verify_mp),
-             self._button("MP index build guide", lambda: QDesktopServices.openUrl(QUrl(
-                 "https://github.com/tanabe0719/MaterialsDataStudio-public/blob/main/docs/phase_search/materials_project.md")))],
-            [self._button("Remove MP registration", self.remove_mp, "danger")],
+        mp.addWidget(action_row([
+            self._button("Import MP Index…", self.import_mp, "primary"),
+            self._button("Verify MP", self.verify_mp),
+            self._button("MP index build guide", lambda: QDesktopServices.openUrl(QUrl(
+                "https://github.com/tanabe0719/MaterialsDataStudio-public/blob/main/docs/phase_search/materials_project.md"))),
+            self._button("Remove MP registration", self.remove_mp, "stop"),
         ]))
         notices = self._source_section(layout, "Database details and attribution", stretch=1)
         self.information = QPlainTextEdit()
@@ -80,7 +77,7 @@ class ReferenceDatabaseDialog(QDialog):
         footer = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         footer.rejected.connect(self.reject)
         self.cancel_button = QPushButton("Stop")
-        self.cancel_button.setProperty("danger", False)
+        button_role(self.cancel_button, "stop")
         self.cancel_button.clicked.connect(self.stop.set)
         self.cancel_button.setEnabled(False)
         footer.addButton(self.cancel_button, QDialogButtonBox.ButtonRole.ActionRole)
@@ -112,9 +109,14 @@ class ReferenceDatabaseDialog(QDialog):
         button = QPushButton(label)
         button.setAutoDefault(False)
         if role:
-            button.setProperty(role, True)
-        if role == "danger":
-            button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            button_role(button, role)
+        icon = {
+            "Open official download page": "external", "Open Database Folder": "folder",
+            "Use existing .sq database…": "document", "Use database folder…": "folder",
+            "Verify": "status_check", "Verify MP": "status_check", "MP index build guide": "info",
+        }.get(label)
+        if icon:
+            compact_action(button, icon)
         button.clicked.connect(action)
         self.controls.append(button)
         return button
@@ -169,7 +171,6 @@ class ReferenceDatabaseDialog(QDialog):
         for control in self.controls:
             control.setEnabled(False)
         self.cancel_button.setEnabled(True)
-        self._stop_style(True)
         task = run_task(self, "Reference database", lambda: action(self.stop, self.progress.emit), self._job_succeeded,
                         cancelled=self.stop, on_error=self.message)
         task.finished.connect(self.finished_job)
@@ -183,14 +184,8 @@ class ReferenceDatabaseDialog(QDialog):
         for control in self.controls:
             control.setEnabled(True)
         self.cancel_button.setEnabled(False)
-        self._stop_style(False)
         if self.stop.is_set():
             self.message("Stopped; the previous database registration was retained.")
-
-    def _stop_style(self, active):
-        self.cancel_button.setProperty("danger", active)
-        self.cancel_button.style().unpolish(self.cancel_button)
-        self.cancel_button.style().polish(self.cancel_button)
 
     def import_zip(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Import QualX reference database", "", "ZIP (*.zip)")

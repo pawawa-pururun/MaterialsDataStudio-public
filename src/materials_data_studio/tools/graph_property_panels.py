@@ -1,17 +1,82 @@
 """Pinned object selection and semantic sections for the graph inspector."""
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
     QHBoxLayout,
     QListWidget,
     QPushButton,
+    QScrollArea,
+    QToolButton,
     QVBoxLayout,
+    QWidget,
 )
+
+from materials_data_studio.ui.icons import disclosure_icon
+
+
+class PropertySections(QScrollArea):
+    """One vertical inspector whose sections can be opened independently."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.setProperty("sidebarPanel", True)
+        self.content = QWidget()
+        self.content.setProperty("sidebarPanel", True)
+        self.body = QVBoxLayout(self.content)
+        self.body.setContentsMargins(0, 2, 2, 2)
+        self.body.addStretch(1)
+        self.setWidget(self.content)
+        self.sections: dict[str, tuple[QWidget, QToolButton, QWidget]] = {}
+
+    def clear(self) -> None:
+        for panel, _button, _fields in self.sections.values():
+            self.body.removeWidget(panel)
+            panel.hide()
+            panel.deleteLater()
+        self.sections.clear()
+
+    def add_section(self, title: str, expanded: bool) -> QFormLayout:
+        panel = QWidget()
+        panel.setProperty("propertySection", True)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 2, 0, 4)
+        layout.setSpacing(3)
+        button = QToolButton()
+        button.setText(title)
+        button.setProperty("disclosureHeading", True)
+        button.setIconSize(QSize(14, 14))
+        button.setCheckable(True)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
+        controls = QWidget()
+        form = QFormLayout(controls)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        layout.addWidget(controls)
+
+        def toggle(opened: bool) -> None:
+            button.setIcon(disclosure_icon(opened))
+            controls.setVisible(opened)
+
+        button.setChecked(expanded)
+        toggle(expanded)
+        button.toggled.connect(toggle)
+        self.sections[title] = panel, button, controls
+        self.body.insertWidget(self.body.count() - 1, panel)
+        return form
+
+    def focus_property(self, section: str, control: QWidget) -> None:
+        self.sections[section][1].setChecked(True)
+        self.ensureWidgetVisible(control, 6, 14)
+        control.setFocus(Qt.FocusReason.OtherFocusReason)
 
 
 class AxisSelector(QComboBox):
@@ -89,6 +154,8 @@ class AxisSelector(QComboBox):
 
 def property_section(kind: str, key: str) -> str:
     if kind == "axis":
+        if key.startswith("grid"):
+            return "Grid"
         if key in {"no_label", "label_rotation", "tick_rotation", "label_position_mode", "label_position",
                    "label_lateral_position", "label_margin", "offset_points", "lateral", "tick_label_offset"}:
             return "Label Options"
@@ -103,7 +170,7 @@ def property_section(kind: str, key: str) -> str:
             return "Auto / Man Ticks"
         if key.startswith("label_") or key in {"label", "font", "font_family", "font_size"}:
             return "Axis Label"
-        if "tick" in key or key.startswith(("major_", "minor_", "medium_", "subminor_")) or key.startswith("grid"):
+        if "tick" in key or key.startswith(("major_", "minor_", "medium_", "subminor_")):
             return "Ticks and Grids"
         return "Axis"
     if kind == "trace":
@@ -115,7 +182,9 @@ def property_section(kind: str, key: str) -> str:
             return "Error Bars"
         if key in {"axis", "x_axis"} or "wave" in key:
             return "Data and Axes"
-        return "Line and Marker"
+        if "marker" in key:
+            return "Symbol"
+        return "Line"
     if kind == "geometry":
         return "Margins" if key.startswith("margin_") else "Fonts" if "font" in key or "marker" in key else "Size"
     if key in {"x", "y", "rotation", "anchor", "x_mode", "y_mode"}:

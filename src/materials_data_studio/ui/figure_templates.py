@@ -11,6 +11,7 @@ from materials_data_studio.plotting.appearance import (
     load_plot_appearance,
     save_plot_appearance,
 )
+from materials_data_studio.ui.action_layout import compact_action
 
 
 class MemorySettings:
@@ -41,6 +42,8 @@ def install_figure_templates(dialog, layout):
     combo.addItems(sorted(templates()))
     row.addWidget(combo, 1)
     save, load = QPushButton("Save figure template…"), QPushButton("Load template")
+    compact_action(save, "save")
+    compact_action(load, "folder")
     row.addWidget(save)
     row.addWidget(load)
     layout.addLayout(row)

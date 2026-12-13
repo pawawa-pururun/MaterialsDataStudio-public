@@ -28,6 +28,7 @@ class PpmsWidget(QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setProperty("navigation", "mode")
         self.tabs.tabBar().setExpanding(False)
+        self.tabs.tabBar().hide()
         self.heat_capacity = HeatCapacityWidget(state, self.tabs)
         self.resistivity = ResistivityWidget(state, self.tabs)
         self.generic = GenericPpmsWidget(state, self.tabs)

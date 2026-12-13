@@ -182,7 +182,7 @@ private struct TraceAppearanceFields: View {
             if let mode = trace.mode, ![0, 2, 3, 4, 5, 6].contains(mode) { Text("Custom").tag(mode) }
         }
         HStack {
-            ColorPicker("Color", selection: $color, supportsOpacity: false)
+            ColorPicker("Color", selection: $color, supportsOpacity: true)
             Button("Apply") { applyColor() }
         }
         .onAppear { readColor(trace.color) }
@@ -201,9 +201,10 @@ private struct TraceAppearanceFields: View {
     }
 
     private func readColor(_ hex: String?) {
-        if let hex, let rgb = Int(hex.dropFirst(), radix: 16), hex.first == "#", hex.count == 7 {
+        if let hex, let rgb = Int(hex.dropFirst().prefix(6), radix: 16), hex.first == "#", [7, 9].contains(hex.count) {
+            let alpha = hex.count == 9 ? Int(hex.suffix(2), radix: 16) ?? 255 : 255
             color = Color(red: Double((rgb >> 16) & 255) / 255,
-                          green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+                          green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255, opacity: Double(alpha) / 255)
         } else {
             color = .accentColor
         }
@@ -211,7 +212,7 @@ private struct TraceAppearanceFields: View {
 
     private func applyColor() {
         guard let srgb = NSColor(color).usingColorSpace(.sRGB) else { return }
-        let components = [srgb.redComponent, srgb.greenComponent, srgb.blueComponent]
+        let components = [srgb.redComponent, srgb.greenComponent, srgb.blueComponent, srgb.alphaComponent]
         let hex = components.map { channel in String(format: "%02X", Int((min(1, max(0, channel)) * 255).rounded())) }.joined()
         apply("color", "#\(hex)")
     }

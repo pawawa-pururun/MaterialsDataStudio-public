@@ -4,12 +4,21 @@ on:
   schedule:
     - cron: '30 2 * * 1'
   workflow_dispatch:
+    inputs:
+      full_suite:
+        description: Run the full Windows 3.12 suite and coverage check
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       commit:
         description: Exact main commit selected for formal distribution
         required: true
         type: string
+      full_suite:
+        description: Run the full Windows 3.12 suite and coverage check
+        type: boolean
+        default: false
       verified_pr_tree:
         description: The exact release tree has successful required PR CI evidence
         type: boolean
@@ -40,6 +49,10 @@ jobs:
           python-version: '3.12'
       - run: uv tool run --from "$(python -c 'import tomllib; print(next("ruff==" + p["version"] for p in tomllib.load(open("uv.lock","rb"))["package"] if p["name"] == "ruff"))')" ruff check .
       - run: python -m scripts.publication_check --secrets
+      - name: Verify shipped graph previews in a clean checkout
+        run: python scripts/render_graph_previews.py --check
+        env:
+          PYTHONPATH: src
       - run: python scripts/build_manual.py
 
   test:
@@ -53,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.12', '3.14']
+        python: ${{ fromJSON((inputs.full_suite || github.event_name == 'schedule') && '["3.12"]' || '["3.12", "3.14"]') }}
     steps:
       - name: Require successful shared publication checks
         if: needs.publication.result != 'success'
@@ -80,6 +93,8 @@ jobs:
           MDS_REQUIRE_NATIVE_XRD: "1"
           MDS_PR_BASE: ${{ github.event.pull_request.base.sha }}
           MDS_RELEASE_PR_VERIFIED: ${{ inputs.verified_pr_tree }}
+          MDS_CI_FULL: ${{ inputs.full_suite }}
+          MDS_CI_RELEASE: ${{ inputs.commit != '' && !inputs.full_suite }}
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
       - run: uv run pyright
@@ -88,6 +103,8 @@ jobs:
         if: matrix.python == '3.12' && steps.suite.outputs.typing == 'true'
       - run: uv run python scripts/check_visual_performance.py
         if: matrix.python == '3.12' && steps.suite.outputs.visual == 'true'
+      - run: uv run python scripts/check_visual_performance.py --safety-only
+        if: matrix.python == '3.12' && steps.suite.outputs.visual != 'true' && steps.suite.outputs.mode != 'docs'
       - name: Record the tested PR tree
         if: github.event_name == 'pull_request' && matrix.python == '3.12'
         shell: pwsh

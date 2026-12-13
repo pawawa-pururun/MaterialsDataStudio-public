@@ -2,7 +2,7 @@ name: SwiftUI workspace check
 
 on:
   push:
-    branches: [codex/macos-swiftui-workspace]
+    branches: [codex/macos-swiftui-workspace, codex/mac-0182-integration]
   workflow_dispatch:
     inputs:
       package:

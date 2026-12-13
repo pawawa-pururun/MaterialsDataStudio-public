@@ -47,6 +47,7 @@ from materials_data_studio.core.analysis_workflows import (
 from materials_data_studio.core.sample_registry import SAMPLE_FIELDS, apply_registry, parse_registry
 from materials_data_studio.ui.action_layout import button_role, set_result_table_density
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.icons import disclosure_icon
 from materials_data_studio.ui.localization import tr
 from materials_data_studio.ui.tasks import blocking_task, run_task
 
@@ -80,10 +81,10 @@ class AnalysisWorkbench(QDialog):
         scope.setCheckable(True)
         scope.setChecked(True)
         scope.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        scope.setArrowType(Qt.ArrowType.DownArrow)
+        scope.setIcon(disclosure_icon(True))
         scope.setAccessibleName(tr("Checked datasets"))
         scope.toggled.connect(self.datasets.setVisible)
-        scope.toggled.connect(lambda shown: scope.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow))
+        scope.toggled.connect(lambda shown: scope.setIcon(disclosure_icon(shown)))
         def refresh_scope() -> None:
             scope.setText(tr("{checked} of {total} datasets checked").format(checked=len(self.selected()), total=self.datasets.count()))
         refresh_scope()
@@ -91,6 +92,8 @@ class AnalysisWorkbench(QDialog):
         outer.addWidget(scope, 0, Qt.AlignmentFlag.AlignLeft)
         outer.addWidget(self.datasets)
         self.tabs = QTabWidget()
+        self.setProperty("sidebarPanel", True)
+        self.tabs.setProperty("flatTabs", True)
         outer.addWidget(self.tabs, 1)
         self._results_page()
         self._recipe_page()
