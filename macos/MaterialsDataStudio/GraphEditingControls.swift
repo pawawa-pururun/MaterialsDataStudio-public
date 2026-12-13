@@ -160,3 +160,118 @@ extension WorkspaceItem {
         return waveRank == 2 || (waveRank == 3 && (channels == 3 || channels == 4))
     }
 }
+
+struct FigureTemplateControls: View {
+    @ObservedObject var model: WorkspaceModel
+    @State private var saving = false
+    @State private var name = ""
+    @State private var selected: FigureTemplate?
+    @State private var deleting: FigureTemplate?
+
+    private var templates: [FigureTemplate] { model.workspace.graphTemplates ?? [] }
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var exists: Bool { templates.contains { $0.id == trimmed } }
+
+    var body: some View {
+        Menu("Figure Templates") {
+            Button("Save Figure as Template…") {
+                name = model.workspace.selected ?? ""
+                saving = true
+            }.disabled(model.workspace.selected?.isEmpty != false)
+            if !templates.isEmpty {
+                Divider()
+                ForEach(templates) { item in
+                    Button(item.id) { selected = item }
+                }
+                Menu("Delete Template…") {
+                    ForEach(templates) { item in
+                        Button(item.id) { deleting = item }
+                    }
+                }
+            }
+        }
+        .disabled(model.busy)
+        .alert("Save Figure as Template…", isPresented: $saving) {
+            TextField("Template Name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            if exists {
+                Button("Replace Template", role: .destructive) { save(overwrite: true) }
+            } else {
+                Button("Save") { save(overwrite: false) }.disabled(trimmed.isEmpty)
+            }
+        }
+        .alert("Delete Template…", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        ), presenting: deleting) { item in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete Template", role: .destructive) {
+                model.run("graph_template_delete", ["name": item.id])
+            }
+        } message: { item in Text(item.id) }
+        .sheet(item: $selected) { item in
+            FigureInputEditor(model: model, template: item)
+        }
+    }
+
+    private func save(overwrite: Bool) {
+        model.run("graph_template_save", ["name": trimmed, "overwrite": overwrite])
+    }
+}
+
+private struct FigureInputEditor: View {
+    @ObservedObject var model: WorkspaceModel
+    let template: FigureTemplate
+    @Environment(\.dismiss) private var dismiss
+    @State private var assignments: [String: String] = [:]
+    @State private var error: String?
+    private var waves: [WorkspaceItem] { model.workspace.waves ?? [] }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    ForEach(template.inputs) { input in
+                        Picker(input.name, selection: Binding(
+                            get: { assignments[input.id] ?? "" },
+                            set: { assignments[input.id] = $0 }
+                        )) {
+                            Text("Select Wave…").tag("")
+                            ForEach(waves) { wave in
+                                Text(wave.id + " · " + (wave.detail ?? "")).tag(wave.id)
+                            }
+                        }
+                    }
+                } header: {
+                    Text(template.id)
+                } footer: {
+                    Text("Import data into the document first. Assign each shared wave once.")
+                }
+            }.formStyle(.grouped)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Create Graph") {
+                    model.run("graph_template_apply", ["name": template.id, "bindings": assignments]) { ok in
+                        if ok { dismiss() }
+                        else { error = model.error; model.error = nil }
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(model.busy || template.inputs.contains { assignments[$0.id, default: ""].isEmpty })
+            }.padding(16)
+        }
+        .frame(width: 540, height: 420)
+        .onAppear {
+            for input in template.inputs {
+                let matches = waves.filter { $0.name == input.id.components(separatedBy: ":").last }
+                assignments[input.id] = waves.first { $0.id == input.id }?.id
+                    ?? (matches.count == 1 ? matches.first?.id : nil)
+            }
+        }
+        .alert("Figure Templates", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) { error = nil }
+        } message: { Text(error ?? "") }
+    }
+}

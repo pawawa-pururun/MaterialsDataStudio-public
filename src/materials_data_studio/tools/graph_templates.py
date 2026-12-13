@@ -49,10 +49,15 @@ from materials_data_studio.tools.graph_document import EditableGraphDocument, Gr
 from materials_data_studio.tools.graph_waves import put_waves, validate_references
 from materials_data_studio.tools.pxp_model import PxpWave
 
-TemplateKind = Literal["xy", "xrd_stack", "xrd_map", "xrd_rietveld", "mpms_zfc_fc", "ppms_cp"]
+TemplateKind = Literal["xy", "lines", "scatter", "sticks", "xrd_stack", "xrd_map", "xrd_rietveld", "mpms_zfc_fc", "ppms_cp"]
+
+SERIES_STYLES: dict[str, Literal["line", "points", "sticks"]] = {"lines": "line", "scatter": "points", "sticks": "sticks"}
 
 TEMPLATE_NAMES: dict[TemplateKind, str] = {
     "xy": "XY plot",
+    "lines": "Line comparison",
+    "scatter": "Scatter plot",
+    "sticks": "Stick spectrum",
     "xrd_stack": "XRD stacked scans",
     "xrd_map": "XRD condition map",
     "xrd_rietveld": "XRD Rietveld display",
@@ -79,6 +84,8 @@ FIELD = Slot("field", "Field", "Oe", ("magnetic_field", "field", "field_oe"))
 def template_slots(
     kind: TemplateKind, scan_count: int = 1, peak_phases: tuple[int, ...] = (),
 ) -> tuple[Slot, ...]:
+    if kind in SERIES_STYLES:
+        return (template_slots("xy")[0], *(Slot(f"scan_{i}", f"Y {i}") for i in range(1, scan_count + 1)))
     if kind == "xy":
         return (
             Slot("x", "X", hints=("x", "time", "temperature", "field")),
@@ -299,6 +306,17 @@ def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifRefere
         return XrdRietveld(kind="xrd_rietveld", observed=XY(x="angle", y="observed"),
                           calculated=XY(x=_scan_angle(request, "calculated_angle", "calculated"),
                                         y="calculated"), phases=refs)
+    if request.kind in SERIES_STYLES:
+        keys = [f"scan_{i}" for i in range(1, len(request.scan_labels) + 1)]
+        unit = data.unit(keys[0])
+        if any(data.unit(key) != unit for key in keys):
+            raise ValueError("Use the same unit for all Y series.")
+        ylabel = _axis_label(request, keys[0], "Y") if len(keys) == 1 else ("Y" if unit == "1" else f"Y ({unit})")
+        return XYPlot(kind="xy", panels=[
+            Panel(name="comparison", x=Axis(label=_axis_label(request, "x", "X")), y=Axis(label=ylabel),
+                  traces=[Trace(name=key, label=label, x="x", y=key, style=SERIES_STYLES[request.kind])
+                          for key, label in zip(keys, request.scan_labels, strict=True)])
+        ])
     if request.kind == "xy":
         return XYPlot(kind="xy", panels=[
             Panel(name="xy_plot", x=Axis(label=_axis_label(request, "x", "X")),
@@ -366,7 +384,7 @@ def add_template(
         if not binding.unit.strip() or len(binding.unit) > 80:
             raise ValueError(f"Enter a unit for {slot.label}. Use 1 for dimensionless values.")
         try:
-            values, note = binding.read(slot.key, allow_gaps=request.kind == "xy", cancelled=cancelled)
+            values, note = binding.read(slot.key, allow_gaps=request.kind == "xy" or request.kind in SERIES_STYLES, cancelled=cancelled)
             data.store(slot.key, values, binding.unit, note)
         except ValueError as error:
             raise ValueError(f"{slot.label}: {error}") from error

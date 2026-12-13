@@ -216,6 +216,22 @@ Density normalization includes finite observations outside explicit bins, so a t
 
 ## 5. Creating graphs, traces and axes
 
+### Turn your own figure into a template
+
+On macOS, choose **Figure Templates > Save Figure as Template…** in the SwiftUI inspector. Import new data into the document, select the saved name from the same menu, check the wave assignments and click **Create Graph**. The steps below apply to Windows and Linux.
+
+1. Design any graph or layout in Graph Editor. Select it and choose **Graph > Save Figure as Template…**. Give it a name. You can use a design outside the built-in list.
+2. Choose **Graph > Create Graph from Template…** and select the name under **My templates**. Add files or select document waves. Assign each shared wave once, even across panels. Import matrices and text into the document first.
+3. Check the suggested columns, units and row ranges. Use **Save template…** to remember the assignments. **Create Graph** adds a new figure and preserves the original. To update the design, edit the figure and repeat step 1 under the same name.
+
+The template preserves axes, traces, error-bar references, annotations, insets and panel arrangements. Measurement arrays are excluded, but wave names and annotations may contain sample identifiers. Review fixed limits and annotations for the new data. Analysis steps are not replayed. Supply new fit curves or calculated results as inputs.
+
+### Graph style templates
+
+1. Edit the graph size, fonts, axes, lines and markers. Choose **Graph > Graph Style Templates > Save Current Style…** and enter a name.
+2. Select another graph and choose **Apply Saved Style…** from the same menu. Axes match by name and traces by order. Extra target traces retain their styles. Data, axis limits and label text stay intact. Undo reverses the application.
+3. Edit the graph and save under the same name to update the template or a new name to make a copy. Use **Delete Saved Style…** to remove a template. Templates live in your local user settings.
+
 ### Create a graph from a template
 
 1. Open **Graph > Create Graph from Template…** and choose the figure type. The same button is available in an empty Graph Editor.
@@ -223,9 +239,14 @@ Density normalization includes finite observations outside explicit bins, so a t
 3. Use the preview to confirm the column and unit for each role. Recognizable headers are suggested. Leave **Data rows** blank to use every row, or enter `1:50` for the first 50 measurement rows, excluding headings and comments.
 4. Click **Create Graph** to add an editable figure and its plotting waves to the current document. Existing waves and graphs are retained. One Undo removes the entire addition. Edit, save as `.mdsg` or export as with other graphs.
 
+**To repeat a figure**, assign the inputs and choose **Save template…**. Next time, select the name under **My templates** and add files in the same order. The dialog matches column headings or document wave paths and reuses units, row ranges, series count, custom legend labels and normalization. Assign ambiguous or missing columns manually. Follow the prompt at the bottom and supply masses, CIFs and wavelengths again. Measurement data is excluded. Save under the same name to update a template.
+
+For **XRD stacked scans**, drop up to eight two-column measurements together with parent CIF files, or use **Add reference CIF…**. Check the bottom-to-top order and enter the measured wavelength for each phase.
+
 | Template | Inputs |
 |---|---|
 | XY plot | X and Y columns and units, with optional Y uncertainty. |
+| Line comparison, Scatter plot, Stick spectrum | A shared X column and up to eight Y series with the same unit. The series count is suggested for a single table. |
 | XRD stacked scans | 2θ and intensities for one or more scans. Select the 2θ column for each separate file. Set the legend labels, optional normalization and references. |
 | XRD condition map | Columns for 2θ, condition and intensity, and the condition unit. Conditions use the same angle grid. |
 | XRD Rietveld display | Observations, a supplied calculated profile on the same ordered 2θ grid and phase Bragg positions. The template also draws observed minus calculated. |

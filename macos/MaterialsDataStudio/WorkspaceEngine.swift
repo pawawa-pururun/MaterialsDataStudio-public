@@ -8,6 +8,11 @@ struct WorkspaceItem: Decodable, Identifiable {
     var canEditStructure: Bool?
 }
 
+struct FigureTemplate: Decodable, Identifiable {
+    let id: String
+    let inputs: [WorkspaceItem]
+}
+
 struct GraphAxis: Decodable, Identifiable, Hashable {
     let id: String
     let label: String
@@ -373,6 +378,7 @@ struct WorkspaceState: Decodable {
     var graphFitModels: [String]?
     var graphFitSummary: String?
     var waves: [WorkspaceItem]?
+    var graphTemplates: [FigureTemplate]?
     var tables: [WorkspaceItem]?
 }
 
