@@ -150,6 +150,7 @@ jobs:
           retention-days: 7
 
   publish:
+    if: "!cancelled() && inputs.publish && needs.source.result == 'success' && needs.release-package.result == 'success'"
     needs: [source, release-package]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
