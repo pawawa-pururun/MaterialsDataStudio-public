@@ -76,6 +76,7 @@ def figure_slots(figure: dict) -> tuple[Slot, ...]:
 
 
 def save_figure(window) -> None:
+    from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QInputDialog, QMessageBox
 
     from materials_data_studio.ui.localization import tr
@@ -103,7 +104,7 @@ def save_figure(window) -> None:
         saved[name] = dict(figure=capture_figure(window.editor.document, graph), fields={})
         settings.setValue(PRESETS, json.dumps(saved, ensure_ascii=False, allow_nan=False))
         settings.sync()
-        if settings.status() != settings.Status.NoError:
+        if isinstance(settings, QSettings) and settings.status() != QSettings.Status.NoError:
             raise OSError
     except (OSError, TypeError, ValueError) as error:
         QMessageBox.warning(window, title, f"{tr('Could not save templates.')} {error}")

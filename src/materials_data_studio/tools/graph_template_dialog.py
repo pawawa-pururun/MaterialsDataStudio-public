@@ -11,7 +11,7 @@ from threading import Event
 from typing import cast
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -317,7 +317,7 @@ class GraphTemplateDialog(QDialog):
         settings = create_settings()
         settings.setValue(PRESETS, json.dumps(values, ensure_ascii=False))
         settings.sync()
-        if settings.status() != settings.Status.NoError:
+        if isinstance(settings, QSettings) and settings.status() != QSettings.Status.NoError:
             self.status.setText(tr("Could not save templates."))
             return False
         self.saved = values

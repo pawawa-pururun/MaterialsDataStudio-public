@@ -94,7 +94,7 @@ def manage_style(window, operation):
             del values[name]
         settings.setValue(KEY, json.dumps(values, ensure_ascii=False))
         settings.sync()
-        if settings.status() != QSettings.Status.NoError:
+        if isinstance(settings, QSettings) and settings.status() != QSettings.Status.NoError:
             raise OSError
     except (ValueError, TypeError, KeyError, AttributeError, OSError):
         QMessageBox.warning(window, title, tr("Could not read or save graph style templates."))
