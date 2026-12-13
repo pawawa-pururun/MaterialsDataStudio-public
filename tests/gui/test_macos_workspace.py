@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -44,6 +45,25 @@ from materials_data_studio.tools.rasx_converter import convert_rasx_file
 from materials_data_studio.tools.shannon import shannon_radii_for_element
 
 DEMO = Path(__file__).resolve().parents[2] / "docs" / "demo_data"
+
+
+@pytest.fixture(autouse=True)
+def capture_workspace_responses(monkeypatch):
+    """Replay real worker replies through Swift Decodable on the macOS CI runner."""
+    directory = os.getenv("MDS_TEST_WORKSPACE_RESPONSES")
+    if not directory:
+        return
+    root = Path(directory)
+    root.mkdir(exist_ok=True, parents=True)
+    original = Workspace.dispatch
+
+    def dispatch(self, request):
+        reply = original(self, request)
+        with (root / "responses.jsonl").open("a", encoding="utf8") as stream:
+            stream.write(json.dumps({"command": request["command"], "workspace": reply}, allow_nan=False) + "\n")
+        return reply
+
+    monkeypatch.setattr(Workspace, "dispatch", dispatch)
 
 
 def wait_until(done, *, timeout: int) -> None:
@@ -607,3 +627,41 @@ def test_native_custom_figure_template(tmp_path, monkeypatch):
     workspace.dispatch({"command": "undo"})
     assert len(doc.current.graphs) == 1
     assert not workspace.dispatch(dict(request, command="graph_template_delete"))["graphTemplates"]
+
+
+def test_shared_graph_formatting_inspector(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    state = workspace.dispatch({"command": "transfer"})
+    editor = workspace.editor
+    assert editor is not None
+    graph = editor.document.graph(state["selected"])
+    targets = {item["kind"]: item for item in state["formatting"]}
+    assert {"geometry", "axis", "trace", "annotation"} <= targets.keys()
+    for item in state["formatting"]:
+        keys = [field["id"] for field in item["fields"]]
+        assert len(keys) == len(set(keys))
+    axis = targets["axis"]["name"]
+    trace = targets["trace"]["name"]
+
+    def change(kind, **values):
+        return workspace.dispatch({"command": "graph_format", "target": targets[kind]["id"], "changes": values})
+
+    change("axis", grid="1", font_size="13", tick_rotation="30", axis_color="#123456")
+    updated = editor.document.graph(graph.name)
+    style = next(a.style for a in updated.axes if a.name == axis)
+    assert (style.grid, style.font_size, style.tick_rotation) == (1, 13, 30)
+    change("trace", marker="8", line_style="2", marker_size="4", visible="True")
+    changed = next(t for t in editor.document.graph(graph.name).traces if t.name == trace)
+    assert (changed.marker, changed.line_style, changed.marker_size) == (8, 2, 4)
+    workspace.dispatch({"command": "undo"})
+    assert editor.document.graph(graph.name) == updated
+    with pytest.raises(ValueError):
+        change("axis", font_size="-2")
+    assert editor.document.graph(graph.name) == updated
+    change("geometry", width_points="360", height_points="250")
+    doc = tmp_path / "formatted.mdsg"
+    workspace.dispatch({"command": "save", "path": str(doc)})
+    assert load_graph_document(doc).graph(graph.name).style.width_points == 360

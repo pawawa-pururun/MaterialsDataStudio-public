@@ -167,7 +167,8 @@ def check(repository: str | None = None) -> dict[str, Any]:
     for plan in ordered:
         plan["notes"] = plan["notes"][:budget]
         budget -= len(plan["notes"])
-    return {"supported": True, "plans": ordered}
+    return {"supported": True, "plans": ordered, "repository": repository,
+            "installedRepository": bundle_update_repository(bundle)}
 
 
 def download_folder(value: str) -> Path:
@@ -259,12 +260,12 @@ def mounted_image(image: Path, folder: Path):
         native(["/usr/bin/hdiutil", "detach", str(mount)])
 
 
-def verify_bundle(bundle: Path, source: Path, version: str) -> None:
+def verify_bundle(bundle: Path, source: Path, version: str, repository: str) -> None:
     if bundle.is_symlink() or not (bundle / EXECUTABLE).is_file() or bundle_version(bundle) != version:
         raise ValueError("Unexpected macOS update bundle")
     if bundle_info(source).get("CFBundleExecutable") == "MDSWorkspace" and (
         bundle_info(bundle).get("CFBundleExecutable") != "MDSWorkspace"
-        or bundle_update_repository(bundle) != bundle_update_repository(source)
+        or bundle_update_repository(bundle) != update_repository(repository)
     ):
         raise ValueError("Unexpected native application or update channel")
     if bundle_info(source).get("CFBundleExecutable") == "MDSWorkspace":
@@ -307,7 +308,7 @@ def install(bundle: Path, folder: Path, plan: dict[str, Any], restart_args: list
             if source.is_symlink() or not source.is_dir():
                 raise ValueError("Unexpected macOS disk image layout")
             native(["/usr/bin/ditto", str(source), str(replacement)])
-        verify_bundle(replacement, bundle, plan["version"])
+        verify_bundle(replacement, bundle, plan["version"], plan["repository"])
         if other_instances_running():
             raise InstallationRequired("Another instance started while staging the update")
         swap_bundles(bundle, replacement)

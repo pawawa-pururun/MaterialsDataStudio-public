@@ -1,5 +1,22 @@
 import Foundation
 
+// Optional display metadata can be missing in older or partially populated
+// documents. Keep identifiers, numeric measurements and safety flags strict.
+@propertyWrapper
+struct DisplayText: Decodable, Hashable {
+    var wrappedValue: String
+    init(wrappedValue: String) { self.wrappedValue = wrappedValue }
+    init(from decoder: Decoder) throws {
+        wrappedValue = try decoder.singleValueContainer().decode(String.self)
+    }
+}
+
+extension KeyedDecodingContainer {
+    func decode(_ type: DisplayText.Type, forKey key: Key) throws -> DisplayText {
+        DisplayText(wrappedValue: try decodeIfPresent(String.self, forKey: key) ?? "")
+    }
+}
+
 struct WorkspaceItem: Decodable, Identifiable {
     let id: String
     let name: String
@@ -15,7 +32,7 @@ struct FigureTemplate: Decodable, Identifiable {
 
 struct GraphAxis: Decodable, Identifiable, Hashable {
     let id: String
-    let label: String
+    @DisplayText var label: String
     let limits: [Double]?
 }
 
@@ -61,7 +78,7 @@ struct GraphTextMapping: Decodable {
 
 struct AnalysisOption: Decodable, Identifiable {
     let id: String
-    let label: String
+    @DisplayText var label: String
     let choices: [String]?
     let index: Int?
     let enabled: Bool?
@@ -96,7 +113,7 @@ struct ImportMapping: Decodable, Identifiable {
 }
 
 struct CifSite: Decodable {
-    let label: String
+    @DisplayText var label: String
     let species: String
     let fract_x: Double
     let fract_y: Double
@@ -135,7 +152,7 @@ struct CifStructure: Decodable {
 
 struct WorkspaceField: Decodable, Identifiable, Equatable {
     let id: String
-    let label: String
+    @DisplayText var label: String
     let value: Double?
     let text: String?
 }
@@ -157,8 +174,8 @@ struct PhaseCandidate: Decodable, Identifiable {
     let id: String
     let row: Int
     let name: String
-    let source: String
-    let spaceGroup: String
+    @DisplayText var source: String
+    @DisplayText var spaceGroup: String
     let score: Double
     let matches: Int
     let included: Bool
@@ -174,12 +191,12 @@ struct PhaseDatabase: Decodable, Identifiable {
 
 struct PhaseState: Decodable {
     let busy: Bool
-    let status: String
-    let details: String
+    @DisplayText var status: String
+    @DisplayText var details: String
     let canSearch: Bool
     let canAdopt: Bool
     let canRecalculate: Bool
-    let selectedDataset: String
+    @DisplayText var selectedDataset: String
     let datasets: [WorkspaceItem]
     let choices: [String: WorkspaceChoice]
     let observation: [WorkspaceField]
@@ -190,7 +207,7 @@ struct PhaseState: Decodable {
     let candidates: [PhaseCandidate]
     let library: [WorkspaceItem]
     let databases: [PhaseDatabase]
-    let databaseNotices: String
+    @DisplayText var databaseNotices: String
     let codDownload: String
     let canViewCif: Bool
     let cifText: String?
@@ -203,13 +220,13 @@ struct PhaseState: Decodable {
 
 struct FitParameter: Decodable, Identifiable {
     let name: String
-    let label: String
+    @DisplayText var label: String
     let value: Double
     let lower: Double
     let upper: Double
-    let unit: String
+    @DisplayText var unit: String
     let refine: Bool
-    let status: String
+    @DisplayText var status: String
     let standard_error: Double?
     var id: String { name }
 }
@@ -229,10 +246,10 @@ struct FitState: Decodable {
     let backgroundReady: Bool
     let canUndo: Bool
     let warnings: [String]
-    let backgroundStatus: String
-    let status: String
+    @DisplayText var backgroundStatus: String
+    @DisplayText var status: String
     let progress: Int
-    let progressLabel: String
+    @DisplayText var progressLabel: String
     let choices: [String: WorkspaceChoice]
     let background: [WorkspaceField]
     let settings: [WorkspaceField]
@@ -247,8 +264,8 @@ struct FitState: Decodable {
 struct UtilityRadius: Decodable, Identifiable {
     let id: Int
     let oxidation_state: Int
-    let coordination: String
-    let spin: String
+    @DisplayText var coordination: String
+    @DisplayText var spin: String
     let ionic_radius_a: Double
     let crystal_radius_a: Double
 }
@@ -277,15 +294,15 @@ struct UtilityResult: Decodable {
 struct WorkbenchRow: Decodable, Identifiable {
     let id: Int
     let dataset: String
-    let sample: String
+    @DisplayText var sample: String
     let method: String
     let parameter: String
     let value: String
-    let standard_error: String
-    let unit: String
-    let status: String
-    let conditions: String
-    let input_sha256: String
+    @DisplayText var standard_error: String
+    @DisplayText var unit: String
+    @DisplayText var status: String
+    @DisplayText var conditions: String
+    @DisplayText var input_sha256: String
 
     var cells: [String] { [dataset, sample, method, parameter, value, standard_error, unit, status, conditions, input_sha256] }
 }
@@ -297,8 +314,8 @@ struct WorkbenchState: Decodable {
     let rows: [WorkbenchRow]
     let parameters: [String]
     let samples: [WorkbenchSample]
-    let history: String
-    let recipe: String
+    @DisplayText var history: String
+    @DisplayText var recipe: String
     let messages: [String]
     let busy: Bool
     let preview: Data?
@@ -325,7 +342,7 @@ struct RecoveryEntry: Decodable, Identifiable {
     let id: String
     let kind: String
     let name: String
-    let summary: String
+    @DisplayText var summary: String
     let bytes: Int64
     let modified: Double
 }
@@ -360,6 +377,7 @@ struct WorkspaceState: Decodable {
     var tabs: [String: AnalysisTabs]?
     var selected: String?
     var axes: [GraphAxis]?
+    var formatting: [FormattingTarget]?
     var commandOutput: [String]?
     var table: TablePage?
     var importPreview: ImportMapping?
@@ -382,7 +400,7 @@ struct WorkspaceState: Decodable {
     var tables: [WorkspaceItem]?
 }
 
-private struct EngineResponse: Decodable {
+struct EngineResponse: Decodable {
     let workspace: WorkspaceState?
     let error: String?
 }
@@ -462,6 +480,17 @@ final class WorkspaceEngine: @unchecked Sendable {
                         throw WorkspaceError(message: reply.error ?? "The analysis service returned an invalid reply.")
                     }
                     continuation.resume(returning: workspace)
+                } catch let error as DecodingError {
+                    let keys: [CodingKey]
+                    switch error {
+                    case let .keyNotFound(key, context): keys = context.codingPath + [key]
+                    case let .typeMismatch(_, context), let .valueNotFound(_, context), let .dataCorrupted(context):
+                        keys = context.codingPath
+                    @unknown default: keys = []
+                    }
+                    let path = keys.map { $0.stringValue }.joined(separator: ".")
+                    let reason = String(localized: "The analysis service returned incomplete or incompatible data.")
+                    continuation.resume(throwing: WorkspaceError(message: "\(reason) (\(command) · \(path))"))
                 } catch {
                     continuation.resume(throwing: error)
                 }

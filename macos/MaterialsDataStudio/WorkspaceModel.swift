@@ -15,6 +15,9 @@ final class WorkspaceModel: ObservableObject {
     @Published var error: String?
     private let engine = WorkspaceEngine()
     private var queuedOpen: URL?
+    private var pendingImports: ArraySlice<URL> = []
+    private var importFailures: [String] = []
+    private(set) var importingFiles = false
 
     var toolIsOpen: Bool {
         workspace.sequence != nil || workspace.phase != nil || workspace.fit != nil || workspace.cifStructure != nil
@@ -81,10 +84,7 @@ final class WorkspaceModel: ObservableObject {
             defer {
                 busy = false
                 completion?(succeeded)
-                if workspace.update?.status != "restarting" && !toolIsOpen && !toolIsBusy, let url = queuedOpen {
-                    queuedOpen = nil
-                    open(url)
-                }
+                openQueuedDocumentIfReady()
             }
             do {
                 var result = try await engine.send(command, values: request)
@@ -131,7 +131,7 @@ final class WorkspaceModel: ObservableObject {
 
     func open(_ url: URL) {
         guard url.isFileURL else { return }
-        if busy || toolIsOpen || toolIsBusy {
+        if busy || importingFiles || toolIsOpen || toolIsBusy {
             queuedOpen = url
             return
         }
@@ -153,12 +153,61 @@ final class WorkspaceModel: ObservableObject {
         return alert.runModal() == .alertSecondButtonReturn
     }
 
-    func importData() {
-        if let url = choose([.data]) { run("import", ["path": url.path]) }
+    private func openQueuedDocumentIfReady() {
+        guard !busy, !importingFiles, !toolIsOpen, !toolIsBusy,
+              workspace.update?.status != "restarting", let url = queuedOpen else { return }
+        queuedOpen = nil
+        open(url)
     }
 
-    func importGraphData() {
-        if let url = choose([.data]) { run("graph_import_open", ["path": url.path]) }
+    var canImportFiles: Bool {
+        !busy && !importingFiles && !toolIsBusy && !toolIsOpen && workspace.importPreview == nil
+            && (workspace.kind == "analysis" || workspace.kind == "graph")
+    }
+
+    func importData() {
+        guard canImportFiles else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.data]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK { importFiles(panel.urls) }
+    }
+
+    @discardableResult
+    func importFiles(_ urls: [URL]) -> Bool {
+        guard canImportFiles, !urls.isEmpty, urls.allSatisfy({ $0.isFileURL }) else { return false }
+        pendingImports = urls[...]
+        importingFiles = true
+        continueImports()
+        return true
+    }
+
+    // Column mapping and CIF editors resume the queue only after the sheet closes.
+    func continueImports() {
+        guard importingFiles, !busy, !toolIsOpen, workspace.importPreview == nil else { return }
+        guard let url = pendingImports.popFirst() else {
+            importingFiles = false
+            if !importFailures.isEmpty {
+                error = importFailures.joined(separator: "\n")
+                importFailures.removeAll()
+            }
+            openQueuedDocumentIfReady()
+            return
+        }
+        let graph = workspace.kind == "graph"
+        run(graph ? "graph_import_open" : "import", ["path": url.path]) { success in
+            if !success {
+                self.importFailures.append(url.lastPathComponent + " — " + (self.error ?? String(localized: "Import failed")))
+                self.error = nil
+                // A failed preview may leave a wave mapping active in the worker.
+                if graph {
+                    self.run("graph_import_cancel") { _ in self.continueImports() }
+                    return
+                }
+            }
+            self.continueImports()
+        }
     }
 
     func applyRecipe(to item: WorkspaceItem) {

@@ -30,6 +30,28 @@ struct MaterialsDataStudioApp: App {
     }
 
     #if DEBUG
+    private func verifyReplies(_ path: String) -> Never {
+        var command = ""
+        var count = 0
+        do {
+            let input = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
+            for line in input.split(separator: 10) {
+                try autoreleasepool {
+                    let data = Data(line)
+                    let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                    command = envelope?["command"] as? String ?? ""
+                    _ = try JSONDecoder().decode(EngineResponse.self, from: data)
+                }
+                count += 1
+            }
+        } catch {
+            failTestCapture("Reply #\(count + 1) (\(command)): \(error)")
+        }
+        if count == 0 { failTestCapture("No worker replies captured.") }
+        print("Decoded \(count) workspace responses")
+        exit(EXIT_SUCCESS)
+    }
+
     private func captureTestWindow(success: Bool) {
         let options = ProcessInfo.processInfo.environment
         guard let output = options["MDS_SWIFTUI_TEST_CAPTURE"] else { return }
@@ -130,6 +152,23 @@ struct MaterialsDataStudioApp: App {
     private func openTestDocument(_ path: String) {
         model.run("open", ["path": path]) { success in
             let tool = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_TOOL"]
+            if success, let paths = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_IMPORTS"] {
+                let urls = paths.components(separatedBy: "\n").map { URL(fileURLWithPath: $0) }
+                let graph = model.workspace.kind == "graph"
+                @MainActor func count() -> Int {
+                    (graph ? model.workspace.waves : model.workspace.items)?.count ?? 0
+                }
+                let expected = count() + urls.count
+                guard model.importFiles(urls) else { failTestCapture("Batch import was rejected.") }
+                Task { @MainActor in
+                    for _ in 0..<600 {
+                        if !model.importingFiles { break }
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                    captureTestWindow(success: !model.importingFiles && model.error == nil && count() == expected)
+                }
+                return
+            }
             if success && tool == "preferences" { return }
             if success, let tool, !tool.isEmpty {
                 let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_WAVES"]
@@ -176,6 +215,9 @@ struct MaterialsDataStudioApp: App {
                 .task {
                     delegate.model = model
                     #if DEBUG
+                    if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DECODE"] {
+                        verifyReplies(path)
+                    }
                     if ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DARK"] == "1" {
                         NSApp.appearance = NSAppearance(named: .darkAqua)
                     }

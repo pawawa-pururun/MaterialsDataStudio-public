@@ -8,6 +8,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QComboBox, QProxyStyle, QStyle
 
+from materials_data_studio.tools.graph_properties import visual_choices as visual_choices
 from materials_data_studio.tools.pxp_render import _DASH_PATTERNS
 from materials_data_studio.ui.preview_assets import pixels_icon, preview_icon
 
@@ -30,13 +31,6 @@ def style_icon(kind: str, number: int, dark: bool = False,
     from materials_data_studio.tools.preview_render import style_pixels
 
     return pixels_icon(style_pixels(kind, number, dark, pattern))
-
-
-def visual_choices(kind: str) -> list[tuple[str, int]]:
-    if kind == "line":
-        return [("Solid" if i == 0 else f"Pattern {i}", i) for i in range(18)]
-    labels = {0: "+", 1: "×", 2: "✳", 5: "□", 6: "△", 7: "◇", 8: "○", 16: "■", 17: "▲", 18: "◆", 19: "●"}
-    return [(labels.get(i, "Symbol") + f"  ({i})", i) for i in range(63)]
 
 
 def visual_combo(kind: str, value: int | None, dark: bool = False,
