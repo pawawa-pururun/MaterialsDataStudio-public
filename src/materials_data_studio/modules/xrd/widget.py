@@ -2444,7 +2444,6 @@ class XrdWidget(QWidget):
         window = XrdPeakFittingWindow(
             self.state,
             apply_callback=self._apply_peak_fit_result,
-            fit_completed=self._save_peak_fit_curve,
             sequence_template=self.open_sequence_template,
             saved_state=self._peak_fitting_state,
             theme=theme,
@@ -2558,23 +2557,6 @@ class XrdWidget(QWidget):
             self._peak_fitting_window = None
         self._peak_fitting_state = dict(state)
         self._update_peak_fitting_availability()
-
-    def _save_peak_fit_curve(self, dataset_id: str, result: PeakFitResult) -> None:
-        from materials_data_studio.core.fit_datasets import save_fit_curve
-
-        source = next((dataset for dataset in self.state.datasets if dataset.dataset_id == dataset_id), None)
-        finite = result.fit_mask & np.isfinite(result.x) & np.isfinite(result.calculated)
-        if source is None or not finite.any():
-            return
-        lower, upper = np.min(result.x[finite]), np.max(result.x[finite])
-        in_range = (result.x >= lower) & (result.x <= upper)
-        metadata = {key: source.metadata[key] for key in ("wavelength_a", "radiation", "tof_calibration")
-                    if key in source.metadata}
-        metadata["source_axis"] = AxisType.TWO_THETA.value
-        save_fit_curve(self.state, source, "peak_fit", "CIF-constrained fit",
-                       {"x": result.x[in_range], "intensity": result.calculated[in_range]}, metadata)
-        self.dataset_list.refresh()
-        self.refresh_plot()
 
     def _apply_peak_fit_result(
         self,

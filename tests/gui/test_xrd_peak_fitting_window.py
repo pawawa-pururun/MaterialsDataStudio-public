@@ -229,6 +229,7 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
     assert window.serialize_state()["splitter_sizes"] == window.splitter.sizes()[::-1]
     assert window._dataset().metadata["background_enabled"]
     assert np.array_equal(window._dataset().array("intensity"), original_raw)
+    dataset_ids = [dataset.dataset_id for dataset in state.datasets]
     pool = CapturingPool()
     monkeypatch.setattr(
         fitting_module.QThreadPool,
@@ -249,6 +250,8 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
     )
     pool.started[0].run()
     assert window._result is not None
+    assert window._result.statistics.success
+    assert [dataset.dataset_id for dataset in state.datasets] == dataset_ids
     assert window.run_button.isEnabled()
     assert window.run_button.text() == "Run Fit"
     assert window.run_button.property("buttonRole") == "primary"
@@ -272,6 +275,7 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
     assert len(pool.started) == 2
     pool.started[1].run()
     assert window._result is not None
+    assert [dataset.dataset_id for dataset in state.datasets] == dataset_ids
     window.undo_fit_button.click()
     assert window._result is None
     assert float(window.parameter_table.item(zero_row, 2).text()) == pytest.approx(

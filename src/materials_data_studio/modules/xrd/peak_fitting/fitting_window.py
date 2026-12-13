@@ -187,7 +187,6 @@ class XrdPeakFittingWindow(QMainWindow):
         *,
         apply_callback: Callable[[str, PeakFitResult, set[str]], None],
         saved_state: dict[str, Any] | None = None,
-        fit_completed: Callable[[str, PeakFitResult], None] | None = None,
         sequence_template: Callable[..., None] | None = None,
         theme: str = "light",
         parent: QWidget | None = None,
@@ -196,7 +195,6 @@ class XrdPeakFittingWindow(QMainWindow):
         self.state = state
         self._restoring = True
         self.apply_callback = apply_callback
-        self.fit_completed = fit_completed
         self.sequence_template = sequence_template
         self.sequence_apply: Callable[[PeakFitResult, FitConfiguration], bool] | None = None
         self.sequence_background: np.ndarray | None = None
@@ -1201,8 +1199,6 @@ class XrdPeakFittingWindow(QMainWindow):
         statistics = result.statistics
         self.progress_bar.setValue(100)
         if statistics.success:
-            if self.fit_completed is not None and (dataset := self._dataset()) is not None:
-                self.fit_completed(dataset.dataset_id, result)
             set_feedback(self.progress_label, f"Completed {statistics.cycles} Le Bail cycles", "success")
         else:
             set_feedback(self.progress_label, "Fit finished without convergence", "warning")

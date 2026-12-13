@@ -159,7 +159,7 @@ Dragging dataset rows changes both legend order and gradient color assignment.
 Use the dataset context menu for `Duplicate`, `Rename`, and `Remove`. Removal
 changes the session, so save first when the dataset may be needed later.
 
-Use **Mode** in the work bar to choose XRD, MPMS or a PPMS workspace. Use the options beside **Interactive plot** to change the plot mode. The legend starts in the upper right. Drag it to reposition it. If you drag it fully out of view, it returns to the nearest position inside the plot. The row immediately below the plot title shows units and other controls for the active MPMS or PPMS plot. **Display and stacking** is in Datasets. When a fit completes, its curve is added to Datasets and can be styled, hidden, or removed independently. **Clear fit result** clears the review in Results. An existing fit curve stays in Datasets. The residual plot shares the x-axis of the main plot. Use the export icon beside **Results** to save a PPMS analysis log.
+Use **Mode** in the work bar to choose XRD, MPMS or a PPMS workspace. Use the options beside **Interactive plot** to change the plot mode. The legend starts in the upper right. Drag it to reposition it. If you drag it fully out of view, it returns to the nearest position inside the plot. The row immediately below the plot title shows units and other controls for the active MPMS or PPMS plot. **Display and stacking** is in Datasets. When a fit run directly in Materials Analysis completes, its curve is added to Datasets and can be styled, hidden, or removed independently. **Clear fit result** clears the review in Results. An existing fit curve stays in Datasets. The residual plot shares the x-axis of the main plot. Use the export icon beside **Results** to save a PPMS analysis log.
 
 Use **+** on the Datasets toolbar to import files. Select the search icon to open the filter. Searching leaves the visibility checks intact.
 Selected-dataset diagnostics appear below it; hover a row for source and warning details.
@@ -435,7 +435,7 @@ symmetric pseudo-Voigt profile. It is not Rietveld refinement.
 5. Use **Parameters** below the plots to select what to refine and verify initial values and bounds.
 6. In `Reflection Groups`, choose `Refine area` for each Le Bail group.
 7. Press **Run Fit** below the fit settings. Inspect **Fit log**, the calculated pattern, and residual below the plots.
-8. Apply the values you want to keep. Save the fit data and export the figure or log. Drag the divider below the residual plot to resize the results area. The parameter column headings open a right-click menu for optional columns.
+8. The fit result stays in Peak Fitting. Use **Apply Result to Simulation** to update the existing CIF simulation with selected values. Save the fit data and export the figure or log. Drag the divider below the residual plot to resize the results area. The parameter column headings open a right-click menu for optional columns.
 
 Reflection Groups always lists CIF Bragg peaks inside the Fit range and outside
 Excluded ranges, including group, phase, hkl, calculated/fitted 2θ and d,
