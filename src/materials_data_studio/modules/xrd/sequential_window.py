@@ -13,7 +13,7 @@ from uuid import uuid4
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -88,11 +88,13 @@ from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
+    link_residual_plot,
     render_plot,
 )
-from materials_data_studio.ui.action_layout import ActionBar, action_row
+from materials_data_studio.ui.action_layout import ActionBar, action_row, set_feedback
+from materials_data_studio.ui.analysis_ranges import parse_excluded_ranges
 from materials_data_studio.ui.file_dialogs import QFileDialog
-from materials_data_studio.ui.icons import interface_icon
+from materials_data_studio.ui.icons import interface_icon, toolbar_icon
 from materials_data_studio.ui.localization import tr, translate_tree
 from materials_data_studio.ui.panels import fit_combo_contents
 from materials_data_studio.ui.tasks import Task, run_task
@@ -221,10 +223,11 @@ class SequentialLeBailWindow(QMainWindow):
         self.tabs.setProperty("flatTabs", True)
         self.tabs.setMinimumWidth(300)
         splitter.addWidget(self.tabs)
-        self.build_views()
+        self.build_views(splitter)
         self.tabs.currentChanged.connect(self.update_view)
         self.build_inspector(splitter)
         install_workspace(layout, splitter, "sequential_le_bail", canvas_controls=False)
+        splitter.focus_action.toggled.connect(self.pattern_header.focus_action.setChecked)
         from materials_data_studio.ui.workspace_layout import panel_button
 
         self.menuBar().setNativeMenuBar(False)
@@ -235,7 +238,11 @@ class SequentialLeBailWindow(QMainWindow):
         for action in splitter.panel_actions:
             panel_row.addWidget(panel_button(action))
         self.menuBar().setCornerWidget(panels, Qt.Corner.TopRightCorner)
-        self.statusBar().addPermanentWidget(button("Send to Graph Editor", self.send_graph, icon="graph"))
+        from materials_data_studio.ui.analysis_canvas import action_button
+
+        self.send_graph_action = QAction("Send to Graph Editor", self)
+        self.send_graph_action.triggered.connect(self.send_graph)
+        self.statusBar().addPermanentWidget(action_button(self.send_graph_action))
         self.progress.connect(self.show_progress)
         menu = self.menuBar().addMenu("File")
         menu.addAction("New sequence", self.new_sequence)
@@ -264,19 +271,38 @@ class SequentialLeBailWindow(QMainWindow):
         splitter.addWidget(pane)
         return pane
 
-    def build_views(self):
-        from materials_data_studio.ui.analysis_canvas import ResultsDrawer
+    def build_views(self, splitter):
+        from materials_data_studio.ui.analysis_canvas import DiffractionPlotHeader, ResultsDrawer
 
         pattern_page = QWidget()
         layout = QVBoxLayout(pattern_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.pattern_plot = create_plot_widget(analysis_legend=True)
+        focus = QAction("Focus plot", self)
+        focus.setCheckable(True)
+        focus.toggled.connect(lambda enabled: splitter.focus_action.setChecked(enabled))
+        self.pattern_header = DiffractionPlotHeader(self.pattern_plot, focus)
+        layout.addWidget(self.pattern_header)
+        pattern_summary = QWidget()
+        pattern_summary.setProperty("plotHeader", True)
+        pattern_summary.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        summary_layout = QVBoxLayout(pattern_summary)
+        summary_layout.setContentsMargins(10, 0, 10, 6)
+        summary_layout.setSpacing(2)
         self.pattern_title = self.heading("Pattern")
-        layout.addWidget(self.pattern_title)
-        self.pattern_plot = create_plot_widget(cursor=False)
+        summary_layout.addWidget(self.pattern_title)
+        layout.addWidget(pattern_summary)
+        self.pattern_review_reason = QLabel()
+        self.pattern_review_reason.setWordWrap(True)
+        self.pattern_review_reason.setTextFormat(Qt.TextFormat.PlainText)
+        self.pattern_review_reason.hide()
+        summary_layout.addWidget(self.pattern_review_reason)
         self.residual_plot = create_plot_widget(cursor=False)
         self.residual_plot.setMinimumHeight(90)
         self.residual_plot.setMaximumHeight(190)
-        cast(Any, self.residual_plot.getPlotItem()).setXLink(self.pattern_plot.getPlotItem())
         pattern_panels = QSplitter(Qt.Orientation.Vertical)
+        pattern_panels.setProperty("diffractionResults", True)
         pattern_panels.setChildrenCollapsible(False)
         charts = QWidget()
         charts.setProperty("panelSurface", True)
@@ -383,12 +409,15 @@ class SequentialLeBailWindow(QMainWindow):
         self.wavelength.editingFinished.connect(self.strategy_changed)
         self.fit_range = FitRangeInput(self.sequence.strategy.fit_range)
         self.fit_range.changed.connect(self.strategy_changed)
+        self.exclusions = QLineEdit()
+        self.exclusions.setPlaceholderText("e.g. 25-27, 43.5-44.2")
+        self.exclusions.editingFinished.connect(self.strategy_changed)
         self.preset, self.stages, self.failure = QLabel(), QLabel(), QLabel()
         self.stages.setWordWrap(True)
         self.failure.setWordWrap(True)
         for label, widget in (("Preset", self.preset), ("Mode", self.mode), ("Phase / CIF", self.phase),
                               ("Radiation", self.radiation), ("Wavelength (Å)", self.wavelength),
-                              ("Fit range (2θ deg)", self.fit_range),
+                              ("Fit range (2θ deg)", self.fit_range), ("Excluded ranges", self.exclusions),
                               ("Stages", self.stages), ("On failure", self.failure)):
             form.addRow(label, widget)
         for control in (self.mode, self.phase, self.radiation):
@@ -483,6 +512,7 @@ class SequentialLeBailWindow(QMainWindow):
                 header.setText(condition)
                 header.setData(258, condition)
         self._refresh_fit_range()
+        self.exclusions.setText(", ".join(f"{lower}-{upper}" for lower, upper in self.sequence.strategy.excluded))
         self.controls()
         self.update_view()
         if self.review_drawer.toggle.isChecked():
@@ -648,28 +678,30 @@ class SequentialLeBailWindow(QMainWindow):
         value = WAVELENGTH_PRESETS_A.get(str(self.radiation.currentData()))
         self.wavelength.setPlaceholderText(tr("From each dataset") if value is None else f"{value:g}")
 
-    def strategy_changed(self, *_args):
+    def strategy_changed(self, *_args) -> bool:
         if self.rendering or self.task or self.queue:
-            return
+            return False
         try:
             wavelength = float(self.wavelength.text()) if self.wavelength.text().strip() else None
             if wavelength is not None and (not math.isfinite(wavelength) or wavelength <= 0):
                 raise ValueError
         except ValueError:
             self.statusBar().showMessage(tr("Wavelength must be positive."))
-            return
+            return False
         strategy = replace(self.sequence.strategy, phase_id=str(self.phase.currentData() or ""),
                            mode=str(self.mode.currentData()), radiation=str(self.radiation.currentData()), wavelength=wavelength)
         try:
             strategy.fit_range = self.fit_range.fitted_range()
+            strategy.excluded = parse_excluded_ranges(self.exclusions.text())
         except ValueError as exc:
-            self.statusBar().showMessage(str(exc))
-            return
+            self.statusBar().showMessage(tr(str(exc)))
+            return False
         if strategy != self.sequence.strategy:
             self.sequence.strategy = strategy
             self.mark_stale()
             self.dirty()
             self.refresh()
+        return True
 
     def _measured_range(self, dataset: Dataset | None) -> tuple[float, float] | None:
         if dataset is None:
@@ -711,7 +743,13 @@ class SequentialLeBailWindow(QMainWindow):
             if can_move:
                 region.setBounds(measured)
                 region.sigRegionChangeFinished.connect(lambda region=region: self._range_dragged(region))
-            cast(Any, plot.getPlotItem()).addItem(region, ignoreBounds=True)
+            item = cast(Any, plot.getPlotItem())
+            item.addItem(region, ignoreBounds=True)
+            for lower, upper in options.excluded:
+                excluded = pg.LinearRegionItem((lower, upper), movable=False,
+                                               brush=pg.mkBrush(220, 38, 38, 35), pen=pg.mkPen(None))
+                excluded.setZValue(-10)
+                item.addItem(excluded, ignoreBounds=True)
 
     def mark_stale(self, keys=None):
         invalid = set()
@@ -763,7 +801,7 @@ class SequentialLeBailWindow(QMainWindow):
             self.dirty()
 
     def preflight(self):
-        if self.task or self.queue:
+        if not self.strategy_changed():
             return
         try:
             requests = [(row, *self.inputs(row)) for row in execution_order(self.sequence)]
@@ -819,11 +857,10 @@ class SequentialLeBailWindow(QMainWindow):
         self.run_scope("all")
 
     def run_scope(self, scope):
-        if self.task or self.queue:
+        if not self.strategy_changed():
             return
         self.validate_saved()
         try:
-            self.fit_range.fitted_range()
             rows = execution_order(self.sequence)
             selected = self.selected()
             if scope == "selected":
@@ -1127,6 +1164,14 @@ class SequentialLeBailWindow(QMainWindow):
         status = "Running" if key == self.current and self.task else record.get("status", "Pending")
         self.review_drawer.summary.setText(tr(status) if dataset else "")
         self.pattern_title.setText(header)
+        if dataset and status == "Review required":
+            reasons = [tr(reason) for reason in record.get("warnings", []) if reason]
+            if not reasons:
+                reasons = [tr("See Fit log for the review reason.")]
+            set_feedback(self.pattern_review_reason, "\n".join(reasons), "warning")
+            self.pattern_review_reason.show()
+        else:
+            self.pattern_review_reason.hide()
         curves, residual = [], []
         if fit is not None:
             curves, residual = pattern_curves(fit, tr)
@@ -1137,17 +1182,19 @@ class SequentialLeBailWindow(QMainWindow):
                                         PlotStyle(color="#357ACC", line_style="none", marker="|", marker_size=6)))
         elif dataset:
             curves = [CurveSpec(np.asarray(dataset.raw_data["x"], dtype=float), np.asarray(dataset.raw_data["intensity"], dtype=float), tr("Observed"), PlotStyle(color="#397DAF"))]
-        render_plot(self.pattern_plot, PlotSpec("", tr("Intensity"), curves, legend_enabled=len(curves) > 1))
+        render_plot(self.pattern_plot, PlotSpec("2θ (deg)", tr("Intensity"), curves, legend_enabled=len(curves) > 1))
         render_plot(self.residual_plot, PlotSpec("2θ (deg)", tr("Residual"), residual, legend_enabled=False))
         self._draw_fit_range(dataset)
-        for plot in (self.pattern_plot, self.residual_plot):
-            axis = cast(Any, plot.getPlotItem()).getAxis("left")
-            axis.setWidth(60)
+        link_residual_plot(self.pattern_plot, self.residual_plot)
         residual_axis = cast(Any, self.residual_plot.getPlotItem()).getAxis("left")
         residual_axis.enableAutoSIPrefix(False)
         residual_axis.setStyle(maxTickLevel=0)
         residual_axis.setTickDensity(.45)
-        cast(Any, self.pattern_plot.getPlotItem()).getAxis("bottom").setStyle(showValues=False)
+        show_residual = bool(residual)
+        self.residual_plot.setVisible(show_residual)
+        pattern_axis = cast(Any, self.pattern_plot.getPlotItem()).getAxis("bottom")
+        pattern_axis.setStyle(showValues=not show_residual)
+        pattern_axis.label.setVisible(not show_residual and pattern_axis.label.isVisible())
         parameters = [item for item in fit.parameters.values() if item.name in PARAMETERS] if fit else []
         self.parameters.setRowCount(len(parameters))
         for i, item in enumerate(parameters):
@@ -1472,6 +1519,7 @@ class SequentialLeBailWindow(QMainWindow):
         self.xrd.open_sequence_pattern(dataset.dataset_id, phase.dataset_id, options, self.selected_result(), apply)
 
     def apply_theme(self, theme):
+        self.send_graph_action.setIcon(toolbar_icon("edit_graph", theme))
         for plot in (self.pattern_plot, self.residual_plot, self.trend_plot, self.map_plot):
             apply_plot_theme(plot, theme)
         translate_tree(self)

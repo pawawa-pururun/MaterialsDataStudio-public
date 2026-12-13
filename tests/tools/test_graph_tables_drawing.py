@@ -294,3 +294,63 @@ def test_child_viewport_text_drop_opens_import(
     assert not calls
     qtbot.waitUntil(lambda: bool(calls))
     assert calls and "Load General Text" in calls[0]
+
+
+
+def test_drawing_fill_choice_applies_without_a_separate_toggle(qapp: object) -> None:
+    from materials_data_studio.plotting.colors import igor_color
+    from materials_data_studio.tools.graph_drawing import DrawingDialog
+    from materials_data_studio.tools.pxp_model import PxpDrawing
+
+    drawing = PxpDrawing("DrawRect", (.1, .1, .4, .4))
+    dialog = DrawingDialog(None, drawing)
+    picker = dialog.fields["fill_color"]
+    assert picker.text() == "none"
+    picker.setText("#DA582D")
+    dialog.apply()
+    assert dialog.result_drawing is not None
+    assert dialog.result_drawing.fill_mode == 1
+    assert dialog.result_drawing.fill_color == igor_color("#DA582D")
+    picker.setText("none")
+    dialog.apply()
+    assert dialog.result_drawing is not None
+    assert dialog.result_drawing.fill_mode == 0
+    dialog.deleteLater()
+
+
+
+def test_annotation_background_changes_and_clears(window: GraphEditorWindow) -> None:
+    from materials_data_studio.plotting.colors import igor_color
+    from materials_data_studio.tools.graph_annotation_dialog import AnnotationDialog
+
+    assert window.editor is not None
+    dialog = AnnotationDialog(window, window.editor.document, "XY", "note", kind="TextBox")
+    picker = dialog.fields["background_color"][0]
+    picker.setText("#12A075")
+    picker.colorChosen.emit()
+    graph, _ = dialog.updated()
+    style = next(a.style for a in graph.annotations if a.name == "note")
+    assert not style.transparent and style.background_color == igor_color("#12A075")
+    picker.setText("none")
+    picker.colorChosen.emit()
+    graph, _ = dialog.updated()
+    assert next(a.style for a in graph.annotations if a.name == "note").transparent
+    dialog.deleteLater()
+
+
+def test_reorder_traces_with_arrow_buttons(window: GraphEditorWindow) -> None:
+    from dataclasses import replace
+
+    from materials_data_studio.tools.graph_trace_dialogs import ReorderTracesDialog
+
+    graph = window.graph()
+    assert graph is not None
+    graph = replace(graph, traces=(graph.traces[0], replace(graph.traces[0], name="Second")))
+    dialog = ReorderTracesDialog(window, graph)
+    assert not dialog.move_up.isEnabled()
+    dialog.move_down.click()
+    assert dialog.list.currentRow() == 1
+    dialog.apply()
+    assert dialog.result_graph is not None
+    assert [item.name for item in dialog.result_graph.traces] == ["Second", graph.traces[0].name]
+    dialog.deleteLater()

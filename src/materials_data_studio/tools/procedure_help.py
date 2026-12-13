@@ -412,6 +412,8 @@ class ProcedureHelpDialog(QDialog):
         self.resize(1020, 760)
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
+        self.tabs.setProperty("sidebarPanel", True)
+        self.tabs.setProperty("flatTabs", True)
         self.browsers: list[QTextBrowser] = []
         for title, content in sections().items():
             browser = QTextBrowser()

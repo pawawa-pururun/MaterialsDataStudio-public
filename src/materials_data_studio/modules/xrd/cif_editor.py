@@ -74,6 +74,7 @@ class CifEditorDialog(QDialog):
 
     def _build_ui(self, warnings: list[str]) -> None:
         tabs = QTabWidget()
+        tabs.setProperty("sidebarPanel", True)
         tabs.setDocumentMode(True)
         tabs.tabBar().setProperty("navigation", "dialog")
         tabs.tabBar().setExpanding(False)

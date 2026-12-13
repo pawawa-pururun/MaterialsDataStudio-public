@@ -172,7 +172,7 @@ class XrdWidget(QWidget):
         self._cif_warmup_started = False
         self.current_spec = PlotSpec("2θ (deg)", "Intensity")
         self.dataset_list = XrdDatasetTree(state, ModuleType.XRD)
-        self.plot_widget = create_plot_widget()
+        self.plot_widget = create_plot_widget(analysis_legend=True)
         self._lattice_loading = False
         self._lattice_slider_active = False
         self._lattice_baseline: dict[str, float] = {}
@@ -668,7 +668,7 @@ class XrdWidget(QWidget):
         datasets_layout = self.dataset_list.layout()
         assert isinstance(datasets_layout, QVBoxLayout)
         datasets_layout.insertWidget(datasets_layout.indexOf(self.dataset_list.palette_panel),
-                                     sidebar_disclosure("Display and stacking", plot_card, "xrd-stacking"))
+                                     sidebar_disclosure("Display and stacking", plot_card, "xrd-stacking", "stacking"))
         canvas = splitter.widget(1)
         if isinstance(canvas, AnalysisCanvas):
             canvas.set_legend(self.legend_enabled)
@@ -2412,6 +2412,7 @@ class XrdWidget(QWidget):
             if dataset.module_type is ModuleType.XRD
             and not dataset.metadata.get("is_simulated_phase")
             and not dataset.metadata.get("phase_annotation")
+            and not dataset.metadata.get("fit_model")
             and str(dataset.metadata.get("source_axis", "two_theta")) == AxisType.TWO_THETA.value
         ]
         enabled = bool(phases and experimental)

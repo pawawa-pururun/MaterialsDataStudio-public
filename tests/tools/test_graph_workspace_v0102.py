@@ -125,7 +125,9 @@ def test_graph_toolbar_open_save_and_import_use_existing_workflows(viewer, monke
         raise AssertionError(f"{title}: {message}")
     monkeypatch.setattr(QMessageBox, "warning", warning)
     actions = [a for a in viewer.quick_toolbar.actions() if not a.isSeparator()]
-    assert actions[:3] == [viewer.open_action, viewer.save_action, viewer.import_action]
+    assert actions[:5] == [
+        viewer.open_action, viewer.save_action, viewer.undo_action, viewer.redo_action, viewer.import_action,
+    ]
     assert viewer.page_zoom in [viewer.quick_toolbar.widgetForAction(action) for action in actions]
     assert all(not action.icon().isNull() for action in actions if action.text())
     assert any(action.text() == "Fit page" for action in actions)
@@ -144,7 +146,9 @@ def test_graph_toolbar_open_save_and_import_use_existing_workflows(viewer, monke
     assert path.is_file()
     assert load_graph_document(path).current.graphs == viewer.editor.document.current.graphs
     viewer.bind_graph_document(from_plot_spec(PlotSpec("X", "Y", [CurveSpec(np.arange(2.), np.arange(2.), "New")])) )
-    assert [a for a in viewer.quick_toolbar.actions() if not a.isSeparator()][:3] == actions[:3]
+    assert [a for a in viewer.quick_toolbar.actions() if not a.isSeparator()][:5] == [
+        viewer.open_action, viewer.save_action, viewer.undo_action, viewer.redo_action, viewer.import_action,
+    ]
 
 
 def test_transfer_wave_names_are_readable_unique_and_values_preserved():
@@ -171,11 +175,9 @@ def test_main_canvas_button_transfers_current_plot(qtbot, monkeypatch):
     qtbot.addWidget(window)
     action = window.edit_graph_action
     assert action in window.file_menu.actions()
-    from materials_data_studio.ui.analysis_canvas import AnalysisCanvas
+    from PySide6.QtWidgets import QToolButton
 
-    canvas = window.active_widget().findChild(AnalysisCanvas)
-    assert canvas is not None
-    button = next(button for button in canvas.export_buttons if button.defaultAction() == action)
+    button = next(button for button in window.main_toolbar.findChildren(QToolButton) if button.defaultAction() == action)
     assert not action.icon().isNull()
     class Plot:
         _materials_plot_spec = PlotSpec("T (K)", "Signal", [CurveSpec(np.arange(3.), np.arange(3.), "Demo")])

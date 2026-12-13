@@ -77,6 +77,7 @@ class InteractiveExportDialog(QDialog):
 
     def __init__(self, spec: PlotSpec, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("InteractiveExportDialog")
         self.setWindowTitle("Export Interactive Plot")
         self.resize(560, 520)
         layout = QVBoxLayout(self)

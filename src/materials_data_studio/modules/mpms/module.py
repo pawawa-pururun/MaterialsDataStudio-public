@@ -31,6 +31,7 @@ class MpmsModule:
 
     def serialize_state(self) -> dict[str, Any]:
         if self.widget is not None:
+            self._state["stacking"] = self.widget.plot_stacking.serialize()
             self._state["active_sub_tab"] = self.widget.tabs.currentIndex()
             self._state["splitter_sizes"] = self.widget.splitter.sizes()
             self._state["mt"] = {
@@ -61,6 +62,7 @@ class MpmsModule:
     def restore_state(self, state: dict[str, Any]) -> None:
         self._state = dict(state)
         if self.widget is not None:
+            self.widget.plot_stacking.restore(state.get("stacking", {}))
             self.widget.tabs.setCurrentIndex(int(state.get("active_sub_tab", 0)))
             sizes = state.get("splitter_sizes")
             if isinstance(sizes, list):

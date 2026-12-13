@@ -239,3 +239,42 @@ def test_menu_and_live_status_translate_both_ways(widget):
     translate_tree(plot.ctrl.averageGroup, "en")
     assert plot.ctrl.averageGroup.title() == "Average"
     assert plot.average_status.text() == "Average line curves over their common X range"
+
+
+def test_materials_legend_starts_top_right_and_recovers_after_drag(qtbot):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import Qt
+
+    widget = create_plot_widget(analysis_legend=True)
+    qtbot.addWidget(widget)
+    widget.resize(800, 500)
+    widget.show()
+    render_plot(widget, PlotSpec("x", "y", curves()))
+    plot = widget.getPlotItem()
+    assert plot is not None
+    legend, frame = plot.legend, plot.getViewBox().boundingRect()
+    assert legend is not None
+    qtbot.waitUntil(lambda: legend.width() >= 20 and frame.width() > 100)
+    initial = legend.mapRectToParent(legend.boundingRect())
+    assert initial.right() == pytest.approx(frame.right() - 12, abs=1.)
+    assert initial.top() == pytest.approx(frame.top() + 12, abs=1.)
+
+    def drag(delta):
+        event = SimpleNamespace(
+            button=lambda: Qt.MouseButton.LeftButton, isFinish=lambda: True,
+            pos=lambda: delta, lastPos=QPointF, accept=lambda: None,
+        )
+        legend.mouseDragEvent(event)
+        return legend.mapRectToParent(legend.boundingRect())
+
+    partial = drag(QPointF(20., 10.))
+    assert partial.right() > frame.right() and frame.intersects(partial)
+    recovered_right = drag(QPointF(frame.width(), 0.))
+    assert frame.contains(recovered_right)
+    assert recovered_right.right() == pytest.approx(frame.right() - 6, abs=1.)
+    assert recovered_right.top() == pytest.approx(partial.top(), abs=1.)
+    recovered_corner = drag(QPointF(-2. * frame.width(), frame.height()))
+    assert frame.contains(recovered_corner)
+    assert recovered_corner.left() == pytest.approx(frame.left() + 6, abs=1.)
+    assert recovered_corner.bottom() == pytest.approx(frame.bottom() - 6, abs=1.)

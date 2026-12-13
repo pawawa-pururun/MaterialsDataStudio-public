@@ -34,6 +34,8 @@ class FitResult:
     t_min: float
     t_max: float
     branch: str = ""
+    c_fixed: bool = False
+    chi0_fixed: bool = False
 
     def to_text(self) -> str:
         """Return a compact copyable report."""

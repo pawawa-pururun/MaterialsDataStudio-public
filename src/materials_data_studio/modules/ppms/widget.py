@@ -40,6 +40,7 @@ class PpmsWidget(QWidget):
         super().__init__(parent)
         self.state = state
         self.tabs = QTabWidget()
+        self.tabs.setProperty("analysisWorkspaceTabs", True)
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setProperty("navigation", "mode")
         self.tabs.tabBar().setExpanding(False)

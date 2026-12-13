@@ -491,7 +491,7 @@ def test_dataset_toolbar_search_and_palette_swatch(qtbot: Any):
 
 def test_canvas_controls_follow_plot_mode_and_selection(qtbot: Any, monkeypatch):
     from PySide6.QtCore import QPoint
-    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QComboBox, QMessageBox
 
     from materials_data_studio.ui.analysis_canvas import (
         AnalysisCanvas,
@@ -520,26 +520,36 @@ def test_canvas_controls_follow_plot_mode_and_selection(qtbot: Any, monkeypatch)
     options = mpms.findChild(PlotSettingsRow)
     drawer = mpms.findChild(ResultsDrawer)
     assert options is not None and drawer is not None
-    assert options.isVisible() and options.content.isHidden()
-    assert not mpms.mt_mode.isVisible() and not mpms.field_unit.isVisible()
-    assert options.mapToGlobal(QPoint()).y() < drawer.mapToGlobal(QPoint()).y()
-    options.toggle.click()
-    assert mpms.mt_mode.isVisible() and not mpms.field_unit.isVisible()
-    mpms.tabs.setCurrentIndex(1)
-    assert mpms.mt_mode.parentWidget().isHidden() and mpms.field_unit.isVisible()
-    options.toggle.click()
-    assert options.content.isHidden() and not mpms.field_unit.isVisible()
+    assert options.isVisible()
+    assert not mpms.mt_mode.isVisible()
+    assert options.mapToGlobal(QPoint()).y() < mpms.tabs.mapToGlobal(QPoint()).y()
+    canvas = mpms.findChild(AnalysisCanvas)
+    assert canvas is not None
+    assert canvas.plot_header.pos() == QPoint(0, 0)
+    assert canvas.plot_header.width() == canvas.width()
+    assert canvas.mapTo(window, QPoint()).y() == window.main_toolbar.geometry().bottom() + 1
+    for expanded in (True, False):
+        drawer.toggle.setChecked(expanded)
+        assert drawer.mapTo(canvas, QPoint()).x() == 0
+        assert drawer.width() == canvas.width()
+        assert drawer.mapTo(window, QPoint(0, drawer.height())).y() == window.statusBar().y()
+    assert mpms.mt_mode.parentWidget().isVisible() and not mpms.field_unit.parentWidget().isVisible()
+    mode = canvas.controls.itemAt(1).widget()
+    assert isinstance(mode, QComboBox)
+    mode.setCurrentIndex(1)
+    assert mpms.tabs.currentIndex() == 1
+    assert not mpms.mt_mode.parentWidget().isVisible() and mpms.field_unit.parentWidget().isVisible()
 
     window._select_module(2, 1)
     resistivity = window.active_widget().active_workspace
     options = resistivity.findChild(PlotSettingsRow)
-    assert options is not None and options.content.isHidden()
-    options.toggle.click()
-    assert resistivity.display_mode.isVisible() and resistivity.field_unit.parentWidget().isHidden()
-    resistivity.display_mode.setCurrentIndex(1)
-    assert resistivity.arrhenius_x.isVisible() and resistivity.log_y.isHidden()
+    assert options is not None and options.isVisible()
+    assert resistivity.display_mode.parentWidget().isVisible() and not resistivity.field_unit.parentWidget().isVisible()
+    resistivity.display_mode.parentWidget().buttons.button(1).click()
+    assert resistivity.display_mode.currentData() == "arrhenius"
+    assert resistivity.arrhenius_x.parentWidget().isVisible() and resistivity.log_y.isHidden()
     resistivity.plot_tabs.setCurrentIndex(1)
-    assert resistivity.arrhenius_x.parentWidget().isHidden() and resistivity.field_unit.isVisible()
+    assert not resistivity.arrhenius_x.parentWidget().isVisible() and resistivity.field_unit.parentWidget().isVisible()
 
 
 
@@ -591,3 +601,15 @@ def test_lattice_controls_fit_the_narrowest_inspector(qtbot):
         x = control.mapTo(viewport, QPoint()).x()
         assert x >= 0 and x + control.width() <= viewport.width()
     window.undo_history.reset(clean=True)
+
+
+def test_recovery_center_defaults_to_recover(qtbot: Any):
+    from materials_data_studio.ui.recovery_center import RecoveryCenter
+
+    center = RecoveryCenter(None)
+    qtbot.addWidget(center)
+    center.show()
+    recover = next(button for button in center.findChildren(QPushButton) if button.text() == "Recover selected")
+    delete = next(button for button in center.findChildren(QPushButton) if button.text() == "Delete selected…")
+    assert recover.isDefault()
+    assert delete.property("buttonRole") == "stop"

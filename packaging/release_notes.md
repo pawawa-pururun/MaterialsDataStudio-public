@@ -12,10 +12,10 @@
 
 ### Changes in v{{VERSION}}
 
-- The mode menu marks the active XRD, MPMS or PPMS workspace with a dot.
-- Materials Analysis groups MPMS and PPMS plot settings in a collapsible section below the graph. Plot controls and export options are directly available as icons.
-- Rounded menus and dropdowns use translucent backgrounds. Plot submenus, input fields and dataset checkboxes follow the shared light and dark themes.
-- The shared color picker includes standard samples, RGB/HSL controls, hexadecimal entry and opacity.
+- Search–Match, Peak Fitting and Sequential Le Bail share plot controls for auto range, legend, cursor, export and plot focus. Search the local CIF library from its toolbar. Fits run in a separate window stay in that window for review and export.
+- Materials Analysis shows fit parameters in tables, includes `χT` in MPMS, and links residual plots to the main range. Saved fit curves follow compatible plot modes.
+- Graph Editor outlines selected traces and axes without changing their original colors. Use the arrow buttons to reorder traces, and choose No fill in drawing and annotation palettes.
+- Sequential Le Bail shows why a pattern requires review and supports excluded angular intervals. The bilingual Graph Editor manual includes refreshed screenshots.
 
 **Session compatibility.** Sessions saved with v0.15.2 or newer require a version that supports this format. Keep original copies when working with versions before v0.15.2.
 
@@ -55,10 +55,10 @@ MDS application code is MIT; dependencies and data retain their own licenses. MD
 
 ### v{{VERSION}}の変更点
 
-- XRD・MPMS・PPMSのモード選択では、現在の選択を小さな丸印で表示します。
-- MPMS・PPMSのグラフ設定をグラフ下の折りたたみ欄にまとめました。グラフ操作と各種出力は上部のアイコンから直接利用できます。
-- メニューと選択肢を角丸の半透明表示にし、グラフのサブメニュー、入力欄、データセットのチェックボックスをライト・ダーク両方で共通のデザインに揃えました。
-- 色選択画面で標準パレット、RGB/HSL、カラーコード、不透明度を設定できます。
+- Search–Match、Peak Fitting、Sequential Le Bailに、自動範囲、凡例、カーソル、出力、グラフ集中表示の共通操作を追加しました。Search–MatchのローカルCIFはツールバーから絞り込めます。別ウインドウで実行したフィットの結果は、実行した画面で確認・出力できます。
+- Materials Analysisのフィット結果を表で表示します。MPMSは`χT`に対応し、残差グラフはメインと横軸の範囲を共有します。保存したフィット曲線も対応する表示モードに追随します。
+- Graph Editorでは選択対象の元の色が見える輪郭を表示します。上下ボタンでトレースを並べ替え、図形と注釈のパレットから塗りつぶしなしを選べます。
+- Sequential Le Bailでは要確認の具体的な理由を表示し、解析から除外する角度範囲を指定できます。日英のGraph Editorマニュアルの画像も更新しました。
 
 **セッションの互換性。** v0.15.2以降で保存したセッションは、この形式に対応する版で開いてください。v0.15.2より前の版を併用する場合は、元ファイルを保管してください。
 

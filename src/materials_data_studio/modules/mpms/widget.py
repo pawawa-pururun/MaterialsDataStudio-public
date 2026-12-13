@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -32,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.export import export_numeric
+from materials_data_studio.core.fit_datasets import is_saved_fit, save_fit_curve
 from materials_data_studio.core.measurement_branches import share_sample
 from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle, source_sha256
 from materials_data_studio.core.project_state import ProjectState
@@ -72,14 +72,22 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
 )
 from materials_data_studio.plotting.styles import default_plot_style
 from materials_data_studio.ui.action_layout import button_role, install_dataset_import
-from materials_data_studio.ui.analysis_canvas import AnalysisCanvas, ResultsDrawer, reveal_results
+from materials_data_studio.ui.analysis_canvas import (
+    AnalysisCanvas,
+    ResultsDrawer,
+    reveal_results,
+    set_result_summary,
+)
 from materials_data_studio.ui.dialogs import show_error, show_warning
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.fit_results import FitResultTable, ResultRow
+from materials_data_studio.ui.localization import tr
 from materials_data_studio.ui.measurement_tree import MeasurementTree
 from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
 from materials_data_studio.ui.panels import dataset_context, install_settings_panel
+from materials_data_studio.ui.plot_stacking import PlotStacking
 from materials_data_studio.ui.style_inputs import ColorButton, ColorEdit, StyleCombo, get_plot_color
 from materials_data_studio.ui.tasks import run_task
 from materials_data_studio.ui.workspace_layout import (
@@ -102,11 +110,12 @@ class MpmsWidget(QWidget):
         self.current_spec = PlotSpec("Temperature (K)", "χ⁻¹ (mol Oe emu⁻¹)")
         self.dataset_list = MeasurementTree(state, ModuleType.MPMS)
         self.tabs = QTabWidget()
+        self.tabs.setProperty("plotModeTabs", True)
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setProperty("navigation", "mode")
         self.tabs.tabBar().setExpanding(False)
-        self.mt_plot = create_plot_widget()
-        self.mh_plot = create_plot_widget()
+        self.mt_plot = create_plot_widget(analysis_legend=True)
+        self.mh_plot = create_plot_widget(analysis_legend=True)
         self.tabs.addTab(self.mt_plot, "M–T / Curie–Weiss")
         self.tabs.addTab(self.mh_plot, "M–H")
         self._build_controls()
@@ -145,9 +154,11 @@ class MpmsWidget(QWidget):
         self.sample_weight.setDecimals(6)
 
         self.mt_mode = QComboBox()
-        self.mt_mode.addItem("χ⁻¹–T", "chi_inverse")
+        self.mt_mode.addItem("M–T", "moment")
         self.mt_mode.addItem("χ–T", "chi")
-        self.mt_mode.addItem("Raw M–T", "moment")
+        self.mt_mode.addItem("χT–T", "chi_t")
+        self.mt_mode.addItem("χ⁻¹–T", "chi_inverse")
+        self.mt_mode.setCurrentIndex(self.mt_mode.findData("chi_inverse"))
         self.mt_mode.currentIndexChanged.connect(self.refresh_plot)
         self.manual_split = QSpinBox()
         self.manual_split.setRange(-1, 10_000_000)
@@ -174,9 +185,7 @@ class MpmsWidget(QWidget):
         run_fit = QPushButton("Run Curie-Weiss Fit")
         button_role(run_fit, "primary")
         run_fit.clicked.connect(self._run_fit)
-        self.fit_result = QPlainTextEdit()
-        self.fit_result.setReadOnly(True)
-        self.fit_result.setMaximumHeight(190)
+        self.fit_result = FitResultTable()
         self.residual_plot = create_plot_widget()
 
         self.field_unit = QComboBox()
@@ -245,6 +254,7 @@ class MpmsWidget(QWidget):
         left = QGroupBox("Datasets")
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(self.dataset_list)
+        self.plot_stacking = PlotStacking(self.dataset_list, "mpms", self.refresh_plot)
         import_button = QPushButton("Import MPMS Data")
         button_role(import_button, "primary")
         import_button.clicked.connect(self.choose_import_files)
@@ -288,6 +298,9 @@ class MpmsWidget(QWidget):
         button_role(run_fit, "primary")
         run_fit.clicked.connect(self._run_fit)
         mt_form.addRow(run_fit)
+        clear_fit = QPushButton("Clear fit result")
+        clear_fit.clicked.connect(self._clear_fit)
+        mt_form.addRow(clear_fit)
 
         mh_card = QGroupBox("M–H Sweeps")
         mh_form = QFormLayout(mh_card)
@@ -346,7 +359,8 @@ class MpmsWidget(QWidget):
                 self.field_unit: lambda: self.tabs.currentIndex() == 1,
                 self.magnetization_unit: lambda: self.tabs.currentIndex() == 1,
                 self.center_zero: lambda: self.tabs.currentIndex() == 1,
-            })
+            }, choices={self.mt_mode: ("M", "χ", "χT", "χ⁻¹"), self.field_unit: None,
+                        self.magnetization_unit: ("emu", "emu/g", "emu/mol", "μB/f.u.")})
             self.tabs.currentChanged.connect(row.refresh)
             from materials_data_studio.ui.action_layout import icon_action
             drawer = canvas.findChild(ResultsDrawer)
@@ -429,6 +443,9 @@ class MpmsWidget(QWidget):
         from materials_data_studio.ui.branch_controls import branch_context
         branch_context(self, dataset)
         if dataset is None:
+            render_plot(self.residual_plot, PlotSpec("Temperature (K)", "Residual", legend_enabled=False))
+            set_residual_available(self.residual_plot, False)
+            self.fit_result.clear()
             return
         controls = (self.formula, self.molar_mass, self.manual_split)
         for control in controls:
@@ -445,9 +462,7 @@ class MpmsWidget(QWidget):
         for control in controls:
             control.blockSignals(False)
         fit_data = dataset.analysis_results.get("curie_weiss_fit")
-        self.fit_result.setPlainText(
-            FitResult(**fit_data).to_text() if isinstance(fit_data, dict) else ""
-        )
+        self._show_curie_result(FitResult(**fit_data) if isinstance(fit_data, dict) else None)
         self._load_segments(dataset)
         self._load_branch_style()
         residual_curves = []
@@ -517,7 +532,7 @@ class MpmsWidget(QWidget):
 
     @staticmethod
     def _branch_style(dataset: Dataset, branch: str) -> PlotStyle:
-        if dataset.metadata.get("measurement_parent"):
+        if dataset.metadata.get("measurement_parent") or dataset.metadata.get("fit_model"):
             return dataclasses.replace(dataset.plot_style)
         stored = dataset.metadata.get(f"{branch.lower()}_style")
         if isinstance(stored, dict):
@@ -578,7 +593,7 @@ class MpmsWidget(QWidget):
         style.marker_fill_color = None if fill.lower() == "none" else fill
         style.legend_text = self.branch_legend.text().strip()
         dataset.metadata[f"{branch.lower()}_style"] = style.to_dict()
-        if dataset.metadata.get("measurement_parent"):
+        if dataset.metadata.get("measurement_parent") or dataset.metadata.get("fit_model"):
             dataset.plot_style = style
         self.state.modified = True
         self.dataset_list.refresh_style_indicators()
@@ -594,7 +609,7 @@ class MpmsWidget(QWidget):
         if color.isValid():
             style.color = color_code(color)
             dataset.metadata[f"{branch.lower()}_style"] = style.to_dict()
-            if dataset.metadata.get("measurement_parent"):
+            if dataset.metadata.get("measurement_parent") or dataset.metadata.get("fit_model"):
                 dataset.plot_style = style
             self.branch_color.set_color(color_code(color))
             self.state.modified = True
@@ -606,7 +621,7 @@ class MpmsWidget(QWidget):
         if dataset is None:
             return
         branch = self.style_branch.currentText()
-        if dataset.metadata.get("measurement_parent"):
+        if dataset.metadata.get("measurement_parent") or dataset.metadata.get("fit_model"):
             dataset.plot_style = default_plot_style(dataset.plot_order, dataset.display_name)
         dataset.metadata.pop(f"{branch.lower()}_style", None)
         self._load_branch_style()
@@ -640,8 +655,19 @@ class MpmsWidget(QWidget):
                     sample_weight_mg=float(dataset.metadata["sample_weight_mg"]),
                     molar_mass_g_mol=float(dataset.metadata.get("molar_mass_g_mol", 1.0)),
                 )
-                values = inverse if mode == "chi_inverse" else susceptibility
-                y_label = "χ⁻¹ (mol Oe emu⁻¹)" if mode == "chi_inverse" else "χ (emu mol⁻¹ Oe⁻¹)"
+                if mode == "chi_t":
+                    values = susceptibility * temperature
+                    y_label = "χT (emu·K/mol/Oe)"
+                elif mode == "chi_inverse":
+                    values = inverse
+                    y_label = "χ⁻¹ (mol Oe emu⁻¹)"
+                else:
+                    values = susceptibility
+                    y_label = "χ (emu mol⁻¹ Oe⁻¹)"
+            if dataset.metadata.get("fit_model"):
+                curves.append(CurveSpec(temperature, values, dataset.display_name, dataset.plot_style,
+                                        stack_group=str(dataset.metadata.get("fit_source", ""))))
+                continue
             split = self._split_for(dataset)
             zfc_t_raw, fc_t_raw = split_branches(temperature, split)
             zfc_y_raw, fc_y_raw = split_branches(values, split)
@@ -658,6 +684,7 @@ class MpmsWidget(QWidget):
                         zfc_y,
                         dataset.display_name if dataset.metadata.get("measurement_parent") else f"{dataset.display_name} ZFC",
                         self._branch_style(dataset, "ZFC"),
+                        stack_group=dataset.dataset_id,
                     )
                 )
             if len(fc_t):
@@ -667,10 +694,11 @@ class MpmsWidget(QWidget):
                         fc_y,
                         f"{dataset.display_name} FC",
                         self._branch_style(dataset, "FC"),
+                        stack_group=dataset.dataset_id,
                     )
                 )
             fit_data = dataset.analysis_results.get("curie_weiss_fit")
-            if mode == "chi_inverse" and isinstance(fit_data, dict):
+            if mode == "chi_inverse" and isinstance(fit_data, dict) and not is_saved_fit(dataset, "curie_weiss_fit"):
                 result = FitResult(**fit_data)
                 fit_t = np.linspace(result.t_min, result.t_max, 400)
                 fit_style = PlotStyle(
@@ -690,7 +718,7 @@ class MpmsWidget(QWidget):
         return PlotSpec(
             "Temperature (K)",
             y_label,
-            curves,
+            self.plot_stacking.apply(curves),
             legend_enabled=self.legend_enabled.isChecked(),
             figure_width_cm=self.figure_width.value(),
             figure_height_cm=self.figure_height.value(),
@@ -703,7 +731,7 @@ class MpmsWidget(QWidget):
         if dataset is None:
             show_warning(self, "Curie-Weiss Fit", "Select an MPMS dataset first.")
             return
-        if self.mt_mode.currentData() != "chi_inverse":
+        if dataset.metadata.get("fit_model") or self.mt_mode.currentData() != "chi_inverse":
             show_warning(
                 self,
                 "Curie-Weiss Fit",
@@ -754,15 +782,58 @@ class MpmsWidget(QWidget):
         except Exception as exc:
             show_error(self, "Curie-Weiss Fit Error", str(exc))
 
+    def _show_curie_result(self, result: FitResult | None) -> None:
+        if result is None:
+            self.fit_result.clear()
+            return
+        chi_unit = "emu mol⁻¹ Oe⁻¹"
+        self.fit_result.set_rows((
+            ResultRow("C", result.c, result.c_err if not result.c_fixed else None,
+                      f"K {chi_unit}", tr("Fixed") if result.c_fixed else ""),
+            ResultRow("θ", result.theta, result.theta_err, "K"),
+            ResultRow("χ₀", result.chi0, result.chi0_err if not result.chi0_fixed else None,
+                      chi_unit, tr("Fixed") if result.chi0_fixed else ""),
+            ResultRow("μeff", result.mu_eff_calc, unit="μB", state=tr("Derived")),
+            ResultRow("R²", result.r2),
+            ResultRow("Included points", result.point_count),
+            ResultRow("Fit range", f"{result.t_min:.8g} – {result.t_max:.8g}", unit="K"),
+            ResultRow("Branch", result.branch or None),
+        ))
+
     def _finish_curie_fit(
         self, dataset: Dataset, fit_t: np.ndarray, fit_y: np.ndarray, result: FitResult, options: dict[str, Any] | None = None
     ) -> None:
         dataset.analysis_results["curie_weiss_fit"] = dataclasses.asdict(result)
+        temperature = np.asarray(dataset.raw_data["temperature_k"], dtype=float)
+        field = np.asarray(dataset.raw_data["field_oe"], dtype=float)
+        if not dataset.metadata.get("measurement_parent"):
+            split = self._split_for(dataset)
+            position = int(result.branch == "FC")
+            temperature, field = (np.asarray(split_branches(values, split)[position], dtype=float)
+                                  for values in (temperature, field))
+        selected = (temperature >= result.t_min) & (temperature <= result.t_max)
+        temperature, field = temperature[selected], field[selected]
+        order = np.argsort(temperature, kind="stable")
+        temperature, field = temperature[order], field[order]
+        inverse = curie_weiss_inverse(temperature, result.c, result.theta, result.chi0)
+        mass = float(dataset.metadata["sample_weight_mg"])
+        molar_mass = float(dataset.metadata["molar_mass_g_mol"])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            moment = (mass * 1.e-3 / molar_mass) * field / inverse
+        if temperature.size:
+            save_fit_curve(
+                self.state, dataset, "curie_weiss_fit", "Curie–Weiss fit",
+                {"temperature_k": temperature, "field_oe": field, "moment_emu": moment},
+                {"sample_weight_mg": mass, "molar_mass_g_mol": molar_mass,
+                 "molar_mass_confirmed": True, "formula": dataset.metadata.get("formula", "")},
+            )
+            self.dataset_list.refresh()
         reveal_results(self)
         dataset.metadata.pop("analysis_status", None)
         from materials_data_studio.core.processing import record_operation
         record_operation(dataset, "curie_weiss", {"x": "__mpms_temperature", "y": "__mpms_inverse", "minimum_k": result.t_min, "maximum_k": result.t_max, **(options or {"c_init": result.c, "theta_init": result.theta, "chi0_init": result.chi0, "branch": result.branch})})
-        self.fit_result.setPlainText(result.to_text())
+        set_result_summary(self, self.dataset_list.current_dataset())
+        self._show_curie_result(result)
         predicted = curie_weiss_inverse(fit_t, result.c, result.theta, result.chi0)
         residual_spec = PlotSpec(
             "Temperature (K)",
@@ -781,6 +852,14 @@ class MpmsWidget(QWidget):
         set_residual_available(self.residual_plot, bool(residual_spec.curves))
         self.state.modified = True
         self.refresh_plot()
+
+    def _clear_fit(self) -> None:
+        dataset = self.dataset_list.current_dataset()
+        if dataset is None:
+            return
+        dataset.analysis_results.pop("curie_weiss_fit", None)
+        self.state.modified = True
+        self._load_selected(dataset)
 
     def _load_segments(self, dataset: Dataset) -> None:
         self.segment_list.blockSignals(True)
@@ -810,7 +889,7 @@ class MpmsWidget(QWidget):
             if self.segment_list.item(row).checkState() == Qt.CheckState.Checked
         }
         for dataset in self.state.visible_datasets(ModuleType.MPMS):
-            if dataset.metadata.get("measurement_container"):
+            if dataset.metadata.get("measurement_container") or dataset.metadata.get("fit_model"):
                 continue
             field = np.asarray(dataset.raw_data["field_oe"], dtype=float)
             if self.center_zero.isChecked():
@@ -852,7 +931,7 @@ class MpmsWidget(QWidget):
         return PlotSpec(
             f"Field ({field_unit.value})",
             vertical_unit.value,
-            curves,
+            self.plot_stacking.apply(curves),
             legend_enabled=self.legend_enabled.isChecked(),
             figure_width_cm=self.figure_width.value(),
             figure_height_cm=self.figure_height.value(),
@@ -889,7 +968,7 @@ class MpmsWidget(QWidget):
             self.current_spec = self._mt_spec()
             render_plot(self.mt_plot, self.current_spec)
             dataset = self.dataset_list.current_dataset()
-            if dataset is not None and not dataset.metadata.get("measurement_container") and not dataset.metadata.get("measurement_parent"):
+            if dataset is not None and not any(dataset.metadata.get(key) for key in ("fit_model", "measurement_container", "measurement_parent")):
                 split = self._split_for(dataset)
                 temperature = dataset.raw_data["temperature_k"]
                 if len(temperature):
@@ -904,6 +983,15 @@ class MpmsWidget(QWidget):
         else:
             self.current_spec = self._mh_spec()
             render_plot(self.mh_plot, self.current_spec)
+        residual = getattr(self.residual_plot, "_materials_plot_spec", None)
+        # Curie-Weiss minimizes residuals in inverse susceptibility.
+        available = (self.tabs.currentIndex() == 0 and self.mt_mode.currentData() != "chi_t"
+                     and isinstance(residual, PlotSpec) and bool(residual.curves))
+        if available:
+            from materials_data_studio.plotting.pyqtgraph_backend import link_residual_plot
+
+            link_residual_plot(self.mt_plot, self.residual_plot)
+        set_residual_available(self.residual_plot, available)
         self.dataset_list.refresh_diagnostics()
 
     def _sync_legend_context_actions(self, checked: bool) -> None:

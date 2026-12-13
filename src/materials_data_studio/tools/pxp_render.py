@@ -1131,14 +1131,16 @@ def render_graph(
         ax = axes[trace.axis if trace.x_axis == "bottom" else f"{trace.axis}@{trace.x_axis}"]
         plot_x, plot_y = (y, x) if graph.swap_xy else (x, y)
         if mode in {1, 8}:
+            stems: Any
             if graph.swap_xy:
-                ax.hlines(
+                stems = ax.hlines(
                     plot_y, 0, plot_x, colors=color, linewidth=(trace.line_width or 1) * scale
                 )
             else:
-                ax.vlines(
+                stems = ax.vlines(
                     plot_x, 0, plot_y, colors=color, linewidth=(trace.line_width or 1) * scale
                 )
+            stems._mds_trace_name = trace.name
         if mode == 5:
             interval = float(np.nanmedian(np.abs(np.diff(x)))) if len(x) > 1 else 1
             gap_style = _style(graph, trace.x_axis)
@@ -1146,18 +1148,23 @@ def render_graph(
             if category is not None and category.data.dtype.kind in "US":
                 interval *= 1 - min(1, max(0, gap_style.category_gap or 0))
             interval *= 1 - min(1, max(0, gap_style.bar_gap or 0))
+            bars: Any
             if graph.swap_xy:
                 bars = ax.barh(plot_y, plot_x, height=interval, color=color)
             else:
                 bars = ax.bar(plot_x, plot_y, width=interval, color=color)
+            for bar in bars:
+                bar._mds_trace_name = trace.name
             if trace.z_pattern or trace.z_color:
                 from materials_data_studio.tools.igor_trace_channels import style_histogram_bars
                 style_histogram_bars(document, trace, bars, ax.get_facecolor())
         if mode == 7:
+            area: Any
             if graph.swap_xy:
-                ax.fill_betweenx(plot_y, 0, plot_x, color=color)
+                area = ax.fill_betweenx(plot_y, 0, plot_x, color=color)
             else:
-                ax.fill_between(plot_x, 0, plot_y, color=color)
+                area = ax.fill_between(plot_x, 0, plot_y, color=color)
+            area._mds_trace_name = trace.name
         if trace.marker in FILLED_MARKERS or mode == 2:
             fill = color
         elif trace.opaque:

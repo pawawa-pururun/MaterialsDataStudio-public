@@ -82,6 +82,7 @@ class MainWindow(QMainWindow):
         )
         self.undo_stack = QUndoStack(self)
         self.module_tabs = QTabWidget()
+        self.module_tabs.setProperty("analysisWorkspaceTabs", True)
         self.module_tabs.setDocumentMode(True)
         self.module_tabs.tabBar().setProperty("navigation", "primary")
         self.module_tabs.tabBar().setExpanding(False)
@@ -280,7 +281,7 @@ class MainWindow(QMainWindow):
             "Export figure", self.export_figure, "Ctrl+Shift+E"
         )
         self.send_to_igor_action = self._action("Send to Igor Pro", self.send_to_igor)
-        self.edit_graph_action = self._action("Edit current plot in Graph Editor", self.edit_current_plot)
+        self.edit_graph_action = self._action("Send to Graph Editor", self.edit_current_plot)
         self.undo_action = self.undo_stack.createUndoAction(self, "Undo")
         self.undo_action.setShortcut(QKeySequence.StandardKey.Undo)
         self.redo_action = self.undo_stack.createRedoAction(self, "Redo")
@@ -394,6 +395,7 @@ class MainWindow(QMainWindow):
         """Keep document and analysis navigation in one row."""
         from PySide6.QtWidgets import QSizePolicy
 
+        from materials_data_studio.ui.analysis_canvas import action_button
         from materials_data_studio.ui.icons import interface_icon
         from materials_data_studio.ui.workspace_layout import panel_button
 
@@ -436,6 +438,8 @@ class MainWindow(QMainWindow):
         self.analyze_menu.aboutToShow.connect(self._analysis_commands)
         self.analyze.setMenu(self.analyze_menu)
         self.main_toolbar.addWidget(self.analyze)
+        for action in (self.edit_graph_action, self.send_to_igor_action):
+            self.main_toolbar.addWidget(action_button(action))
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.main_toolbar.addWidget(spacer)
@@ -524,7 +528,7 @@ class MainWindow(QMainWindow):
         if isinstance(canvas, AnalysisCanvas):
             _widget, _workspace, plot = self._active_interactive_plot()
             canvas.bind_plot(plot, (
-                self.export_figure_action, self.export_data_action, self.edit_graph_action, self.send_to_igor_action,
+                self.export_figure_action, self.export_data_action,
             ))
 
     def _analysis_commands(self) -> None:
@@ -1120,11 +1124,12 @@ class MainWindow(QMainWindow):
             graph_export_state_from_plot_spec,
         )
         from materials_data_studio.plotting.igor_h5xp import IgorExportError
+        from materials_data_studio.ui.localization import tr
 
         widget, workspace, plot = self._active_interactive_plot()
         spec = getattr(plot, "_materials_plot_spec", None) if plot is not None else None
-        if spec is None:
-            self.statusBar().showMessage("There is no interactive plot to send.", 4000)
+        if spec is None or not spec.curves:
+            self.statusBar().showMessage(tr("There is no interactive plot to send."), 4000)
             return
         module = self.active_module()
         module_name = str(getattr(module, "module_id", "MDS")).upper()
@@ -1134,8 +1139,8 @@ class MainWindow(QMainWindow):
                 module_name = "HeatCapacity"
             elif "resistivity" in workspace_name:
                 module_name = "Resistivity"
-        graph_state = graph_export_state_from_plot_spec(spec, module_name)
         try:
+            graph_state = graph_export_state_from_plot_spec(spec, module_name)
             self._add_checked_waves(graph_state, widget, workspace)
         except ValueError as exc:
             show_error(self, "Send to Igor Pro", str(exc))

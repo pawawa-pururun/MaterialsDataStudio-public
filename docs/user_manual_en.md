@@ -159,11 +159,11 @@ Dragging dataset rows changes both legend order and gradient color assignment.
 Use the dataset context menu for `Duplicate`, `Rename`, and `Remove`. Removal
 changes the session, so save first when the dataset may be needed later.
 
-Use **Mode** in the work bar to choose XRD, MPMS or a PPMS workspace. The selector beside **Interactive plot** changes the plot mode. Expand **Plot options** below the graph and above **Results** to see the controls for the selected MPMS or PPMS plot.
+Use **Mode** in the work bar to choose XRD, MPMS or a PPMS workspace. Use the options beside **Interactive plot** to change the plot mode. The legend starts in the upper right. Drag it to reposition it. If you drag it fully out of view, it returns to the nearest position inside the plot. The row immediately below the plot title shows units and other controls for the active MPMS or PPMS plot. **Display and stacking** is in Datasets. When a fit run directly in Materials Analysis completes, its curve is added to Datasets and can be styled, hidden, or removed independently. **Clear fit result** clears the review in Results. An existing fit curve stays in Datasets. The residual plot shares the x-axis of the main plot. Use the export icon beside **Results** to save a PPMS analysis log.
 
 Use **+** on the Datasets toolbar to import files. Select the search icon to open the filter. Searching leaves the visibility checks intact.
 Selected-dataset diagnostics appear below it; hover a row for source and warning details.
-The Inspector groups dataset settings under **Data**, **Style** and **Analysis**. Open **Display and stacking** in the XRD Datasets pane to adjust stacking. Use the icons at the right of **Interactive plot** to auto-range, toggle the legend or cursor, export the figure or data, open Graph Editor, send to Igor Pro, or focus the plot. Hover over any icon to see its name. Lattice, occupancy and background controls are under **Analysis**.
+The Inspector groups dataset settings under **Data**, **Style** and **Analysis**. Open **Display and stacking** in the XRD Datasets pane to adjust stacking. Use the icons at the right of **Interactive plot** to auto-range, toggle the legend or cursor, export the figure or data, or focus the plot. The transfer buttons are to the right of **Analyze** in the work bar. Hover over any icon to see its name. Lattice, occupancy and background controls are under **Analysis**.
 Line and marker selectors show samples. Click the color code to open the palette. Marker fill can be set to **No fill**.
 
 `Undo` and `Redo` cover import, duplication, removal, names, ordering,
@@ -334,7 +334,7 @@ over-128-MiB profiles are rejected. Dataset behavior after import matches XY.
 
 ![Multiple XRD datasets with matching legend, line, and marker styles](screenshots/02_xrd_multidataset.png)
 
-Use **Analyze** in the work bar for Search–Match, Peak Fitting and Sequential Le Bail.
+Use **Analyze** in the work bar for Search–Match, Peak Fitting and Sequential Le Bail. Above **Diffraction pattern**, you can reset the range, show or hide the legend, enable the cursor, export data or a figure, and focus the plot. In Search–Match, open **Local library** and click the search icon to filter registered CIFs by name, formula or space group.
 
 ### 3.2 X axis, wavelength, normalization, and stacking
 
@@ -435,7 +435,7 @@ symmetric pseudo-Voigt profile. It is not Rietveld refinement.
 5. Use **Parameters** below the plots to select what to refine and verify initial values and bounds.
 6. In `Reflection Groups`, choose `Refine area` for each Le Bail group.
 7. Press **Run Fit** below the fit settings. Inspect **Fit log**, the calculated pattern, and residual below the plots.
-8. Apply the values you want to keep. Save the fit data and export the figure or log. Drag the divider below the residual plot to resize the results area. The parameter column headings open a right-click menu for optional columns.
+8. The fit result stays in Peak Fitting. Use **Apply Result to Simulation** to update the existing CIF simulation with selected values. Save the fit data and export the figure or log. Drag the divider below the residual plot to resize the results area. The parameter column headings open a right-click menu for optional columns.
 
 Reflection Groups always lists CIF Bragg peaks inside the Fit range and outside
 Excluded ranges, including group, phase, hkl, calculated/fitted 2θ and d,
@@ -481,9 +481,9 @@ with the remaining patterns. Only accepted results seed subsequent fits.
 
 ![Sequential Le Bail fitting of three synthetic diffraction scans](screenshots/105_sequential_le_bail.png)
 
-In **Pattern**, expand **Results → Sequence** below the plots to select a scan
+Under **Fit range**, enter any angular intervals to omit in **Excluded ranges**, for example `25-27, 43.5-44.2`. The pattern and residual previews shade the omitted intervals. In **Pattern**, expand **Results → Sequence** below the plots to select a scan
 and compare its condition, status and Rwp. The Parameters, Reflections and Fit log
-tabs describe that scan. **Trends** plots cell and fit metrics against the condition. **Results** lists
+tabs describe that scan. If a pattern requires review, the reasons appear above its plot, including any exceeded Rwp threshold. **Trends** plots cell and fit metrics against the condition. **Results** lists
 values and fit quality. **Diffraction Map** aligns patterns on a common
 diffraction axis. Enter semicolon-separated HKLs such as `1 0 0; 1 1 0` to overlay named reflection tracks. **Send to Graph Editor** transfers the map and tracks together. The checked and unchecked list icons above **Patterns**
 select or clear all patterns. The sequence is saved with the session.
@@ -594,7 +594,7 @@ Drag the dividers in the results area to give more room to the candidates, plot,
    when labels are first requested and displays the labels as soon as loading finishes, without a second click.
    Unavailable indices remain blank. Tick outlines start at width 0.1; **Marker stroke width** adjusts
    the marker outline independently of **Line width**. **Marker size** adjusts the tick length.
-   **Edit current plot in Graph Editor** and **Send to Igor Pro** retain visible index labels as editable,
+   **Send to Graph Editor** and **Send to Igor Pro** retain visible index labels as editable,
    trace-attached text, including their font, color and rotation.
    Marker clearance uses the observed local peak maximum, so an underestimated fit height does not
    place markers on the measured curve.
@@ -684,7 +684,7 @@ Removing a branch retains the parent's original data. Older session results rema
 
 ![MPMS M–T view with ZFC/FC segments and style controls](screenshots/07_mpms_mt.png)
 
-Choose `χ⁻¹–T`, `χ–T`, or `Raw M–T`. Molar susceptibility is
+Choose `M`, `χ`, `χT`, or `χ⁻¹`. The χT view multiplies the molar susceptibility by the temperature in kelvin at each point. Molar susceptibility is
 `χ = moment / (field × amount)`. Values near χ = 0 make χ⁻¹ diverge.
 
 `Automatic` divides ZFC and FC in measurement order. The point immediately
@@ -696,7 +696,7 @@ starts FC. Right-click the parent file and choose `Manually configure branches�
 Select the FC or ZFC child in Datasets, set the temperature range in Analysis, optionally fix C or χ0, and fit
 `χ = χ0 + C/(T−θ)`. The displayed inverse curve uses the inverse of the same
 model. `μeff = √(8C)` assumes cgs molar susceptibility. Always inspect the fit
-range and residual.
+range and residual. The **Results** table lists fit values, standard errors, units and fixed parameters. PPMS fit tables show the corresponding quantities for each method.
 
 ### 4.3 M–H
 
@@ -880,12 +880,12 @@ The original experiment stays unchanged; editable work is saved separately as `.
 
 Open **Tools > Graph Editor / Igor Import**, or drop `.pxp`, `.mdsg`, `.h5xp` or `.ipf`
 onto the main window. IPF opens a conversion preview, never automatic execution.
-Use **File > Edit current plot in Graph Editor** or the graph-and-pencil toolbar
+Use **File > Send to Graph Editor** or the graph-and-pencil toolbar
 icon to transfer the current main plot without requiring Igor Pro.
 
 Use **Graph > Create Graph from Template…** to create an editable figure from measurement files or existing waves. [Templates and instructions](graph_viewer_manual_en.md#create-a-graph-from-a-template)
 
-For all detailed instructions, open the viewer's **Help > Graph Viewer Manual (English)**
+For all detailed instructions, open the viewer's **Help > Graph Editor Manual (English)**
 (F1) or its Japanese manual. Python, allowed modules and the mds API are under
 **Help > Python / mds Help…** in the same viewer.
 
@@ -994,8 +994,7 @@ Image export uses the visible x/y range and the active Light/Dark plot settings.
 
 ### 11.4 Send to Igor Pro
 
-`File > Send to Igor Pro` or the toolbar icon immediately to the right of Export
-Figure converts the current XRD/MPMS/PPMS Interactive plot into an HDF5 Packed
+`File > Send to Igor Pro` or **Send to Igor Pro** in the work bar converts the current XRD/MPMS/PPMS Interactive plot into an HDF5 Packed
 Experiment (`.h5xp`) and opens it in Igor Pro 10 without a destination dialog.
 Every checked dataset in the current workspace also contributes its raw and processed columns as waves, even if it is not in the current plot.
 Where sample/geometry settings permit, derived susceptibility/inverse susceptibility, magnetization, resistivity and molar heat-capacity columns are included.
@@ -1183,9 +1182,9 @@ fit/excluded regions and reflection-group updates.
 
 ### 15.3 Graph Editor integration
 
-Transfer the displayed plot with **File > Edit current plot in Graph Editor** or
+Transfer the displayed plot with **File > Send to Graph Editor** or
 its toolbar icon. The independent editor also provides image ROI/profiles and
-reviewed sharing copies. See **Help > Graph Viewer Manual** inside that editor
+reviewed sharing copies. See **Help > Graph Editor Manual** inside that editor
 for operating details and confidentiality limits.
 
 ### 15.4 Output, recovery, language and independent windows

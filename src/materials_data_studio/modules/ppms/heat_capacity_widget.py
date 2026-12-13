@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.export import export_numeric
+from materials_data_studio.core.fit_datasets import is_saved_fit, save_fit_curve
 from materials_data_studio.core.measurement_branches import share_sample
 from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle, source_sha256
 from materials_data_studio.core.project_state import ProjectState
@@ -61,14 +62,22 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
 )
 from materials_data_studio.plotting.styles import default_plot_style
 from materials_data_studio.ui.action_layout import button_role, install_dataset_import
-from materials_data_studio.ui.analysis_canvas import AnalysisCanvas, reveal_results
+from materials_data_studio.ui.analysis_canvas import (
+    AnalysisCanvas,
+    add_ppms_log_action,
+    reveal_results,
+    set_result_summary,
+)
 from materials_data_studio.ui.dialogs import show_error, show_warning
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.fit_results import FitResultTable, ResultRow
+from materials_data_studio.ui.localization import tr
 from materials_data_studio.ui.measurement_tree import MeasurementTree
 from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
 from materials_data_studio.ui.panels import dataset_context, install_settings_panel
+from materials_data_studio.ui.plot_stacking import PlotStacking
 from materials_data_studio.ui.style_inputs import ColorButton, ColorEdit, StyleCombo, get_plot_color
 from materials_data_studio.ui.tasks import blocking_task, run_task
 from materials_data_studio.ui.workspace_layout import (
@@ -94,15 +103,18 @@ class HeatCapacityWidget(QWidget):
             dataset_predicate=lambda dataset: dataset.metadata.get("ppms_kind") == self.kind,
             kind=self.kind,
         )
-        self.cp_plot = create_plot_widget()
-        self.ct_plot = create_plot_widget()
+        self.cp_plot = create_plot_widget(analysis_legend=True)
+        self.ct_plot = create_plot_widget(analysis_legend=True)
+        self.ct_temperature_plot = create_plot_widget(analysis_legend=True)
         self.plot_widget = self.cp_plot
         self.plot_tabs = QTabWidget()
+        self.plot_tabs.setProperty("plotModeTabs", True)
         self.plot_tabs.setDocumentMode(True)
         self.plot_tabs.tabBar().setProperty("navigation", "plot")
         self.plot_tabs.tabBar().setExpanding(False)
         self.plot_tabs.addTab(self.cp_plot, "Cp–T")
-        self.plot_tabs.addTab(self.ct_plot, "C/T–T²")
+        self.plot_tabs.addTab(self.ct_plot, "Cp/T–T²")
+        self.plot_tabs.addTab(self.ct_temperature_plot, "Cp/T–T")
         self.plot_tabs.currentChanged.connect(self._plot_tab_changed)
         self.residual_widget = create_plot_widget()
         self._build_controls()
@@ -154,12 +166,12 @@ class HeatCapacityWidget(QWidget):
         self.plot_mode = QComboBox()
         self.plot_mode.addItem("Cp vs T", "cp_t")
         self.plot_mode.addItem("C/T vs T²", "cp_over_t")
-        self.plot_mode.currentIndexChanged.connect(self.refresh_plot)
+        self.plot_mode.addItem("C/T vs T", "cp_over_t_linear")
         self.unit = QComboBox()
         self.unit.addItem("Raw sample heat capacity (µJ/K)", "raw")
         self.unit.addItem("Molar heat capacity (J mol⁻¹ K⁻¹)", "molar")
         self.unit.currentIndexChanged.connect(self.refresh_plot)
-        self.log_y = QCheckBox("Logarithmic y axis")
+        self.log_y = QCheckBox("Log Y")
         self.log_y.toggled.connect(self.refresh_plot)
         self.legend = QCheckBox("Show legend")
         self.legend.setChecked(True)
@@ -190,8 +202,7 @@ class HeatCapacityWidget(QWidget):
         self.run_low = QPushButton("Run Low-T Fit")
         button_role(self.run_low, "primary")
         self.run_low.clicked.connect(self._run_low_fit)
-        self.low_result = QLabel("No low-temperature fit.")
-        self.low_result.setWordWrap(True)
+        self.low_result = FitResultTable()
         self.show_low_residual = QCheckBox("Show low-T residuals")
         self.show_low_residual.toggled.connect(self.refresh_plot)
 
@@ -225,8 +236,7 @@ class HeatCapacityWidget(QWidget):
         self.run_de = QPushButton("Run Debye–Einstein Fit")
         button_role(self.run_de, "primary")
         self.run_de.clicked.connect(self._run_debye_fit)
-        self.de_result = QLabel("No Debye–Einstein fit.")
-        self.de_result.setWordWrap(True)
+        self.de_result = FitResultTable()
         self.show_de_residual = QCheckBox("Show Debye–Einstein residuals")
         self.show_de_residual.setChecked(True)
         self.show_de_residual.toggled.connect(self.refresh_plot)
@@ -235,13 +245,13 @@ class HeatCapacityWidget(QWidget):
         self.entropy_max = self._spin(0.001, 1e5, 300)
         self.run_entropy = QPushButton("Integrate ΔCp/T")
         self.run_entropy.clicked.connect(self._run_entropy)
-        self.entropy_result = QLabel("No entropy result.")
-        self.entropy_result.setWordWrap(True)
+        self.entropy_result = FitResultTable()
 
     def _build_layout(self) -> None:
         left = QGroupBox("Heat Capacity Datasets")
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(self.dataset_list)
+        self.plot_stacking = PlotStacking(self.dataset_list, "heat_capacity", self.refresh_plot)
         import_button = QPushButton("Import Heat Capacity DAT")
         import_button.setProperty("primary", True)
         import_button.clicked.connect(self.choose_import_files)
@@ -289,6 +299,9 @@ class HeatCapacityWidget(QWidget):
         low_form.addRow(self.low_weighted)
         low_form.addRow(self.fix_low_gamma)
         low_form.addRow(self.run_low)
+        clear_low = QPushButton("Clear fit result")
+        clear_low.clicked.connect(lambda: self._clear_fit("low_temperature", "low_t_fit"))
+        low_form.addRow(clear_low)
         low_form.addRow(self.show_low_residual)
         de_card = QGroupBox("Debye–Einstein Fit")
         de_form = QFormLayout(de_card)
@@ -319,6 +332,11 @@ class HeatCapacityWidget(QWidget):
             de_form.addRow(widget)
         de_form.addRow("Excluded T ranges", self.excluded_ranges)
         de_form.addRow(self.run_de)
+        clear_de = QPushButton("Clear fit result")
+        clear_de.clicked.connect(lambda: self._clear_fit(
+            "debye_einstein", "debye_einstein_fit", "debye_einstein_residual",
+        ))
+        de_form.addRow(clear_de)
         de_form.addRow(self.show_de_residual)
         entropy_card = QGroupBox("Residual Entropy")
         entropy_form = QFormLayout(entropy_card)
@@ -362,8 +380,9 @@ class HeatCapacityWidget(QWidget):
         canvas = splitter.widget(1)
         if isinstance(canvas, AnalysisCanvas):
             canvas.set_legend(self.legend)
+            add_ppms_log_action(canvas, self.dataset_list, "Heat Capacity")
             canvas.set_plot_mode(self.plot_tabs)
-            canvas.add_plot_settings(display_card)
+            canvas.add_plot_settings(display_card, choices={self.unit: ("µJ/K", "J mol⁻¹ K⁻¹")})
 
     def choose_import_files(self) -> None:
         names, _ = QFileDialog.getOpenFileNames(
@@ -464,7 +483,7 @@ class HeatCapacityWidget(QWidget):
         return selected, segments
 
     def _averaged_arrays(self, dataset: Dataset) -> dict[str, np.ndarray]:
-        if dataset.metadata.get("measurement_branch", {}).get("average_pairs") is False:
+        if dataset.metadata.get("fit_model") or dataset.metadata.get("measurement_branch", {}).get("average_pairs") is False:
             return {key: np.asarray(value, dtype=float) for key, value in dataset.raw_data.items()}
         if dataset.metadata.get("averaging_revision") != 2:
             if "averaged_temperature_k" in dataset.processed_data:
@@ -512,6 +531,7 @@ class HeatCapacityWidget(QWidget):
         from materials_data_studio.ui.branch_controls import branch_context
         branch_context(self, dataset)
         if dataset is None:
+            self._refresh_results(None)
             return
         controls = (
             self.mass,
@@ -710,7 +730,8 @@ class HeatCapacityWidget(QWidget):
 
     def build_plot_spec(self, mode: str | None = None) -> PlotSpec:
         curves: list[CurveSpec] = []
-        mode = mode or ("cp_over_t" if self.plot_tabs.currentIndex() == 1 else "cp_t")
+        mode = mode or str(self.plot_mode.currentData())
+        per_temperature = mode in {"cp_over_t", "cp_over_t_linear"}
         molar = self.unit.currentData() == "molar"
         for dataset in self.dataset_list.datasets():
             if not dataset.visible or dataset.metadata.get("measurement_container"):
@@ -727,8 +748,8 @@ class HeatCapacityWidget(QWidget):
                     cp = values["cp_raw_uj_k"]
                     error = values.get("cp_raw_error_uj_k")
                 sigma = error[indices] if error is not None else None
-                if mode == "cp_over_t":
-                    x = temperature[indices] ** 2
+                if per_temperature:
+                    x = temperature[indices] ** 2 if mode == "cp_over_t" else temperature[indices]
                     y = cp[indices] / temperature[indices]
                     if sigma is not None:
                         with np.errstate(divide="ignore", invalid="ignore"):
@@ -739,12 +760,13 @@ class HeatCapacityWidget(QWidget):
                     CurveSpec(
                         x,
                         y,
-                        f"{dataset.display_name} — {segment.label}",
+                        dataset.display_name if dataset.metadata.get("fit_model") else f"{dataset.display_name} — {segment.label}",
                         dataset.plot_style,
                         error_y=sigma,
+                        stack_group=str(dataset.metadata.get("fit_source", dataset.dataset_id)),
                     )
                 )
-                if molar and mode == "cp_over_t" and "low_t_fit" in dataset.processed_data:
+                if molar and mode == "cp_over_t" and "low_t_fit" in dataset.processed_data and not is_saved_fit(dataset, "low_temperature"):
                     fit = np.asarray(dataset.processed_data["low_t_fit"], dtype=float)[indices]
                     bounds = dataset.analysis_results.get("low_temperature", {}).get("temperature_range_k", (-np.inf, np.inf))
                     fit_mask = (temperature[indices] >= bounds[0]) & (temperature[indices] <= bounds[1]) & np.isfinite(fit)
@@ -755,7 +777,7 @@ class HeatCapacityWidget(QWidget):
                         legend_text=f"{dataset.display_name} low-T fit",
                     )
                     curves.append(CurveSpec(x[fit_mask], fit[fit_mask], style.legend_text, style))
-                if molar and mode == "cp_t" and "debye_einstein_fit" in dataset.processed_data:
+                if molar and mode == "cp_t" and "debye_einstein_fit" in dataset.processed_data and not is_saved_fit(dataset, "debye_einstein"):
                     fit = np.asarray(dataset.processed_data["debye_einstein_fit"], dtype=float)[
                         indices
                     ]
@@ -773,14 +795,14 @@ class HeatCapacityWidget(QWidget):
             "T² (K²)" if mode == "cp_over_t" else "Temperature (K)",
             (
                 "Cp/T (J mol⁻¹ K⁻²)"
-                if molar and mode == "cp_over_t"
+                if molar and per_temperature
                 else "Cp/T (µJ K⁻²)"
-                if mode == "cp_over_t"
+                if per_temperature
                 else "Cp (J mol⁻¹ K⁻¹)"
                 if molar
                 else "Sample heat capacity (µJ K⁻¹)"
             ),
-            curves,
+            self.plot_stacking.apply(curves, logarithmic=self.log_y.isChecked()),
             legend_enabled=self.legend.isChecked(),
             y_log_scale=self.log_y.isChecked(),
             figure_width_cm=self.figure_width.value(),
@@ -790,74 +812,96 @@ class HeatCapacityWidget(QWidget):
         )
 
     def _residual_spec(self) -> PlotSpec:
+        mode = str(self.plot_mode.currentData())
+        x_label = "T² (K²)" if mode == "cp_over_t" else "Temperature (K)"
+        molar = self.unit.currentData() == "molar"
+        y_label = "ΔCp" if mode == "cp_t" else "Δ(Cp/T)"
         dataset = self.dataset_list.current_dataset()
-        if dataset is None:
-            return PlotSpec("Temperature (K)", "Residual")
-        segment, _segments = self._current_segment(dataset)
-        indices = segment.indices
-        temperature = self._data_array(dataset, "temperature_k")
         curves: list[CurveSpec] = []
-        if (
-            self.show_de_residual.isChecked()
-            and "debye_einstein_residual" in dataset.processed_data
-        ):
-            residual = np.asarray(dataset.processed_data["debye_einstein_residual"], dtype=float)
-            curves.append(
-                CurveSpec(
-                    temperature[indices],
-                    residual[indices],
-                    "ΔCp",
-                    dataset.plot_style,
-                )
-            )
-        elif self.show_low_residual.isChecked() and "low_t_fit" in dataset.processed_data:
+        if dataset is None or dataset.metadata.get("fit_model"):
+            return PlotSpec(x_label, y_label, curves, legend_enabled=False)
+        indices = self._current_segment(dataset)[0].indices
+        temperature = self._data_array(dataset, "temperature_k")[indices]
+        debye = dataset.processed_data.get("debye_einstein_residual")
+        low_t = dataset.processed_data.get("low_t_fit")
+
+        def add_residual(values, caption):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                y = values if mode == "cp_t" else values / temperature
+                if not molar:
+                    y = y * self._molar_to_raw_factor(dataset)
+            x = temperature ** 2 if mode == "cp_over_t" else temperature
+            mask = np.isfinite(x) & np.isfinite(y)
+            if mask.any():
+                curves.append(CurveSpec(x[mask], y[mask], caption, dataset.plot_style))
+
+        if self.show_de_residual.isChecked() and debye is not None:
+            add_residual(debye[indices], "Debye–Einstein residual")
+        if self.show_low_residual.isChecked() and low_t is not None:
             cp, _error = self._molar_arrays(dataset)
-            residual = cp / temperature - np.asarray(
-                dataset.processed_data["low_t_fit"], dtype=float
-            )
             bounds = dataset.analysis_results.get("low_temperature", {}).get("temperature_range_k", (-np.inf, np.inf))
-            mask = (temperature[indices] >= bounds[0]) & (temperature[indices] <= bounds[1]) & np.isfinite(residual[indices])
-            curves.append(
-                CurveSpec(
-                    temperature[indices][mask] ** 2,
-                    residual[indices][mask],
-                    "Low-T residual",
-                    dataset.plot_style,
-                )
-            )
-            return PlotSpec("T² (K²)", "Residual Cp/T", curves, legend_enabled=False)
-        return PlotSpec(
-            "Temperature (K)",
-            "ΔCp (J mol⁻¹ K⁻¹)",
-            curves,
-            legend_enabled=False,
-        )
+            difference = cp[indices] - low_t[indices] * temperature
+            difference[(temperature < bounds[0]) | (temperature > bounds[1])] = np.nan
+            add_residual(difference, "Low-T residual")
+        return PlotSpec(x_label, y_label, curves, legend_enabled=False)
+
+    @staticmethod
+    def _molar_to_raw_factor(dataset: Dataset) -> float:
+        return 1000. * float(dataset.metadata["sample_mass_mg"]) / float(dataset.metadata["molar_mass_g_mol"])
 
     def refresh_plot(self) -> None:
-        plot = self.plot_tabs.currentWidget()
-        if plot is self.ct_plot:
-            render_plot(self.ct_plot, self.build_plot_spec("cp_over_t"))
-        else:
-            render_plot(self.cp_plot, self.build_plot_spec("cp_t"))
+        from materials_data_studio.plotting.pyqtgraph_backend import link_residual_plot
+
+        index = self.plot_tabs.currentIndex()
+        plot = (self.cp_plot, self.ct_plot, self.ct_temperature_plot)[index]
+        render_plot(plot, self.build_plot_spec())
         residual = self._residual_spec()
         render_plot(self.residual_widget, residual)
-        if residual.curves and residual.x_label == "Temperature (K)":
-            self.residual_widget.addItem(
-                pg.InfiniteLine(
-                    pos=0,
-                    angle=0,
-                    pen=pg.mkPen("#64748B", style=Qt.PenStyle.DashLine),
-                )
-            )
+        if residual.curves:
+            self.residual_widget.addItem(pg.InfiniteLine(
+                pos=0, angle=0, pen=pg.mkPen("#64748B", style=Qt.PenStyle.DashLine),
+            ))
+            bounds = (self.entropy_min.value(), self.entropy_max.value())
             region = pg.LinearRegionItem(
-                values=(self.entropy_min.value(), self.entropy_max.value()),
-                movable=False,
-                brush=pg.mkBrush(37, 99, 235, 35),
-                pen=pg.mkPen(None),
+                values=tuple(t * t for t in bounds) if index == 1 else bounds,
+                movable=False, brush=pg.mkBrush(37, 99, 235, 35), pen=pg.mkPen(None),
             )
-            self.residual_widget.addItem(region)
+            residual_item = self.residual_widget.getPlotItem()
+            assert residual_item is not None
+            residual_item.addItem(region, ignoreBounds=True)
+            link_residual_plot(plot, self.residual_widget)
         set_residual_available(self.residual_widget, bool(residual.curves))
         self.dataset_list.refresh_diagnostics()
+
+    def _save_heat_fit(self, dataset: Dataset, model: str, caption: str, t, cp) -> None:
+        mask = np.isfinite(t) & np.isfinite(cp)
+        if not mask.any():
+            return
+        t, cp = t[mask], cp[mask]
+        order = np.argsort(t, kind="stable")
+        save_fit_curve(
+            self.state, dataset, model, caption,
+            {"temperature_k": t[order], "field_oe": np.zeros_like(t),
+             "cp_raw_uj_k": cp[order] * self._molar_to_raw_factor(dataset),
+             "cp_raw_error_uj_k": np.full_like(t, np.nan),
+             "source_row_start": np.full_like(t, np.nan), "source_row_stop": np.full_like(t, np.nan)},
+            {key: dataset.metadata.get(key) for key in ("ppms_kind", "sample_mass_mg",
+              "molar_mass_g_mol", "formula", "atoms_per_formula_unit") if key in dataset.metadata},
+        )
+        self.dataset_list.refresh()
+
+    def _clear_fit(self, model: str, *arrays: str) -> None:
+        dataset = self.dataset_list.current_dataset()
+        if dataset is None:
+            return
+        dataset.analysis_results.pop(model, None)
+        for name in arrays:
+            dataset.processed_data.pop(name, None)
+        if model == "debye_einstein":
+            dataset.analysis_results.pop("entropy", None)
+        self.state.modified = True
+        self._refresh_results(dataset)
+        self.refresh_plot()
 
     def refresh(self) -> None:
         self.dataset_list.refresh()
@@ -866,7 +910,7 @@ class HeatCapacityWidget(QWidget):
 
     def _run_low_fit(self) -> None:
         dataset = self.dataset_list.current_dataset()
-        if dataset is None:
+        if dataset is None or dataset.metadata.get("fit_model"):
             return
         try:
             segment, _segments = self._current_segment(dataset)
@@ -895,6 +939,10 @@ class HeatCapacityWidget(QWidget):
                 dataset.processed_data["low_t_fit"] = full
                 stored.update(segment_id=segment.segment_id, branch=segment.direction, fix_gamma_zero=options["fix_gamma_zero"])
                 dataset.analysis_results["low_temperature"] = stored
+                lower, upper = stored["temperature_range_k"]
+                fit_mask = (temperature >= lower) & (temperature <= upper)
+                self._save_heat_fit(dataset, "low_temperature", "Low-T fit",
+                                    temperature[fit_mask], (full * temperature)[fit_mask])
                 reveal_results(self, 0)
                 from materials_data_studio.core.processing import record_operation
                 record_operation(dataset, "low_temperature", {"x": "__heat_temperature", "y": "__heat_cp_molar", "sigma": "__heat_sigma" if weighted else None,
@@ -925,7 +973,7 @@ class HeatCapacityWidget(QWidget):
 
     def _run_debye_fit(self) -> None:
         dataset = self.dataset_list.current_dataset()
-        if dataset is None:
+        if dataset is None or dataset.metadata.get("fit_model"):
             return
         try:
             segment, _segments = self._current_segment(dataset)
@@ -1011,6 +1059,7 @@ class HeatCapacityWidget(QWidget):
             "reduced_chi_squared": result.reduced_chi_squared,
             "converged": result.converged,
             "covariance_warning": result.covariance_warning,
+            "fixed_parameters": list((recipe_options or {}).get("fixed", {})),
             **(
                 context
                 or {
@@ -1020,6 +1069,11 @@ class HeatCapacityWidget(QWidget):
                 }
             ),
         }
+        temperature = self._data_array(dataset, "temperature_k")[indices]
+        info = dataset.analysis_results["debye_einstein"]
+        in_range = (temperature >= info["minimum_k"]) & (temperature <= info["maximum_k"])
+        self._save_heat_fit(dataset, "debye_einstein", "Debye–Einstein fit",
+                            temperature[in_range], result.fitted_values[in_range])
         if recipe_options is not None:
             from materials_data_studio.core.processing import record_operation
             record_operation(dataset, "debye_einstein", recipe_options)
@@ -1052,36 +1106,61 @@ class HeatCapacityWidget(QWidget):
         except Exception as exc:
             show_error(self, "Residual Entropy Error", str(exc))
 
-    def _refresh_results(self, dataset: Dataset) -> None:
-        low = dataset.analysis_results.get("low_temperature")
+    def _refresh_results(self, dataset: Dataset | None) -> None:
+        set_result_summary(self, dataset)
+        results = dataset.analysis_results if dataset else {}
+        low = results.get("low_temperature")
         if isinstance(low, dict):
+            fixed = bool(low.get("fix_gamma_zero"))
+            gamma, gamma_error = low.get("gamma_j_mol_k2"), low.get("gamma_error")
             theta = low.get("debye_temperature_k")
-            self.low_result.setText(
-                f"γ = {float(low['gamma_j_mol_k2']):.6g} ± {float(low.get('gamma_error', float('nan'))):.3g} J mol⁻¹ K⁻² "
-                f"({float(low['gamma_j_mol_k2']) * 1000:.6g} mJ mol⁻¹ K⁻²)\n"
-                f"β = {float(low['beta_j_mol_k4']):.6g} ± {float(low.get('beta_error', float('nan'))):.3g} J mol⁻¹ K⁻⁴\n"
-                f"ΘD = {float(theta):.6g} ± {float(low.get('debye_temperature_error_k') or float('nan')):.3g} K"
-                if theta is not None
-                else "Low-T fit complete; ΘD unavailable because β or atom count is invalid."
-            )
+            rows = [
+                ResultRow("γ", gamma, gamma_error if not fixed else None, "J mol⁻¹ K⁻²", tr("Fixed") if fixed else ""),
+                ResultRow("β", low.get("beta_j_mol_k4"), low.get("beta_error"), "J mol⁻¹ K⁻⁴"),
+                ResultRow("ΘD", theta, low.get("debye_temperature_error_k"), "K",
+                          tr("Derived") if theta is not None else tr("Unavailable")),
+                ResultRow("R²", low.get("r_squared")),
+                ResultRow("Included points", low.get("point_count")),
+            ]
+            if gamma is not None:
+                rows.insert(1, ResultRow("γ", gamma * 1000,
+                                        gamma_error * 1000 if gamma_error is not None and not fixed else None,
+                                        "mJ mol⁻¹ K⁻²", tr("Fixed") if fixed else ""))
+            if temperature_range := low.get("temperature_range_k"):
+                rows.append(ResultRow("Fit range", " – ".join(f"{value:.8g}" for value in temperature_range), unit="K"))
+            self.low_result.set_rows(rows)
         else:
-            self.low_result.setText("No low-temperature fit.")
-        de = dataset.analysis_results.get("debye_einstein")
+            self.low_result.clear()
+        de = results.get("debye_einstein")
         if isinstance(de, dict):
-            params = de.get("parameters", {})
-            self.de_result.setText(
-                "\n".join(f"{name} = {float(value):.6g} ± {float(de.get('standard_errors', {}).get(name, float('nan'))):.3g}" for name, value in params.items())
-                + f"\nR² = {float(de.get('r_squared', float('nan'))):.6g}"
-                + f"\nConverged: {de.get('converged', 'unknown')}\n{de.get('covariance_warning', '')}"
-            )
+            fixed_parameters = de.get("fixed_parameters", [])
+            errors = de.get("standard_errors", {})
+            labels = {"gamma": "γ", "theta_d": "ΘD", "theta_e1": "ΘE₁", "theta_e2": "ΘE₂",
+                      "weight_d": "wD", "weight_e1": "wE₁", "weight_e2": "wE₂"}
+            units = {"gamma": "J mol⁻¹ K⁻²", "theta_d": "K", "theta_e1": "K", "theta_e2": "K"}
+            rows = [
+                ResultRow(labels.get(str(name), str(name)), value, errors.get(name) if name not in fixed_parameters else None,
+                          units.get(name, ""), tr("Fixed") if name in fixed_parameters else "")
+                for name, value in de.get("parameters", {}).items()
+            ]
+            converged = de.get("converged")
+            rows.extend((
+                ResultRow("R²", de.get("r_squared")),
+                ResultRow("Reduced χ²", de.get("reduced_chi_squared")),
+                ResultRow("Minimum temperature", de.get("minimum_k"), unit="K"),
+                ResultRow("Maximum temperature", de.get("maximum_k"), unit="K"),
+                ResultRow("Convergence", None, state=tr("Converged" if converged else "Not converged") if converged is not None else ""),
+            ))
+            if warning := de.get("covariance_warning"):
+                rows.append(ResultRow("Covariance", tr(warning)))
+            self.de_result.set_rows(rows)
         else:
-            self.de_result.setText("No Debye–Einstein fit.")
-        entropy = dataset.analysis_results.get("entropy")
-        self.entropy_result.setText(
-            f"ΔS = {float(entropy['value_j_mol_k']):.8g} J mol⁻¹ K⁻¹"
-            if isinstance(entropy, dict)
-            else "No entropy result."
-        )
+            self.de_result.clear()
+        entropy = results.get("entropy")
+        if isinstance(entropy, dict):
+            self.entropy_result.set_rows((ResultRow("ΔS", entropy.get("value_j_mol_k"), unit="J mol⁻¹ K⁻¹"),))
+        else:
+            self.entropy_result.clear()
 
     def export_data(self) -> None:
         dataset = self.dataset_list.current_dataset()
@@ -1165,6 +1244,7 @@ class HeatCapacityWidget(QWidget):
             "figure_dpi": self.figure_dpi.value(),
             "transparent": self.transparent.isChecked(),
             "splitter_sizes": self.splitter.session_sizes(),
+            "stacking": self.plot_stacking.serialize(),
         }
 
     def restore_state(self, state: dict[str, Any]) -> None:
@@ -1183,18 +1263,20 @@ class HeatCapacityWidget(QWidget):
         tab_index = int(
             state.get(
                 "plot_tab",
-                1 if state.get("plot_mode") == "cp_over_t" else 0,
+                {"cp_over_t": 1, "cp_over_t_linear": 2}.get(str(state.get("plot_mode")), 0),
             )
         )
-        self.plot_tabs.setCurrentIndex(max(0, min(tab_index, 1)))
+        self.plot_tabs.setCurrentIndex(max(0, min(tab_index, self.plot_tabs.count() - 1)))
         self.figure_width.setValue(float(state.get("figure_width", 16)))
         self.figure_height.setValue(float(state.get("figure_height", 11)))
         self.figure_dpi.setValue(int(state.get("figure_dpi", 300)))
         self.transparent.setChecked(bool(state.get("transparent", False)))
+        self.plot_stacking.restore(state.get("stacking", {}))
         self.splitter.restore_session_sizes(state.get("splitter_sizes"))
         self.refresh()
 
     def apply_theme(self, theme: str) -> None:
         apply_plot_theme(self.cp_plot, theme)
         apply_plot_theme(self.ct_plot, theme)
+        apply_plot_theme(self.ct_temperature_plot, theme)
         apply_plot_theme(self.residual_widget, theme)

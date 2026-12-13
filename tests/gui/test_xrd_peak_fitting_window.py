@@ -224,8 +224,12 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
     window.background_button.click()
     qtbot.waitUntil(lambda: not window._background_busy, timeout=15000)
     assert window.steps.isTabEnabled(1) and window.steps.currentIndex() == 1
+    assert window.splitter.widget(0) is window.steps
+    assert window.reset_button.x() < window.save_button.x() < window.figure_button.x()
+    assert window.serialize_state()["splitter_sizes"] == window.splitter.sizes()[::-1]
     assert window._dataset().metadata["background_enabled"]
     assert np.array_equal(window._dataset().array("intensity"), original_raw)
+    dataset_ids = [dataset.dataset_id for dataset in state.datasets]
     pool = CapturingPool()
     monkeypatch.setattr(
         fitting_module.QThreadPool,
@@ -246,6 +250,8 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
     )
     pool.started[0].run()
     assert window._result is not None
+    assert window._result.statistics.success
+    assert [dataset.dataset_id for dataset in state.datasets] == dataset_ids
     assert window.run_button.isEnabled()
     assert window.run_button.text() == "Run Fit"
     assert window.run_button.property("buttonRole") == "primary"
@@ -269,6 +275,7 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
     assert len(pool.started) == 2
     pool.started[1].run()
     assert window._result is not None
+    assert [dataset.dataset_id for dataset in state.datasets] == dataset_ids
     window.undo_fit_button.click()
     assert window._result is None
     assert float(window.parameter_table.item(zero_row, 2).text()) == pytest.approx(
@@ -391,3 +398,35 @@ def test_peak_fitting_button_explains_missing_phase(qtbot) -> None:  # type: ign
     qtbot.addWidget(widget)
     assert not widget.open_peak_fitting_button.isEnabled()
     assert "simulated CIF phase" in widget.peak_fitting_availability.text()
+
+
+
+def test_peak_fit_plot_header_and_narrow_settings(qtbot):
+    from PySide6.QtWidgets import QScrollArea
+
+    from materials_data_studio.modules.xrd.peak_fitting.fitting_window import XrdPeakFittingWindow
+
+    window = XrdPeakFittingWindow(_state(), apply_callback=lambda *args: None)
+    qtbot.addWidget(window)
+    window.show()
+    window.splitter.setSizes([1, 1000])
+    for index in (0, 1):
+        window.steps.setTabEnabled(index, True)
+        window.steps.setCurrentIndex(index)
+        qtbot.wait(10)
+        page = window.steps.widget(index)
+        scroll = page if isinstance(page, QScrollArea) else page.findChild(QScrollArea)
+        assert scroll is not None
+        assert scroll.horizontalScrollBar().maximum() == 0, f"Step {index + 1} settings require horizontal scrolling"
+    before = tuple(window.main_plot.getPlotItem().items)
+    legend = window.plot_header.legend_action
+    legend.trigger()
+    assert not window.main_plot.getPlotItem().legend.isVisible()
+    assert tuple(window.main_plot.getPlotItem().items) == before
+    legend.trigger()
+    assert window.main_plot.getPlotItem().legend.isVisible()
+    focus = window.plot_header.focus_action
+    focus.trigger()
+    assert window.steps.isHidden()
+    focus.trigger()
+    assert not window.steps.isHidden()

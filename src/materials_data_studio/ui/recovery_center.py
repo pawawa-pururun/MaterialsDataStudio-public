@@ -25,6 +25,7 @@ from materials_data_studio.core.recovery import (
     recovery_directory,
 )
 from materials_data_studio.tools.graph_document import load_graph_document
+from materials_data_studio.ui.action_layout import button_role
 from materials_data_studio.ui.tasks import blocking_task
 
 
@@ -59,15 +60,24 @@ class RecoveryCenter(QDialog):
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         layout.addWidget(self.table, 1)
         row = QHBoxLayout()
-        for text, callback in (("Refresh", self.refresh), ("Recover selected", self.recover), ("Delete selected…", self.delete)):
-            button = QPushButton(text)
-            button.clicked.connect(callback)
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self.refresh)
+        refresh.setAutoDefault(False)
+        recover = QPushButton("Recover selected")
+        recover.clicked.connect(self.recover)
+        button_role(recover, "primary")
+        recover.setDefault(True)
+        delete = QPushButton("Delete selected…")
+        delete.clicked.connect(self.delete)
+        button_role(delete, "stop")
+        for button in (refresh, recover, delete):
             row.addWidget(button)
         layout.addLayout(row)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.close)
         layout.addWidget(buttons)
         self.refresh()
+        recover.setFocus()
 
     def refresh(self):
         self.entries = [("Session", entry.path) for entry in find_recovery_candidates()] + [("Graph", path) for path in find_graph_recovery_paths()]

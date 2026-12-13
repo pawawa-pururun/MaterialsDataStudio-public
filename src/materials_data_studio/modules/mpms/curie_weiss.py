@@ -147,4 +147,6 @@ def fit_curie_weiss(
         t_min=float(np.min(temperature)),
         t_max=float(np.max(temperature)),
         branch=branch,
+        c_fixed=fix_c,
+        chi0_fixed=fix_chi0,
     )

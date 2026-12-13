@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, cast
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QInputDialog,
@@ -121,7 +121,7 @@ class MeasurementTree(QWidget):
     def _sync_styles(self) -> None:
         for dataset in self.datasets():
             definition = dataset.metadata.get("measurement_branch", {})
-            bridge = definition.get("bridge")
+            bridge = dataset.metadata.get("fit_bridge", definition.get("bridge"))
             if bridge is not None:
                 setting = dataset.metadata.get("bridge_settings", {}).get(str(bridge), {})
                 setting["style"] = dataset.plot_style.to_dict()
@@ -256,6 +256,7 @@ class MeasurementTree(QWidget):
         ]
 
     def refresh(self) -> None:
+        selected_items = self.list_widget.selectedItems()
         selected = self.current_dataset()
         selection_key = f"measurement_selection/{self.module_filter.value}/{self.kind or ''}"
         selected_id = (
@@ -341,8 +342,16 @@ class MeasurementTree(QWidget):
             )
         if target is None and self.list_widget.topLevelItemCount():
             target = self.list_widget.topLevelItem(0)
+        # Taking and reinserting items can move Qt's current selection to a
+        # different row. Restore the selection explicitly before a later action.
+        self.list_widget.clearSelection()
         if target is not None:
-            self.list_widget.setCurrentItem(target)
+            self.list_widget.setCurrentItem(target, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+        selection = [item for item in selected_items if item.treeWidget() is self.list_widget]
+        if not selection and target is not None:
+            selection = [target]
+        for item in selection:
+            item.setSelected(True)
         self.list_widget.blockSignals(blocked)
         self._updating = False
         self._filter()

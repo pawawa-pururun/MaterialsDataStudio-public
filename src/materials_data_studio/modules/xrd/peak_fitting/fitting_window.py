@@ -10,8 +10,10 @@ from typing import Any, cast
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, QThreadPool, QTimer
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -99,6 +101,7 @@ from materials_data_studio.ui.action_layout import (
     set_feedback,
     set_result_table_density,
 )
+from materials_data_studio.ui.analysis_ranges import parse_excluded_ranges
 from materials_data_studio.ui.dialogs import show_error
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.localization import tr
@@ -161,6 +164,18 @@ class ApplyPeakFitDialog(QDialog):
         return {
             name for name, checkbox in self.options.items() if checkbox.isChecked()
         }
+
+
+class FitSettingsScrollArea(QScrollArea):
+    """Reserve enough width for the form and its vertical scrollbar."""
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        content = self.widget()
+        if content is not None:
+            width = content.minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width()
+            hint.setWidth(max(hint.width(), width + 2 * self.frameWidth()))
+        return hint
 
 
 class XrdPeakFittingWindow(QMainWindow):
@@ -229,6 +244,7 @@ class XrdPeakFittingWindow(QMainWindow):
             if dataset.module_type is ModuleType.XRD
             and not dataset.metadata.get("is_simulated_phase")
             and not dataset.metadata.get("phase_annotation")
+            and not dataset.metadata.get("fit_model")
             and str(dataset.metadata.get("source_axis", "two_theta"))
             == AxisType.TWO_THETA.value
         ]
@@ -269,7 +285,7 @@ class XrdPeakFittingWindow(QMainWindow):
         self.phase_combo = QComboBox()
         self.dataset_combo.currentIndexChanged.connect(self._dataset_changed)
         self.phase_combo.currentIndexChanged.connect(self._phase_changed)
-        self.phase_enabled = QCheckBox("Enable selected phase")
+        self.phase_enabled = QCheckBox("Use phase")
         self.phase_enabled.setChecked(True)
         self.fit_min = self._spin(-1.0e9, 1.0e9, 1.0)
         self.fit_max = self._spin(-1.0e9, 1.0e9, 90.0)
@@ -403,10 +419,10 @@ class XrdPeakFittingWindow(QMainWindow):
             "Le Bail cycle progress and parameter changes appear here."
         )
 
-        self.main_plot = create_plot_widget(cursor=False)
+        self.main_plot = create_plot_widget(analysis_legend=True)
         self.residual_plot = create_plot_widget(cursor=False)
+        self.residual_plot.setMinimumHeight(168)
         self.residual_plot.setMaximumHeight(280)
-        self.residual_plot.setXLink(self.main_plot)
         self.reflection_hover = pg.TextItem(anchor=(0.5, 1.15))
         self.reflection_hover.setZValue(1000)
         self.reflection_hover.hide()
@@ -428,43 +444,39 @@ class XrdPeakFittingWindow(QMainWindow):
         menu.deleteLater()
 
     def _build_layout(self) -> None:
-        from materials_data_studio.ui.analysis_canvas import ResultsDrawer
+        from materials_data_studio.ui.analysis_canvas import DiffractionPlotHeader, ResultsDrawer
         from materials_data_studio.ui.panels import compact_forms
         toolbar = QWidget()
-        toolbar.setProperty("panelSurface", True)
+        toolbar.setProperty("sidebarPanel", True)
+        toolbar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         toolbar_layout = QHBoxLayout(toolbar)
         toolbar_layout.setContentsMargins(6, 4, 6, 4)
         for button in (self.undo_fit_button, self.reset_button, self.save_button, self.figure_button):
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        left_buttons: list[QWidget] = [self.undo_fit_button, self.reset_button]
+        left_buttons: list[QWidget] = [self.undo_fit_button, self.reset_button, self.save_button, self.figure_button]
         if self.sequence_template is not None:
             template = QPushButton("Use as Sequential Template…")
             template.clicked.connect(self._send_sequence_template)
             left_buttons.append(template)
         left_actions = ActionBar([left_buttons])
-        right_actions = ActionBar([[self.save_button, self.figure_button]])
         toolbar_layout.addWidget(left_actions)
         toolbar_layout.addStretch()
         self.progress_bar.setMaximumWidth(144)
         toolbar_layout.addWidget(self.progress_bar)
         toolbar_layout.addWidget(self.run_button)
-        toolbar_layout.addWidget(right_actions)
 
         panel = QWidget()
         panel.setProperty("sidebarPanel", True)
         panel_layout = QVBoxLayout(panel)
         selection = QGroupBox("Fit Workspace")
         selection.setProperty("flatSection", True)
-        selection.setProperty("flatSection", True)
+        selection.setProperty("sidebarPanel", True)
         selection_form = QFormLayout(selection)
         selection_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         selection_form.addRow("CIF phase", self.phase_combo)
         selection_form.addRow(self.phase_enabled)
-        range_row = QHBoxLayout()
-        range_row.addWidget(self.fit_min)
-        range_row.addWidget(QLabel("to"))
-        range_row.addWidget(self.fit_max)
-        selection_form.addRow("Fit range (2θ deg)", range_row)
+        selection_form.addRow("2θ minimum (deg)", self.fit_min)
+        selection_form.addRow("2θ maximum (deg)", self.fit_max)
         selection_form.addRow(self.full_range)
         selection_form.addRow("Excluded ranges", self.exclusions)
         selection_form.addRow("Background", self.background_mode)
@@ -478,19 +490,21 @@ class XrdPeakFittingWindow(QMainWindow):
         panel_layout.addWidget(selection)
         panel_layout.addStretch()
 
-        panel_scroll = QScrollArea()
+        panel_scroll = FitSettingsScrollArea()
         panel_scroll.setWidgetResizable(True)
         panel_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         panel_scroll.setWidget(panel)
         compact_forms(panel)
         selection_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
-        self.phase_combo.setMinimumContentsLength(12)
+        self.phase_combo.setMinimumContentsLength(8)
         self.phase_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         fit_page = QWidget()
         fit_layout = QVBoxLayout(fit_page)
         fit_layout.addWidget(panel_scroll, 1)
         fit_layout.addWidget(self.apply_button)
+        fit_layout.setContentsMargins(3, 3, 3, 3)
         plots = QSplitter(Qt.Orientation.Vertical)
+        plots.setProperty("diffractionResults", True)
         plot_card = QWidget()
         plot_card.setProperty("panelSurface", True)
         plots_layout = QVBoxLayout(plot_card)
@@ -507,13 +521,21 @@ class XrdPeakFittingWindow(QMainWindow):
         log_layout.addWidget(self.status, 1)
         log_layout.addWidget(self.progress_details, 1)
         results.addTab(log, "Fit log")
-        plots.addWidget(plot_card)
+        chart = QWidget()
+        chart_layout = QVBoxLayout(chart)
+        chart_layout.setContentsMargins(0, 0, 0, 0)
+        chart_layout.setSpacing(0)
+        focus = QAction("Focus plot", self)
+        focus.setCheckable(True)
+        self.plot_header = DiffractionPlotHeader(self.main_plot, focus)
+        chart_layout.addWidget(self.plot_header)
+        chart_layout.addWidget(plot_card, 1)
+        plots.addWidget(chart)
         self.results_drawer = ResultsDrawer(results, plots)
         self._results_drawer_chosen = False
         self.results_drawer.toggle.clicked.connect(self._remember_results_drawer)
         plots.addWidget(self.results_drawer)
         plots.setStretchFactor(0, 1)
-        plots.setSizes([500, 280])
         plots.setChildrenCollapsible(False)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.steps = QTabWidget()
@@ -522,7 +544,9 @@ class XrdPeakFittingWindow(QMainWindow):
         background_page = QWidget()
         background_layout = QFormLayout(background_page)
         background_layout.addRow("Experimental dataset", self.dataset_combo)
-        background_layout.addRow(QLabel("Apply arPLS background before configuring the fit. Raw data are retained."))
+        instructions = QLabel("Apply arPLS background before configuring the fit. Raw data are retained.")
+        instructions.setWordWrap(True)
+        background_layout.addRow(instructions)
         self.arpls_smoothness = self._spin(1, 1e12, 1e5, 0)
         self.arpls_ratio = self._spin(.000001, .99, .01, 6)
         self.arpls_iterations = QSpinBox()
@@ -531,15 +555,33 @@ class XrdPeakFittingWindow(QMainWindow):
         background_layout.addRow("Smoothness λ", self.arpls_smoothness)
         background_layout.addRow("Convergence ratio", self.arpls_ratio)
         background_layout.addRow("Maximum iterations", self.arpls_iterations)
-        self.background_button = QPushButton("Apply arPLS Background")
+        self.background_button = QPushButton("Apply arPLS")
         self.background_button.setProperty("primary", True)
         self.background_button.clicked.connect(self._apply_arpls)
         background_layout.addRow(self.background_button)
         self.background_status = QLabel("Step 1: apply arPLS background before opening Step 2.")
         self.background_status.setWordWrap(True)
         background_layout.addRow(self.background_status)
-        self.steps.addTab(background_page, "Step 1 · arPLS Background")
-        self.steps.addTab(fit_page, "Step 2 · Fit settings")
+        compact_forms(background_page)
+        background_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        background_layout.setContentsMargins(8, 8, 8, 8)
+        background_page.setProperty("sidebarPanel", True)
+        background_scroll = FitSettingsScrollArea()
+        background_scroll.setProperty("sidebarPanel", True)
+        background_scroll.setWidgetResizable(True)
+        background_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        background_scroll.setWidget(background_page)
+        # Let fields use the form width even when a long dataset name or a
+        # spin box's maximum value makes its preferred width unusually large.
+        for form in (background_page, panel):
+            for kind in (QComboBox, QAbstractSpinBox, QLineEdit):
+                for field in form.findChildren(kind):
+                    field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.steps.setUsesScrollButtons(True)
+        self.steps.addTab(background_scroll, "1 · Background")
+        self.steps.setTabToolTip(0, "Step 1 · arPLS Background")
+        self.steps.addTab(fit_page, "2 · Fit")
+        self.steps.setTabToolTip(1, "Step 2 · Fit settings")
         self.steps.setTabEnabled(1, False)
         def show_step(index: int) -> None:
             self.run_button.setVisible(index == 1)
@@ -551,10 +593,11 @@ class XrdPeakFittingWindow(QMainWindow):
 
         self.steps.currentChanged.connect(show_step)
         show_step(self.steps.currentIndex())
-        splitter.addWidget(plots)
         splitter.addWidget(self.steps)
-        splitter.setSizes([920, 320])
-        splitter.setStretchFactor(0, 1)
+        focus.toggled.connect(self.steps.setHidden)
+        splitter.addWidget(plots)
+        splitter.setSizes([320, 920])
+        splitter.setStretchFactor(1, 1)
         splitter.setChildrenCollapsible(False)
         self.splitter = splitter
 
@@ -780,21 +823,7 @@ class XrdPeakFittingWindow(QMainWindow):
             self._refresh_plots()
 
     def _excluded_ranges(self) -> tuple[tuple[float, float], ...]:
-        text = self.exclusions.text().strip()
-        if not text:
-            return ()
-        ranges = []
-        for part in text.split(","):
-            pieces = [value.strip() for value in part.split("-")]
-            if len(pieces) != 2:
-                raise ValueError(
-                    "Excluded ranges must use comma-separated minimum-maximum pairs."
-                )
-            lower, upper = (float(value) for value in pieces)
-            if lower >= upper:
-                raise ValueError("Excluded range minimum must be smaller than maximum.")
-            ranges.append((lower, upper))
-        return tuple(ranges)
+        return parse_excluded_ranges(self.exclusions.text())
 
     def _initial_parameters(self) -> dict[str, FitParameter]:
         dataset, phase = self._dataset(), self._phase()
@@ -1368,11 +1397,9 @@ class XrdPeakFittingWindow(QMainWindow):
             main_item.setLabel("bottom", "")
             main_item.getAxis("bottom").setStyle(showValues=False)
             main_item.getAxis("bottom").setHeight(12)
-            for side in ("left", "right"):
-                primary_axis, residual_axis = main_item.getAxis(side), residual_item.getAxis(side)
-                width = max(68 if side == "left" else 16, primary_axis.width(), residual_axis.width())
-                primary_axis.setWidth(width)
-                residual_axis.setWidth(width)
+        from materials_data_studio.plotting.pyqtgraph_backend import link_residual_plot
+
+        link_residual_plot(self.main_plot, self.residual_plot)
         self.residual_plot.setToolTip(tr("Residual = observed − calculated intensity"))
         self.residual_plot.addItem(
             pg.InfiniteLine(
@@ -1788,7 +1815,7 @@ class XrdPeakFittingWindow(QMainWindow):
             "background_order": 0,
             "weighting": self.weighting.currentData(),
             "loss": self.loss.currentData(),
-            "splitter_sizes": self.splitter.sizes(),
+            "splitter_sizes": self.splitter.sizes()[::-1],  # Plot width, step width in saved sessions.
             "last_result": (
                 result_to_state(self._result) if self._result is not None else None
             ),
@@ -1846,7 +1873,7 @@ class XrdPeakFittingWindow(QMainWindow):
             self._rebuild_parameters(stored_parameters)
             sizes = state.get("splitter_sizes")
             if isinstance(sizes, list):
-                self.splitter.setSizes([int(value) for value in sizes])
+                self.splitter.setSizes([int(value) for value in reversed(sizes)])
             stored_result = state.get("last_result")
             if isinstance(stored_result, dict):
                 self._result = result_from_state(stored_result)

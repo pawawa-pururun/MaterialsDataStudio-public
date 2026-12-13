@@ -26,6 +26,7 @@ class CurveSpec:
     label_angle: float = 90.
     # Source uncertainty in the displayed units, available to graph transfer.
     error_y: NDArray[np.float64] | None = None
+    stack_group: str = ""
 
     def __post_init__(self) -> None:
         self.x = np.asarray(self.x, dtype=float)

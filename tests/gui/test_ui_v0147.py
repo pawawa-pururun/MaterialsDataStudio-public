@@ -46,12 +46,14 @@ def test_transport_fit_and_residual_use_saved_physical_bounds(qtbot, model):
     before = child.processed_data[f"bridge_{bridge}_{model}_fit"].copy()
     widget.fit_min.setValue(float(np.min(t)))  # Unrun control edits must not alter fitted extent.
     widget.fit_max.setValue(float(np.max(t)))
-    fit = next(curve for curve in widget.build_plot_spec().curves if curve.label.endswith("fit"))
+    snapshot = next(dataset for dataset in state.datasets if dataset.metadata.get("fit_model") == f"bridge_{bridge}_{model}_fit")
+    fit = next(curve for curve in widget.build_plot_spec().curves if curve.label == snapshot.display_name)
     selected = (t >= result["minimum_k"]) & (t <= result["maximum_k"])
     expected_x, *_ = widget._transform(t[selected], np.ones(selected.sum()))
-    np.testing.assert_allclose(fit.x, expected_x)
-    residual = widget.residual_widget._materials_plot_spec.curves[0]
-    assert np.min(residual.x) >= lower and np.max(residual.x) <= upper
+    np.testing.assert_allclose(np.sort(fit.x), np.sort(expected_x))
+    residual_spec = widget.residual_widget._materials_plot_spec
+    assert residual_spec.x_label == widget.build_plot_spec().x_label
+    np.testing.assert_allclose(residual_spec.curves[0].x, expected_x)
     np.testing.assert_array_equal(child.processed_data[f"bridge_{bridge}_{model}_fit"], before)
 
 

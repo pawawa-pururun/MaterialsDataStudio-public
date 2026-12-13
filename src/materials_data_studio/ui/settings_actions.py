@@ -78,6 +78,7 @@ class ExecutionFooter(QWidget):
         actions.addWidget(self.execute)
         for clear in self.clear_actions.values():
             clear.hide()
+            clear.setMinimumHeight(self.execute.sizeHint().height())
             actions.addWidget(clear)
         layout.addLayout(actions)
         self.result = QLabel()

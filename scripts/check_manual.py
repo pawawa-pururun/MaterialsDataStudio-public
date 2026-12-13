@@ -176,7 +176,7 @@ def main() -> None:
                         "Apply properties", "Convert Igor / IPF", "Analyze / Convert",
                         "Entry routine", "Insert into Python (not run)")
         is_graph = manual.name.startswith("graph_viewer_")
-        labels = (*graph_labels, "Graph Viewer Manual", "Python / mds Help", "Load General Text") if is_graph else tuple(label for label in required_labels if label not in graph_labels and label != "Open experiment / graph (.pxp / .mdsg / .h5xp)")
+        labels = (*graph_labels, "Graph Editor Manual", "Python / mds Help", "Load General Text") if is_graph else tuple(label for label in required_labels if label not in graph_labels and label != "Open experiment / graph (.pxp / .mdsg / .h5xp)")
         for label in labels:
             if label not in manual_text:
                 errors.append(
