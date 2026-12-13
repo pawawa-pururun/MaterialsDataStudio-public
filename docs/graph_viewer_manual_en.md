@@ -218,6 +218,8 @@ Density normalization includes finite observations outside explicit bins, so a t
 
 ### Turn your own figure into a template
 
+On macOS, choose **Figure Templates > Save Figure as Template…** in the SwiftUI inspector. Import new data into the document, select the saved name from the same menu, check the wave assignments and click **Create Graph**. The steps below apply to Windows and Linux.
+
 1. Design any graph or layout in Graph Editor. Select it and choose **Graph > Save Figure as Template…**. Give it a name. You can use a design outside the built-in list.
 2. Choose **Graph > Create Graph from Template…** and select the name under **My templates**. Add files or select document waves. Assign each shared wave once, even across panels. Import matrices and text into the document first.
 3. Check the suggested columns, units and row ranges. Use **Save template…** to remember the assignments. **Create Graph** adds a new figure and preserves the original. To update the design, edit the figure and repeat step 1 under the same name.

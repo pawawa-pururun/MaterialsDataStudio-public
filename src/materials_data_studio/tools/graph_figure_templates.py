@@ -7,9 +7,9 @@ from dataclasses import replace
 from threading import Event
 
 import numpy as np
-from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from materials_data_studio.core.settings import create_settings
+from materials_data_studio.plotting.igor_names import unique_igor_name
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_templates import Binding, LoadedTable, Slot
 from materials_data_studio.tools.graph_waves import (
@@ -21,7 +21,6 @@ from materials_data_studio.tools.graph_waves import (
 )
 from materials_data_studio.tools.pxp_model import PxpGraph
 from materials_data_studio.tools.pxp_snapshot import decode_document, encode_document
-from materials_data_studio.ui.localization import tr
 
 PRESETS = "graph/inputTemplatesV1"
 
@@ -57,7 +56,7 @@ def capture_figure(document: EditableGraphDocument, graph: PxpGraph) -> dict:
                 continue
             wave = source.wave(ref)
             if wave is None:
-                raise ValueError(f"{tr('Missing wave')}: {ref}")
+                raise ValueError(f"Missing wave: {ref}")
             inputs[wave.igor_path] = dict(name=wave.name, unit=wave.data_units, ndim=len(wave.shape),
                                           text=np.dtype(wave.dtype).kind in "SU",
                                           scaling=wave.dimension_scaling, units=wave.dimension_units)
@@ -77,6 +76,10 @@ def figure_slots(figure: dict) -> tuple[Slot, ...]:
 
 
 def save_figure(window) -> None:
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    from materials_data_studio.ui.localization import tr
+
     if not window.confirm_property_edits():
         return
     graph = window.graph()
@@ -108,7 +111,6 @@ def save_figure(window) -> None:
 
 def create_figure(document: EditableGraphDocument, figure: dict, bindings: dict[str, Binding],
                   stop: Event) -> tuple[str, GraphState]:
-    from materials_data_studio.tools.graph_trace_dialogs import unique_name
 
     snapshot = decode_document(figure["metadata"], b"", wave_headers={})
     target = document.render_source()
@@ -126,7 +128,7 @@ def create_figure(document: EditableGraphDocument, figure: dict, bindings: dict[
         dimension = 1 if isinstance(source, LoadedTable) else len(source.shape)
         text = not isinstance(source, LoadedTable) and np.dtype(source.dtype).kind in "SU"
         if dimension != spec["ndim"] or text != spec["text"]:
-            raise ValueError(f"{path}: {tr('Choose a wave of the indicated dimension and type.')}")
+            raise ValueError(f"{path}: Choose a wave of the indicated dimension and type.")
         if isinstance(source, LoadedTable):
             data, _ = binding.read(spec["name"], allow_gaps=True, cancelled=stop)
             wave = replace(make_wave(path, data), dimension_scaling=tuple(map(tuple, spec["scaling"])),
@@ -137,7 +139,7 @@ def create_figure(document: EditableGraphDocument, figure: dict, bindings: dict[
             if binding.rows:
                 start, end = binding.rows
                 if end > source.shape[0]:
-                    raise ValueError(f"{path}: {tr('Invalid row range')}")
+                    raise ValueError(f"{path}: Invalid row range")
                 wave = make_wave(path, source.data[start:end], wave)
                 if source.dimension_scaling:
                     offset, delta = source.dimension_scaling[0]
@@ -150,12 +152,10 @@ def create_figure(document: EditableGraphDocument, figure: dict, bindings: dict[
     working = empty_document()
     working.current = GraphState(snapshot.graphs, figure["layout"], tuple(waves))
     moved = relocate_waves(working, renames)
-    used = [g.name for g in target.graphs] + list(target.tables)
+    used = {g.name.casefold() for g in target.graphs} | {name.casefold() for name in target.tables}
     names = {}
     for graph in moved.graphs:
-        name = unique_name(graph.name, used)
-        names[graph.name] = name
-        used.append(name)
+        names[graph.name] = unique_igor_name(graph.name, used, fallback="Graph")
     after = document.current.clone()
     after.waves = (*target.waves, *(moved.waves or ()))
     for graph in moved.graphs:
@@ -166,7 +166,7 @@ def create_figure(document: EditableGraphDocument, figure: dict, bindings: dict[
             old = working.render_source()
             values, labels = (old.wave(ref) for ref in ticks)
             if values is None or labels is None:
-                raise ValueError(tr("Missing wave"))
+                raise ValueError("Missing wave")
             updated = (renames[values.igor_path], renames[labels.igor_path])
             style = replace(style, axis_defaults=replace(style.axis_defaults, user_ticks=updated))
         after.graphs += (replace(graph, name=name, host=names.get(graph.host, ""), layout_items=items, style=style),)

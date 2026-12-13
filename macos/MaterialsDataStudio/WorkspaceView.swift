@@ -540,6 +540,7 @@ struct WorkspaceView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else if isGraph {
+                    FigureTemplateControls(model: model)
                     if state.selected?.isEmpty == false {
                         GraphEditingControls(model: model).id(state.selected)
                     }

@@ -585,3 +585,25 @@ def test_native_dataset_actions_use_shared_order_and_colors(tmp_path, monkeypatc
     workspace.dispatch({"command": "palette", "name": "Viridis"})
     assert workspace.analysis is not None
     assert [d.plot_style.color for d in workspace.analysis.state.datasets] == ["#440154", "#fde725"]
+
+
+def test_native_custom_figure_template(tmp_path, monkeypatch):
+    from materials_data_studio.tools.graph_waves import empty_document, make_wave, put_waves
+    from materials_data_studio.tools.pxp_model import PxpGraph, PxpTrace
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    doc = empty_document()
+    doc.current = put_waves(doc, [make_wave("old", [1, 2]), make_wave("new", [3, 4, 5])])
+    doc.current.graphs = (PxpGraph("Example", (PxpTrace("signal", "old", line_width=3),)),)
+    workspace = Workspace()
+    workspace.open_graph_document(doc)
+    request = {"command": "graph_template_save", "name": "Comparison"}
+    saved = workspace.dispatch(request)
+    assert saved["graphTemplates"][0]["inputs"][0]["id"] == "root:old"
+    applied = workspace.dispatch(dict(request, command="graph_template_apply", bindings={"root:old": "root:new"}))
+    trace = doc.graph(applied["selected"]).traces[0]
+    assert trace.line_width == 3 and applied["selected"] != "Example"
+    np.testing.assert_array_equal(doc.render_source().wave(trace.y_wave).data, [3, 4, 5])
+    workspace.dispatch({"command": "undo"})
+    assert len(doc.current.graphs) == 1
+    assert not workspace.dispatch(dict(request, command="graph_template_delete"))["graphTemplates"]

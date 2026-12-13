@@ -695,6 +695,65 @@ class Workspace:
                 workbench["preview"] = render_preview(build_figure(spec))
         return {**self.snapshot(include_preview=False), "workbench": workbench}
 
+    def graph_template(self, request: dict[str, Any]) -> None:
+        from threading import Event
+
+        from materials_data_studio.tools.graph_figure_templates import (
+            PRESETS,
+            capture_figure,
+            create_figure,
+        )
+        from materials_data_studio.tools.graph_templates import Binding, InputColumn
+
+        assert self.editor is not None
+        doc = self.editor.document
+        settings = create_settings()
+        saved = json.loads(str(settings.value(PRESETS, "{}")))
+        name = request["name"].strip()
+        if not name:
+            raise ValueError("Enter a template name.")
+        action = request["command"]
+        if action == "graph_template_save":
+            if not self.selection:
+                raise ValueError("Select a graph first.")
+            if name in saved and not request.get("overwrite"):
+                raise ValueError("This template already exists.")
+            saved[name] = {"figure": capture_figure(doc, doc.graph(self.selection)), "fields": {}}
+        elif name not in saved:
+            raise ValueError("Template no longer available.")
+        elif action == "graph_template_delete":
+            del saved[name]
+        else:
+            figure = saved[name]["figure"]
+            source = doc.render_source()
+            bindings = {}
+            for key, spec in figure["inputs"].items():
+                wave = source.wave(request["bindings"].get(key, ""))
+                if wave is None:
+                    raise ValueError(f"Select a wave for {key}.")
+                unit = wave.data_units or spec["unit"] or "1"
+                bindings[key] = Binding(InputColumn(wave.name, unit, wave), unit)
+            selected, state = create_figure(doc, figure, bindings, Event())
+            self.editor.commit(doc.current, state, "Create Graph from Template")
+            self.selection = selected
+            self.graph_fit_summary = None
+            self.table_name = ""
+            return
+        settings.setValue(PRESETS, json.dumps(saved, ensure_ascii=False, allow_nan=False))
+        settings.sync()
+
+    @staticmethod
+    def graph_template_list() -> list[dict]:
+        from materials_data_studio.tools.graph_figure_templates import PRESETS, figure_slots
+
+        try:
+            saved = json.loads(str(create_settings().value(PRESETS, "{}")))
+            return [{"id": name, "inputs": [{"id": slot.key, "name": slot.label}
+                                             for slot in figure_slots(recipe["figure"])]}
+                    for name, recipe in sorted(saved.items()) if "figure" in recipe]
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return []
+
     def graph_command(self, source: str) -> None:
         assert self.editor is not None and self.commands is not None
         services = self.commands.services
@@ -986,7 +1045,7 @@ class Workspace:
                 selected=self.selection, table=self.table_data() if self.table_name else None,
                 commandOutput=self.command_output,
                 graphFitModels=[*MODELS, *(f"poly:{i}" for i in range(2, 11)), *(f"poly_XOffset:{i}" for i in range(2, 11))],
-                graphFitSummary=self.graph_fit_summary,
+                graphFitSummary=self.graph_fit_summary, graphTemplates=self.graph_template_list(),
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
                 series=[trace.name for trace in graph.traces] if graph else [],
@@ -1156,6 +1215,8 @@ class Workspace:
             self.table_start = max(0, request["start"])
         elif action == "cell" and self.table_name:
             self.edit_cell(request)
+        elif action in {"graph_template_save", "graph_template_delete", "graph_template_apply"} and self.kind == "graph":
+            self.graph_template(request)
         elif action == "graph_command" and self.kind == "graph":
             self.graph_command(request["source"])
         elif action == "graph_trace" and self.kind == "graph":

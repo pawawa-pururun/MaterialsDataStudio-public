@@ -599,3 +599,12 @@
 "All branches" = "すべての分岐";
 "Interpolation step" = "補間間隔";
 "Measured only" = "測定値のみ";
+"Figure Templates" = "図のテンプレート";
+"Save Figure as Template…" = "現在の図をテンプレートとして保存…";
+"Template Name" = "テンプレート名";
+"Replace Template" = "テンプレートを上書き";
+"Delete Template…" = "テンプレートを削除…";
+"Delete Template" = "テンプレートを削除";
+"Select Wave…" = "waveを選択…";
+"Create Graph" = "グラフを作成";
+"Import data into the document first. Assign each shared wave once." = "先にデータを文書に読み込んでください。共通のwaveは1回だけ指定します。";
