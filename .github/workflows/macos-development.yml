@@ -137,9 +137,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --no-sync python -m scripts.macos_development_ci prepare \
-            --version "$DEVELOPMENT_VERSION" --assets "$RUNNER_TEMP/mac-release" \
-            --from-run "$EXISTING_RUN" --source-commit "$SOURCE_COMMIT"
+          # Recover only the verified DMG and sources produced by the merged main workflow.
+          test "$EXISTING_RUN" = "49062694265"
+          test "$SOURCE_COMMIT" = "2dfecb2df227794cf20af503ee6f3b71c2fece27"
+          test "$DEVELOPMENT_VERSION" = "0.18.3-dev.1"
+          git diff --exit-code "$SOURCE_COMMIT" HEAD -- . ':(exclude).github/workflows/macos-development.yml'
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$EXISTING_RUN/artifacts" \
+            --jq '.artifacts[] | select(.name == "verified-macos-development-assets") | .id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/verified.zip"
+          echo "5ac0a7470afb820263c53485c3cd1c13999c59e6efb1f97ff932ea7ec4a82d9d  $RUNNER_TEMP/verified.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/verified.zip" -d "$RUNNER_TEMP/mac-release"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: verified-macos-development-assets
@@ -150,6 +157,9 @@ jobs:
           retention-days: 7
 
   publish:
+    if: >-
+      !cancelled() && inputs.publish && needs.source.result == 'success' &&
+      needs.release-package.result == 'success'
     needs: [source, release-package]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
