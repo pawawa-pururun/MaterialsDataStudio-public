@@ -6,7 +6,6 @@ import copy
 import uuid
 from typing import Any, cast
 
-import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QAbstractTableModel, Qt
 from PySide6.QtWidgets import (
@@ -30,9 +29,8 @@ from materials_data_studio.core.measurement_branches import (
     automatic_branches,
     measurement_row_count,
 )
-from materials_data_studio.core.models import Dataset, PlotStyle
+from materials_data_studio.core.models import Dataset
 from materials_data_studio.core.project_state import ProjectState
-from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import create_plot_widget, render_plot
 from materials_data_studio.ui.action_layout import ActionBar, button_role
 
@@ -271,47 +269,15 @@ class BranchEditor(QDialog):
         key = self.signal.currentText()
         if not key:
             return
-        values = np.asarray(self.root.raw_data[key], dtype=float)
-        curves = [
-            CurveSpec(
-                np.arange(len(values), dtype=float),
-                values,
-                "Raw: " + key,
-                PlotStyle(color="#64748B", line_width=1),
-            )
-        ]
-        if self.root.metadata.get("ppms_kind") == "heat_capacity" and self.table.currentRow() >= 0:
-            try:
-                definition = self.definitions()[self.table.currentRow()]
-                if definition.get("average_pairs"):
-                    from materials_data_studio.modules.ppms.heat_capacity import (
-                        average_adjacent_heat_capacity,
-                    )
+        from contextlib import suppress
 
-                    start, stop = definition["start"], definition["stop"] + 1
-                    if 0 <= start < stop <= len(values):
-                        selection = slice(start, stop)
-                        averaged = average_adjacent_heat_capacity(
-                            self.root.raw_data["temperature_k"][selection],
-                            {
-                                "signal": values[selection],
-                                "field_oe": self.root.raw_data["field_oe"][selection],
-                                "source_row_index": np.arange(start, stop, dtype=float),
-                            },
-                        )
-                        curves.append(
-                            CurveSpec(
-                                (averaged["source_row_start"] + averaged["source_row_stop"]) / 2,
-                                averaged["signal"],
-                                "Averaged preview",
-                                PlotStyle(
-                                    color="#DC2626", marker="o", line_style="none", marker_size=5
-                                ),
-                            )
-                        )
-            except (ValueError, IndexError):
-                pass
-        render_plot(self.plot, PlotSpec("Original measurement index", key, curves))
+        from materials_data_studio.plotting.branch_preview import branch_preview
+
+        definition = None
+        if self.table.currentRow() >= 0:
+            with suppress(ValueError, IndexError):
+                definition = self.definitions()[self.table.currentRow()]
+        render_plot(self.plot, branch_preview(self.root, key, definition))
         plot_item = self.plot.getPlotItem()
         assert plot_item is not None
         if self.region not in plot_item.items:

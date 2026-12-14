@@ -126,30 +126,17 @@ def fit_preview(window, theme: str) -> Figure:
     """Show the same curves and regions before, during and after refinement."""
     from dataclasses import replace
 
-    from materials_data_studio.core.models import PlotStyle
-    from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
-
-    spec = window.main_plot
-    result = window._result
-    if result is not None:
-        curves = [replace(c, x=result.x, y=y) for c, y in zip(
-            spec.curves, (result.observed, result.calculated, result.background), strict=True)]
-        spec = replace(spec, curves=curves)
+    spec, residual = window.main_plot, window.residual_plot
+    observed = spec.curves[0]
     if theme == "dark":
-        observed = spec.curves[0]
         spec = replace(spec, curves=[replace(observed, style=replace(observed.style, color="#CBD5E1")),
                                      *spec.curves[1:]])
-    observed, calculated = spec.curves[:2]
-    residual = CurveSpec(observed.x, observed.y - calculated.y, "Residual",
-                         PlotStyle(color="#CBD5E1" if theme == "dark" else "#475569", line_width=0.8, marker="none"))
-    figure = linked_figure(spec, PlotSpec(spec.x_label, "Residual", [residual], legend_enabled=False), theme)
-    groups = result.groups if result is not None else window._preview_groups
-    if groups:
-        low = float(np.nanmin(observed.y))
-        span = max(float(np.nanmax(observed.y)) - low, 1.0)
-        positions = [g.fitted_two_theta_deg if math.isfinite(g.fitted_two_theta_deg)
-                     else g.calculated_two_theta_deg for g in groups]
-        figure.axes[0].vlines(positions, low - .08 * span, low - .02 * span, color="#2563EB", linewidth=.8)
+        curve = residual.curves[0]
+        residual = replace(residual, curves=[replace(curve, style=replace(curve.style, color="#CBD5E1"))])
+    figure = linked_figure(spec, residual, theme)
+    if window._preview_groups:
+        positions, low, high = window._tick_positions(window._preview_groups, observed.y)
+        figure.axes[0].vlines(positions, low, high, color="#2563EB", linewidth=1)
     for axis in figure.axes:
         axis.axvspan(window.fit_min.value(), window.fit_max.value(), color="#2563EB", alpha=.07, zorder=-20)
         for start, end in window._excluded_ranges():

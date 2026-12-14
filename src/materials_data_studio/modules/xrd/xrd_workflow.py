@@ -61,6 +61,121 @@ AXIS_LABELS = {
 
 
 class XrdWorkflow:
+    def _apply_normalization_to_all(self: Any) -> None:
+        mode = str(self.normalization.currentData())
+        datasets = [
+            dataset for dataset in self.state.datasets if dataset.module_type is ModuleType.XRD
+        ]
+        for dataset in datasets:
+            dataset.metadata["normalization"] = mode
+        if datasets:
+            self.state.modified = True
+            self.refresh_plot()
+
+    def _apply_wavelength_to_all(self: Any) -> None:
+        wavelength = self.wavelength.value()
+        datasets = [
+            dataset for dataset in self.state.datasets if dataset.module_type is ModuleType.XRD
+        ]
+        for dataset in datasets:
+            dataset.metadata["wavelength_a"] = wavelength
+            dataset.metadata["radiation"] = self.wavelength_preset.currentText()
+            if dataset.metadata.get("is_simulated_phase"):
+                self._recalculate_cif_dataset(dataset)
+        if datasets:
+            self.state.modified = True
+            self.refresh_plot()
+
+
+    def _apply_current_cif_profile(self: Any, dataset: Dataset) -> None:
+        positions = np.asarray(dataset.metadata.get("stick_two_theta_deg", []), dtype=float)
+        intensities = np.asarray(dataset.metadata.get("stick_intensity", []), dtype=float)
+        if len(positions) == 0 or len(positions) != len(intensities):
+            return
+        d_spacing_values = np.asarray(dataset.metadata.get("stick_d_spacing_a", []), dtype=float)
+        sticks = self._live_cif_previews.get(dataset.dataset_id) or SimulatedPattern(
+            positions,
+            intensities,
+            hkl_labels=list(dataset.metadata.get("stick_hkl_labels", [])),
+            d_spacing_a=(d_spacing_values if len(d_spacing_values) == len(positions) else None),
+        )
+        self._write_cif_profile(dataset, sticks)
+        self._refresh_live_plot_data()
+
+    def _write_cif_profile(self: Any, dataset: Dataset, sticks: SimulatedPattern) -> None:
+        pattern = apply_cif_profile(sticks, dataset.metadata, cell=self._profile_cell())
+        px, py = display_pattern_data(pattern, dataset.metadata.get("radiation", "Custom"))
+        dataset.processed_data["x"] = px
+        dataset.processed_data["intensity"] = py
+
+    def _store_background(self: Any, dataset: Dataset, background: np.ndarray, options: dict[str, Any]) -> None:
+        dataset.processed_data["background"] = background
+        dataset.metadata["background_method"] = "arpls"
+        dataset.metadata["arpls_smoothness"] = options["smoothness"]
+        dataset.metadata["arpls_convergence_ratio"] = options["convergence_ratio"]
+        dataset.metadata["arpls_max_iterations"] = options["max_iterations"]
+        dataset.metadata["background_enabled"] = False
+        dataset.metadata["background_preview"] = True
+        self.state.modified = True
+        self.refresh_plot()
+
+    def _toggle_background(self: Any, dataset: Dataset, enabled: bool) -> None:
+        dataset.metadata["background_enabled"] = enabled
+        dataset.metadata["background_preview"] = not enabled
+        from materials_data_studio.core.processing import record_operation
+        if enabled:
+            record_operation(dataset, "background", {"smoothness": dataset.metadata.get("arpls_smoothness", 1e5), "convergence_ratio": dataset.metadata.get("arpls_convergence_ratio", .01), "max_iterations": dataset.metadata.get("arpls_max_iterations", 50)})
+        self.state.modified = True
+        self.refresh_plot()
+
+    def _remove_background(self: Any, dataset: Dataset) -> None:
+        dataset.processed_data.pop("background", None)
+        from materials_data_studio.core.processing import record_operation
+        record_operation(dataset, "clear_background", {})
+        dataset.metadata["background_enabled"] = False
+        dataset.metadata["background_preview"] = False
+        self.state.modified = True
+        self.refresh_plot()
+
+    def _update_profile(self: Any, dataset: Dataset) -> None:
+        dataset.metadata.update(
+            particle_size_nm=self.particle_size.value(),
+            isotropic_strain_percent=self.isotropic_strain.value(),
+            preferred_orientation=self.orientation_enabled.isChecked(),
+            orientation_geometry=self.orientation_geometry.currentData(),
+            orientation_hkl=[field.value() for field in self.orientation_hkl],
+            orientation_alignment=self.orientation_alignment.value(),
+        )
+        self.state.modified = True
+        self._apply_current_cif_profile(dataset)
+
+    def _resolve_labels(self: Any, dataset: Dataset, run_task, on_error):
+        from threading import Event
+        needs_indices = not any(dataset.metadata.get("phase_indices", [])) or not dataset.metadata.get("phase_index_ordering")
+        if dataset.metadata.get("phase_label_enabled") and needs_indices and (not dataset.metadata.get("phase_indices_resolved") or not dataset.metadata.get("phase_index_ordering")) and dataset.metadata.get("label_reference") and dataset.dataset_id not in self._phase_label_jobs:
+            from materials_data_studio.core.logging_config import user_data_directory
+            from materials_data_studio.modules.xrd.phase_labels import resolve_indices
+            from materials_data_studio.modules.xrd.phase_search import PhaseSearchService
+            from materials_data_studio.modules.xrd.phase_store import PhaseStore
+            reference = dict(dataset.metadata["label_reference"])
+            positions = dataset.array("x").copy()
+            stop = Event()
+            self._phase_label_jobs.add(dataset.dataset_id)
+            def work():
+                service = PhaseSearchService(PhaseStore(user_data_directory() / "phase_search"))
+                return resolve_indices(reference, positions, service, stop)
+            def accept(labels):
+                if not any(item is dataset for item in self.state.datasets) or dataset.metadata.get("label_reference") != reference or not np.array_equal(dataset.array("x"), positions):
+                    return
+                dataset.metadata["phase_indices"] = labels
+                dataset.metadata["phase_index_ordering"] = 1
+                dataset.metadata["phase_indices_resolved"] = True
+                self.state.modified = True
+                self.refresh_plot()
+            task = run_task(self, "Read reflection indices", work, accept, state=self.state, cancelled=stop, on_error=on_error)
+            task.finished.connect(lambda: self._phase_label_jobs.discard(dataset.dataset_id))
+            return task
+
     def _finish_text_import(self: Any, path: Path, result: object, *, mapped: tuple[XrdParseResult, dict[str, Any]] | None = None) -> None:
         """Complete an XRD import on the GUI thread after background parsing."""
         imported = result if isinstance(result, ImportedSource) else None

@@ -95,11 +95,16 @@ class PeakAnalysis(PeakWorkflow):
         self.grouping_factor.setValue(saved.get("grouping_factor", 0.5))
         self.le_bail_cycles.setValue(saved.get("le_bail_cycles", 20))
         self.alpha2_ratio.setValue(saved.get("alpha2_ratio", 0.5))
-        self.radiation.setCurrentText(saved.get("radiation", "Cu Kα1/2"))
+        dataset = self._dataset()
+        radiation = dataset.metadata.get("radiation", "Cu Kα1") if dataset else "Cu Kα1"
+        self.radiation.setCurrentText(saved.get("radiation", radiation))
         if isinstance(saved.get("last_result"), dict):
             self._result = result_from_state(saved["last_result"])
             self._describe_result(self._result)
-        self._rebuild_parameters({key: FitParameter(**params) for key, params in saved.get("parameters", {}).items()})
+        self._area_refine.clear()
+        parameters = (self._result.parameters if self._result is not None else
+                      {key: FitParameter(**params) for key, params in saved.get("parameters", {}).items()})
+        self._rebuild_parameters(parameters)
         self._refresh_plots()
 
     def _current_table_parameters(self):
@@ -107,6 +112,8 @@ class PeakAnalysis(PeakWorkflow):
 
     def _fill_parameter_table(self, parameters):
         self._parameter_rows = parameters
+        self._area_refine.update({int(key[5:]): param.refine for key, param in parameters.items()
+                                  if key.startswith("area_")})
 
     def _parameters_modified(self):
         self._result = None
@@ -116,7 +123,7 @@ class PeakAnalysis(PeakWorkflow):
         dataset = self._dataset()
         if dataset is not None:
             x, observed = self._experimental_arrays(dataset)
-            self.main_plot = self._fit_preview(x, observed)[0]
+            self.main_plot, self.residual_plot, _ = self._fit_preview(x, observed)
 
     def _apply_arpls(self):
         from materials_data_studio.modules.xrd.background import arpls_background
@@ -170,6 +177,7 @@ class PeakAnalysis(PeakWorkflow):
             self._result = result
             self._rebuild_parameters(result.parameters)
             self._describe_result(result)
+            self._refresh_plots()
             self.progress_bar.setValue(100)
             stats = result.statistics
             self.progress_label.setText(f"Completed {stats.cycles} Le Bail cycles" if stats.success
@@ -187,11 +195,10 @@ class PeakAnalysis(PeakWorkflow):
             self._undo_fit_state = None
 
     def _reset_initial(self):
-        self.intensity_mode.setCurrentIndex(0)
-        self.weighting.setCurrentIndex(0)
-        self.loss.setCurrentIndex(0)
-        self._undo_fit_state = None
-        self.restore({})
+        self.log.clear()
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("Not fitted")
+        self._reset_fit_inputs()
 
 
 BACKGROUND = {"arpls_smoothness": "Background smoothness", "arpls_ratio": "Convergence ratio",
@@ -324,14 +331,19 @@ class FitWorkspace:
                 raise ValueError("Confirm clearing the current result before switching the fitting input.")
             self.set_fields(request)
             box.setCurrentIndex(index)
+            previous_radiation = window.radiation.currentData()
             if request["key"] == "dataset":
+                dataset = window._dataset()
+                if dataset is not None:
+                    window.radiation.setCurrentText(dataset.metadata.get("radiation", "Cu Kα1"))
                 window._background_ready = False
                 window._set_full_range(refresh=False)
-            if request["key"] == "radiation" and "wavelength" in window._parameter_rows:
-                wavelength = WAVELENGTH_PRESETS_A.get(box.currentData())
+            if ("wavelength" in window._parameter_rows
+                    and (request["key"] == "radiation" or previous_radiation != window.radiation.currentData())):
+                wavelength = WAVELENGTH_PRESETS_A.get(window.radiation.currentData())
                 if wavelength is not None:
                     window._parameter_rows["wavelength"].value = wavelength
-            window._rebuild_parameters({} if request["key"] in {"dataset", "phase"} else None)
+            window._rebuild_parameters()
             window._parameters_modified()
         elif action == "parameter":
             self.set_fields(request)
@@ -391,8 +403,6 @@ class FitWorkspace:
                         for name, box in self.selectors.items()},
             "background": self.fields(BACKGROUND), "settings": self.fields(FIT_OPTIONS),
             "parameters": parameters,
-            "groups": [{"id": group.group_id, "hkl": ", ".join(str(reflection.hkl) for reflection in group.reflections),
-                        "position": group.fitted_two_theta_deg if math.isfinite(group.fitted_two_theta_deg) else group.calculated_two_theta_deg,
-                        "area": group.fitted_area if math.isfinite(group.fitted_area) else None}
+            "groups": [{"id": group.group_id, "cells": window._reflection_values(group)}
                        for group in groups],
         }

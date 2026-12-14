@@ -30,7 +30,13 @@ from materials_data_studio.core.recovery import (
 from materials_data_studio.core.session import load_session, save_session
 from materials_data_studio.core.settings import create_settings
 from materials_data_studio.core.startup_routing import LAST_SETTING, WORKSPACES, workspace_for
-from materials_data_studio.macos_analysis import CustomPlot, Diffraction, Heat, Magnetization
+from materials_data_studio.macos_analysis import (
+    CustomPlot,
+    Diffraction,
+    Heat,
+    Magnetization,
+    Transport,
+)
 from materials_data_studio.macos_analysis_controls import (
     REPORT_ERRORS,
     describe,
@@ -44,7 +50,7 @@ from materials_data_studio.macos_analysis_controls import (
     style_fields,
 )
 from materials_data_studio.macos_cif_workspace import CifWorkspace
-from materials_data_studio.macos_fields import Task
+from materials_data_studio.macos_fields import Task, run_task
 from materials_data_studio.macos_fit_workspace import FitWorkspace
 from materials_data_studio.macos_graph_format import NativeProperties
 from materials_data_studio.macos_graph_io import GraphTextImport, export_graph
@@ -426,7 +432,7 @@ class Workspace:
 
     @staticmethod
     def residual_plot(active: Any) -> PlotSpec | None:
-        if isinstance(active, Magnetization) and (active.tabs.currentIndex() or active.mt_mode.currentData() != "chi_inverse"):
+        if isinstance(active, Magnetization) and (active.tabs.currentIndex() or active.mt_mode.currentData() == "chi_t"):
             return None
         if not active.residual or not active.residual.curves:
             return None
@@ -480,10 +486,19 @@ class Workspace:
                     dataset.visible = request["visible"] is True
             elif action == "palette":
                 apply_palette(datasets, PALETTE_STOPS[request["name"]])
+                active = window.active_analysis()
+                if isinstance(active, Transport):
+                    for item in datasets:
+                        bridge = item.metadata.get("measurement_branch", {}).get("bridge")
+                        if bridge:
+                            active._bridge_setting(item, bridge)["style"] = item.plot_style.to_dict()
             else:
                 direction = request["direction"]
                 if direction not in (-1, 1):
                     raise ValueError("Invalid move direction.")
+                if isinstance(window.active_analysis(), Diffraction):
+                    parent = next(d.metadata.get("phase_parent") for d in datasets if d.dataset_id == request["id"])
+                    datasets = [d for d in datasets if d.metadata.get("phase_parent") == parent]
                 if not window.state.move_in_subset([d.dataset_id for d in datasets], request["id"], direction):
                     return
             window.state.modified = True
@@ -493,24 +508,91 @@ class Workspace:
             dataset.visible = request["visible"] is True
             window.state.modified = True
             window.refresh_analysis_modules()
+        elif action == "dataset_edit":
+            from materials_data_studio.core.measurement_branches import (
+                duplicate_measurements,
+                remove_measurements,
+                rename_measurement,
+                root_dataset,
+            )
+
+            active = window.active_analysis()
+            dataset = next(d for d in active.dataset_list.datasets() if d.dataset_id == request["id"])
+            root = root_dataset(window.state, dataset)
+            operation = request["operation"]
+            if isinstance(active, Diffraction) and operation in {"duplicate", "remove"}:
+                from materials_data_studio.modules.xrd.phase_overlays import (
+                    duplicate_patterns,
+                    remove_patterns,
+                )
+
+                selected = [dataset, *(d for d in active.dataset_list.datasets()
+                                       if d.metadata.get("phase_parent") == dataset.dataset_id)]
+                if operation == "duplicate":
+                    duplicate_patterns(window.state, selected)
+                else:
+                    remove_patterns(window.state, selected)
+            elif operation == "duplicate":
+                if root is dataset:
+                    window.state.add_dataset(dataset.duplicate())
+                else:
+                    duplicate_measurements(window.state, [dataset])
+            elif operation == "remove":
+                if root is not dataset and len(root.metadata["branch_definitions"]) == 1:
+                    dataset = root
+                remove_measurements(window.state, [dataset])
+            elif operation == "properties":
+                rename_measurement(window.state, dataset, request["name"])
+                dataset.metadata["tags"] = [tag.strip() for tag in request["tags"].split(",") if tag.strip()]
+            else:
+                raise ValueError("Unsupported dataset operation.")
+            active.refresh()
+            self.analysis_view = "main"
         elif action == "dataset":
             workspace = window.active_analysis()
             workspace.dataset_list.select(request["id"])
             workspace.refresh()
             self.analysis_view = "main"
             return
+        elif action == "xrd_all":
+            widget = window.active_analysis()
+            if not isinstance(widget, Diffraction) or not widget.dataset_list.current_dataset():
+                raise ValueError("Select an XRD pattern.")
+            if request["id"] == "normalization":
+                widget._apply_normalization_to_all()
+            elif request["id"] == "wavelength":
+                widget._apply_wavelength_to_all()
+            else:
+                raise ValueError("Unsupported bulk change.")
         elif action == "xrd_option":
             if window.state.active_module != ModuleType.XRD:
                 raise ValueError("Switch to XRD to edit a diffraction setting.")
             widget = window.active_widget()
             name = request["id"]
-            supported = {"legend_enabled", "display_axis", "log_y_axis", "normalization", "stacking",
-                         "stacking_offset", "scale", "offset", "wavelength", "wavelength_preset",
-                         "arpls_smoothness", "arpls_ratio", "arpls_iterations", "difa", "difc", "tzero"}
-            if name not in supported:
+            if name not in {field["id"] for field in self.xrd_options()}:
                 raise ValueError("Unknown diffraction setting.")
+            if name == "phase_label_color" and not re.fullmatch("#[a-fA-F0-9]{6}", request["value"]):
+                raise ValueError("Use #RRGGBB.")
             set_field(widget, name, request["value"])
-        elif action in {"recipe", "background", "clear_background"}:
+            dataset = widget.dataset_list.current_dataset()
+            if name.startswith("phase_label_") and dataset:
+                task = widget._resolve_labels(dataset, run_task, self.set_analysis_feedback)
+                if task:
+                    self.analysis_job = task
+                    task.finished.connect(self.finish_analysis_job)
+        elif action in {"estimate_background", "clear_background"}:
+            widget = window.active_analysis()
+            dataset = widget.dataset_list.current_dataset()
+            if not isinstance(widget, Diffraction) or not dataset or dataset.dataset_id != request["id"] or not widget.experimental():
+                raise ValueError("Select an experimental XRD pattern.")
+            self.analysis_feedback = ""
+            if action == "estimate_background":
+                self.analysis_job = widget.estimate_background(dataset, self.set_analysis_feedback)
+                self.analysis_job.finished.connect(self.finish_analysis_job)
+                return
+            widget._remove_background(dataset)
+            widget.background_enabled.setChecked(False)
+        elif action in {"recipe", "background"}:
             from materials_data_studio.core.analysis_workflows import read_recipe, run_recipe
 
             dataset = next(d for d in window.state.datasets if d.dataset_id == request["id"])
@@ -588,6 +670,8 @@ class Workspace:
             return []
         widget = self.analysis.active_widget()
         result = []
+        dataset = widget.dataset_list.current_dataset()
+        meta = dataset.metadata if dataset else {}
         for name, label in (
             ("display_axis", "Display axis"), ("log_y_axis", "Logarithmic intensity"),
             ("legend_enabled", "Show Legend"), ("stacking", "Stacking"), ("stacking_offset", "Stack offset"),
@@ -595,8 +679,28 @@ class Workspace:
             ("offset", "Offset"), ("wavelength_preset", "Radiation"), ("wavelength", "Wavelength (Å)"),
             ("arpls_smoothness", "Background smoothness"), ("arpls_ratio", "Convergence ratio"),
             ("arpls_iterations", "Maximum iterations"),
+            ("background_enabled", "Subtract background"),
+            ("particle_size", "Particle size (nm)"), ("isotropic_strain", "Isotropic strain (%)"),
+            ("orientation_enabled", "Preferred orientation"), ("orientation_geometry", "Geometry"),
+            ("orientation_h", "h"), ("orientation_k", "k"), ("orientation_l", "l"),
+            ("orientation_alignment", "Alignment"),
+            ("phase_lift", "Above peak (%)"), ("phase_tick_offset", "Below pattern (%)"),
+            ("phase_label_enabled", "Reflection labels"), ("phase_label_formula", "Show formula"),
+            ("phase_label_all", "Label all peaks"), ("phase_label_font", "Label font"),
+            ("phase_label_color", "Label color"), ("phase_label_size", "Label size"),
+            ("phase_label_angle", "Label angle"),
             ("difa", "TOF DIFA"), ("difc", "TOF DIFC"), ("tzero", "TOF TZERO"),
         ):
+            if name.startswith("arpls_") and not widget.experimental():
+                continue
+            if name == "background_enabled" and (not dataset or "background" not in dataset.processed_data):
+                continue
+            if (name.startswith("orientation_") or name in {"particle_size", "isotropic_strain"}) and (
+                not meta.get("is_simulated_phase") or not meta.get("edited_cif") or meta.get("is_reference_pattern")
+            ):
+                continue
+            if name.startswith("phase_") and meta.get("phase_annotation") != ("ticks" if name == "phase_tick_offset" else "matched"):
+                continue
             if name in {"scale", "offset", "normalization", "wavelength", "wavelength_preset"} and widget.dataset_list.current_dataset() is None:
                 continue
             if field := option(widget, name, label):
@@ -1089,6 +1193,14 @@ class Workspace:
             visible_datasets = navigator.datasets() if navigator is not None else state.datasets
             selected_dataset = navigator.current_dataset() if navigator is not None else None
             residual = self.residual_plot(active)
+            if isinstance(active, Diffraction):
+                children: dict[str, list] = {}
+                for item in visible_datasets:
+                    if parent := item.metadata.get("phase_parent"):
+                        children.setdefault(parent, []).append(item)
+                ids = {item.dataset_id for item in visible_datasets}
+                visible_datasets = [entry for item in visible_datasets if item.metadata.get("phase_parent") not in ids
+                                    for entry in (item, *children.get(item.dataset_id, []))]
             result.update(
                 path=str(state.path) if state.path else None,
                 module=state.active_module.value, dirty=state.modified,
@@ -1096,13 +1208,19 @@ class Workspace:
                 palettes=list(PALETTE_STOPS), tabs=self.analysis_fields(), options=self.xrd_options(),
                 styleFields=style_fields(selected_dataset) if selected_dataset else [],
                 analysisControls=describe(active), analysisJobBusy=self.analysis_job is not None,
-                analysisFeedback=self.analysis_feedback,
+                analysisFeedback="\n".join(dict.fromkeys(filter(None, (
+                    self.analysis_feedback, active.compatibility_warning.text() if isinstance(active, Diffraction) else "",
+                    *(selected_dataset.warnings if selected_dataset else []),
+                    *(f"{item.display_name}: {item.plot_warning}" for item in visible_datasets
+                      if item.visible and item.plot_warning))))),
                 canSetRange=self.analysis_view == "main" and fit_fields(active) is not None,
                 analysisSelected=selected_dataset.dataset_id if selected_dataset else None,
                 analysisView="residual" if residual is not None and self.analysis_view == "residual" else "main",
                 hasResidual=residual is not None,
                 items=[{"id": d.dataset_id, "name": d.display_name, "visible": d.visible,
                         "canEditStructure": bool(d.metadata.get("is_simulated_phase") and d.metadata.get("edited_cif")),
+                        "parent": d.metadata.get("phase_parent"),
+                        "tags": ", ".join(d.metadata.get("tags", [])),
                         "detail": str(d.metadata.get("sample_name", ""))}
                        for d in visible_datasets if d.module_type == state.active_module
                        and not d.metadata.get("measurement_container")],
@@ -1198,6 +1316,15 @@ class Workspace:
             raise ValueError("Wait for the analysis or stop it before editing the workspace.")
         if self.graph_import is not None and not action.startswith("graph_import_"):
             raise ValueError("Finish or cancel the active wave import first.")
+        if action == "measurement" and self.kind == "analysis":
+            from materials_data_studio.macos_measurements import measurement
+
+            data = measurement(self.analysis, request, self.analysis_plot_theme)
+            changed = request.get("operation") in {"apply", "duplicate", "edit", "delete"}
+            result = self.snapshot(include_preview=changed)
+            if data:
+                result["measurement"] = data
+            return result
         if action in {"analysis_setting", "analysis_style", "analysis_range", "analysis_run", "analysis_poll", "analysis_stop"} and self.kind == "analysis":
             return self.analysis_control_action(action, request)
         if action.startswith("utility_"):
@@ -1304,7 +1431,7 @@ class Workspace:
             self.cif_action(action.removeprefix("cif_edit_"), request)
             if self.cif_structure is not None:
                 return self.snapshot(include_preview=False)
-        elif action in {"module", "tab", "analysis_view", "visibility", "visibility_all", "palette", "move_dataset", "recipe", "dataset", "xrd_option", "background", "clear_background"} and self.kind == "analysis":
+        elif action in {"module", "tab", "analysis_view", "visibility", "visibility_all", "palette", "move_dataset", "recipe", "dataset", "dataset_edit", "xrd_all", "xrd_option", "estimate_background", "background", "clear_background"} and self.kind == "analysis":
             self.analysis_action(action, request)
         elif action == "select" and self.kind == "graph" and self.editor is not None:
             self.editor.document.graph(request["value"])

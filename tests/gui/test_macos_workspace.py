@@ -414,6 +414,11 @@ def test_native_heat_capacity_fit_reuses_numerics_and_updates_the_plot(tmp_path,
     result = workspace.dispatch({"command": "analysis_run", "id": "_run_low_fit"})
     assert not result["analysisJobBusy"] and result["preview"]
     np.testing.assert_array_equal(dataset.processed_data["low_t_fit"][indices], expected.fitted_values)
+    # Fixed synthetic reference for Windows and Apple Silicon runners, independent of
+    # the local solver comparison above. Allow small floating-point library differences.
+    assert (widget.low_min.value(), widget.low_max.value()) == (3.4345, 9.1724)
+    np.testing.assert_allclose(dataset.processed_data["low_t_fit"][[0, 2, -1]],
+                               [.00654317645390223, .007139313551900036, 1.961432309450608], rtol=1e-10)
     linked = workspace.dispatch({"command": "analysis_setting", "id": "show_low_residual", "value": True})
     assert len(linked["plotInfo"]["axes"]) == 2
     squared = workspace.dispatch({"command": "tab", "group": "plot", "index": 1})
@@ -446,7 +451,7 @@ def test_native_mpms_worker_returns_curie_weiss_result(tmp_path, monkeypatch):
         assert snapshot["preview"]
     assert widget.plot_stacking.serialize() == {"mode": "constant", "offset": 1.5}
     assert "χT" in widget.current_spec.y_label and not snapshot["hasResidual"]
-    workspace.dispatch({"command": "analysis_setting", "id": "mt_mode", "value": 0})
+    workspace.dispatch({"command": "analysis_setting", "id": "mt_mode", "value": widget.mt_mode.findData("chi_inverse")})
     residual = workspace.dispatch({"command": "analysis_view", "value": "residual"})
     assert residual["hasResidual"] and residual["analysisView"] == "residual"
     assert workspace.analysis_plot() is widget.residual
@@ -770,3 +775,132 @@ def test_dataset_style_controls_are_scoped_and_undoable(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         workspace.dispatch({**request, "dataset": "stale selection"})
     assert workspace.dispatch({"command": "undo"})["preview"] == state["preview"]
+
+
+@pytest.fixture
+def measurement_worker(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    worker = Workspace()
+    worker.dispatch({"command": "analysis"})
+    return worker
+
+
+def test_branch_rows_settings_and_undo(measurement_worker):
+    worker = measurement_worker
+    worker.dispatch({"command": "module", "value": "mpms"})
+    state = worker.dispatch({"command": "import", "path": str(DEMO / "mpms_mt_demo.dc.dat")})
+    first, second = state["items"][:2]
+    worker.dispatch({"command": "dataset", "id": first["id"]})
+    worker.dispatch({"command": "analysis_setting", "id": "fit_t_min", "value": 73})
+    assert worker.analysis is not None
+    view = worker.analysis.active_analysis()
+    worker.dispatch({"command": "dataset", "id": second["id"]})
+    assert view.fit_t_min.value() != 73
+    worker.dispatch({"command": "dataset", "id": first["id"]})
+    assert view.fit_t_min.value() == 73
+    request = {"command": "measurement", "id": first["id"], "includeBranches": True, "source": "original"}
+    page = worker.dispatch(request)["measurement"]
+    assert len(page["rows"]) == min(100, page["count"])
+    rows = page["branches"]
+    rows[0]["name"] = "Adjusted"
+    rows[0]["start"] += 1
+    result = worker.dispatch({**request, "operation": "apply", "branches": rows})
+    assert result["items"][0]["name"] == "Adjusted"
+    restored = worker.dispatch({"command": "undo"})
+    assert restored["items"][0]["name"] == first["name"]
+    with pytest.raises(ValueError, match="bounds"):
+        worker.dispatch({**request, "operation": "apply", "branches": [{**rows[0], "start": -1}]})
+
+
+def test_custom_columns_and_immutable_raw_rows(measurement_worker):
+    worker = measurement_worker
+    worker.dispatch({"command": "module", "value": "ppms"})
+    state = worker.dispatch({"command": "import", "path": str(DEMO / "ppms_custom_demo.dat")})
+    request = {"command": "measurement", "id": state["analysisSelected"], "source": "columns"}
+    page = worker.dispatch(request)["measurement"]
+    key = page["columns"][1]["id"]
+    copied = worker.dispatch({**request, "column": key, "operation": "duplicate"})["measurement"]
+    assert copied["rows"][0][-1] == page["rows"][0][1]
+    edited = worker.dispatch({**request, "column": key, "operation": "edit", "changes": {"0": "123.45"}})
+    assert float(edited["measurement"]["rows"][0][1]) == pytest.approx(123.45)
+    raw = worker.dispatch({**request, "source": "raw"})["measurement"]
+    index = next(i for i, col in enumerate(raw["columns"]) if col["id"] == key)
+    assert raw["rows"][0][index] == page["rows"][0][1]
+    removed = worker.dispatch({**request, "operation": "delete", "column": copied["columns"][-1]["id"]})
+    assert removed["measurement"]["columns"] == page["columns"]
+
+
+def test_background_preview_toggle_clear(measurement_worker):
+    worker = measurement_worker
+    initial = worker.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    key = initial["analysisSelected"]
+    worker.dispatch({"command": "estimate_background", "id": key})
+    wait_until(lambda: not worker.dispatch({"command": "analysis_poll"})["analysisJobBusy"], timeout=10000)
+    assert worker.analysis is not None
+    view = worker.analysis.active_analysis()
+    data = view.dataset_list.current_dataset()
+    assert data.metadata["background_preview"] and not data.metadata["background_enabled"]
+    assert len(view.current_spec.curves) == 2
+    worker.dispatch({"command": "xrd_option", "id": "background_enabled", "value": True})
+    np.testing.assert_array_equal(view.current_spec.curves[0].y,
+                                  data.array("intensity") - data.processed_data["background"])
+    worker.dispatch({"command": "clear_background", "id": key})
+    assert "background" not in data.processed_data
+    np.testing.assert_array_equal(view.current_spec.curves[0].y, data.array("intensity"))
+
+
+def test_cif_profile_controls(measurement_worker):
+    worker = measurement_worker
+    state = worker.dispatch({"command": "import", "path": str(DEMO / "demo_phase.cif"), "options": {
+        "minimum": 6, "maximum": 95, "wavelength": 1.540598, "radiation": "Custom", "broadened": True, "width": 0.12,
+    }})
+    assert "particle_size" in {field["id"] for field in state["options"]}
+    assert worker.analysis is not None
+    view = worker.analysis.active_analysis()
+    dataset = view.dataset_list.current_dataset()
+    original = dataset.array("intensity").copy()
+    for name, value in [("particle_size", 75), ("isotropic_strain", .1), ("orientation_enabled", True),
+                        ("orientation_alignment", .75)]:
+        worker.dispatch({"command": "xrd_option", "id": name, "value": value})
+    corrected = dataset.array("intensity").copy()
+    assert not np.array_equal(original, corrected)
+    view._recalculate_cif_dataset(dataset, show_progress=False)
+    np.testing.assert_allclose(dataset.array("intensity"), corrected, atol=1e-12)
+
+
+@pytest.mark.parametrize(("module", "file"), [("mpms", "mpms_mt_demo.dc.dat"), ("xrd", "xrd_observed.xy")])
+def test_dataset_actions_and_tags(measurement_worker, module, file):
+    worker = measurement_worker
+    worker.dispatch({"command": "module", "value": module})
+    state = worker.dispatch({"command": "import", "path": str(DEMO / file)})
+    original = state["analysisSelected"]
+    copy = worker.dispatch({"command": "dataset_edit", "operation": "duplicate", "id": original})
+    assert len(copy["items"]) == len(state["items"]) + 1
+    key = next(item["id"] for item in copy["items"] if item["name"].endswith(" copy"))
+    renamed = worker.dispatch({"command": "dataset_edit", "operation": "properties", "id": key,
+                               "name": "Comparison", "tags": "one,two"})
+    assert any(item["name"] == "Comparison" and item["tags"] == "one, two" for item in renamed["items"])
+    if module == "xrd":
+        worker.dispatch({"command": "xrd_option", "id": "normalization", "value": 1})
+        worker.dispatch({"command": "xrd_all", "id": "normalization"})
+        assert worker.analysis is not None
+        assert all(d.metadata["normalization"] == "max_1" for d in worker.analysis.state.datasets)
+    result = worker.dispatch({"command": "dataset_edit", "operation": "remove", "id": key})
+    assert [item["id"] for item in result["items"]] == [item["id"] for item in state["items"]]
+
+
+def test_heat_branch_preview_and_linear_axis(measurement_worker):
+    worker = measurement_worker
+    worker.dispatch({"command": "module", "value": "ppms"})
+    state = worker.dispatch({"command": "import", "path": str(DEMO / "ppms_heat_capacity_demo.dat")})
+    request = {"command": "measurement", "id": state["analysisSelected"], "includeBranches": True}
+    page = worker.dispatch(request)["measurement"]
+    preview = worker.dispatch({**request, "operation": "preview", "branch": page["branches"][0],
+                               "signal": "cp_raw_uj_k"})["measurement"]
+    assert base64.b64decode(preview["plot"]).startswith(b"\x89PNG")
+    plot = worker.dispatch({"command": "tab", "group": "plot", "index": 2})
+    worker.dispatch({"command": "analysis_range", "token": plot["plotInfo"]["token"], "bounds": [4, 81]})
+    assert worker.analysis is not None
+    view = worker.analysis.active_analysis()
+    assert (view.low_min.value(), view.low_max.value()) == (4, 81)

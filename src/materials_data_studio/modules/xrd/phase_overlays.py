@@ -158,3 +158,27 @@ def annotation_data(dataset: Dataset, parent_x, parent_y, converted_positions, *
     offset = dataset.metadata.get("tick_offset_percent", 6.) / 100
     baseline = low * np.exp(-offset) if log else low - span * offset
     return converted_positions, np.full(len(converted_positions), baseline)
+
+
+def duplicate_patterns(state, selected):
+    """Preserve measured pattern and annotation relationships within a copy."""
+    mapping = {}
+    copies = []
+    for dataset in selected:
+        duplicate = dataset.duplicate()
+        mapping[dataset.dataset_id] = duplicate.dataset_id
+        copies.append(duplicate)
+    for duplicate in copies:
+        parent = duplicate.metadata.get("phase_parent")
+        if parent in mapping:
+            duplicate.metadata["phase_parent"] = mapping[parent]
+        state.add_dataset(duplicate)
+
+
+def remove_patterns(state, selected):
+    ids = {dataset.dataset_id for dataset in selected}
+    state.datasets[:] = [
+        dataset for dataset in state.datasets
+        if dataset.dataset_id not in ids and dataset.metadata.get("phase_parent") not in ids
+    ]
+    state.modified = True

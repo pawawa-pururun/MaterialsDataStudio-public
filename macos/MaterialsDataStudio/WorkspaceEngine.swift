@@ -23,6 +23,8 @@ struct WorkspaceItem: Decodable, Identifiable {
     var visible: Bool?
     var detail: String?
     var canEditStructure: Bool?
+    var tags: String?
+    var parent: String?
 }
 
 struct FigureTemplate: Decodable, Identifiable {
@@ -235,9 +237,7 @@ struct FitParameter: Decodable, Identifiable {
 
 struct FitReflectionGroup: Decodable, Identifiable {
     let id: Int
-    let hkl: String
-    let position: Double
-    let area: Double?
+    let cells: [String]
 }
 
 struct FitState: Decodable {
@@ -393,6 +393,7 @@ struct WorkspaceState: Decodable {
     var formatting: [FormattingTarget]?
     var commandOutput: [String]?
     var table: TablePage?
+    var measurement: MeasurementPage?
     var importPreview: ImportMapping?
     var cifStructure: CifStructure?
     var options: [AnalysisOption]?

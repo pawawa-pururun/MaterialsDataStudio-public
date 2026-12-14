@@ -110,12 +110,19 @@ def describe(widget: Any) -> list[dict[str, Any]]:
     for section in sections(widget):
         results = []
         for key in section.results:
-            results.extend(getattr(widget, key).rows)
+            results.extend(getattr(getattr(widget, key), "rows", []))
         view.append({"id": section.label, "options": [field for key, label in section.fields.items()
                          if (field := option(widget, key, label)) is not None],
                      "buttons": [{"id": key, "name": label} for key, label in section.buttons if has_dataset],
                      "results": [getattr(widget, key).toPlainText() for key in section.results
-                                 if getattr(widget, key).rows], "rows": results})
+                                 if getattr(widget, key).toPlainText()], "rows": results})
+    dataset = widget.dataset_list.current_dataset()
+    if dataset is not None and isinstance(widget, Heat):
+        view[0]["results"] = [f"{label}: {dataset.metadata[key]}" for label, key in (
+            ("Sample mass", "mass_source"), ("Molar mass", "molar_mass_source"), ("Atom count", "atoms_source")
+        ) if dataset.metadata.get(key)]
+    if dataset is not None and isinstance(widget, Transport):
+        view[0]["results"].insert(0, widget.bridge.currentText())
     return view
 
 
@@ -123,6 +130,7 @@ def set_option(widget: Any, name: str, value: Any) -> None:
     if not any(name in section.fields for section in sections(widget)):
         raise ValueError("This analysis setting is unavailable.")
     set_field(widget, name, value)
+    widget.save_branch(name)
 
 
 def set_field(widget: Any, name: str, value: Any) -> None:
@@ -160,7 +168,7 @@ def set_fit_range(widget: Any, bounds: list[float]) -> None:
     fields = fit_fields(widget)
     if fields is None or len(bounds) != 2 or not all(math.isfinite(x) for x in bounds):
         raise ValueError("Choose a valid fit interval.")
-    if isinstance(widget, Heat) and widget.plot_tabs.currentIndex():
+    if isinstance(widget, Heat) and widget.plot_tabs.currentIndex() == 1:
         bounds = [math.sqrt(max(0, x)) for x in bounds]
     if isinstance(widget, Transport):
         mode = widget.display_mode.currentData()
@@ -178,6 +186,7 @@ def set_fit_range(widget: Any, bounds: list[float]) -> None:
         raise ValueError("Choose a distinct lower and upper bound within the fit limits.")
     first.setValue(low)
     last.setValue(high)
+    widget.save_branch(fields[0])
     widget.refresh_plot()
 
 
@@ -239,5 +248,12 @@ def set_style(widget, request):
                 raise ValueError("Use a color name or #RRGGBB.")
         elif key != "legend_text" or not isinstance(value, str):
             raise ValueError("Invalid plot style.")
+        if key == "color" and dataset.metadata.get("phase_annotation"):
+            if dataset.plot_style.marker_fill_color == dataset.plot_style.color:
+                dataset.plot_style.marker_fill_color = value
+            dataset.plot_style.marker_edge_color = value
         setattr(dataset.plot_style, key, value)
+    if isinstance(widget, Transport):
+        bridge = dataset.metadata.get("measurement_branch", {}).get("bridge", widget.bridge.currentData())
+        widget._bridge_setting(dataset, bridge)["style"] = dataset.plot_style.to_dict()
     widget.refresh_plot()

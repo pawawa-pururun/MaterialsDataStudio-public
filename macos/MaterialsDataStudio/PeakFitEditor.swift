@@ -231,19 +231,35 @@ struct PeakFitEditor: View {
 
     private func reflectionTable(_ fit: FitState) -> some View {
         let parameters = Dictionary(uniqueKeysWithValues: fit.parameters.map { ($0.id, $0) })
-        return Table(fit.groups) {
-            TableColumn("hkl", value: \.hkl)
-            TableColumn("2θ (deg)") { group in Text(group.position, format: .number.precision(.fractionLength(4))).monospacedDigit() }
-            TableColumn("Fitted Area") { group in
-                Text(group.area?.formatted(.number.precision(.significantDigits(1...6))) ?? "—").monospacedDigit()
-            }
-            TableColumn("Refine Area") { group in
-                if let parameter = parameters["area_\(group.id)"] {
-                    Toggle("Refine Area", isOn: Binding(get: { parameter.refine }, set: {
-                        submit("parameter", fit: fit, extra: ["id": parameter.id, "field": "refine", "value": $0])
-                    }))
-                    .labelsHidden()
-                    .toggleStyle(.checkbox)
+        let headers = ["Group", "Phase", "hkl", "Calc. 2θ (°)", "Fit 2θ (°)", "Calc. d (Å)", "Fit d (Å)",
+                       "Calc. intensity", "Fitted Area", "FWHM (°)", "Status"]
+        let widths: [CGFloat] = [55, 120, 160, 95, 95, 95, 95, 110, 100, 95, 140]
+        return ScrollView([.horizontal, .vertical]) {
+            LazyVStack(alignment: .leading, pinnedViews: [.sectionHeaders]) {
+                Section {
+                    ForEach(fit.groups) { group in
+                        HStack {
+                            Toggle("Refine Area", isOn: Binding(get: {
+                                parameters["area_\(group.id)"]?.refine ?? false
+                            }, set: { value in
+                                submit("parameter", fit: fit, extra: ["id": "area_\(group.id)", "field": "refine", "value": value])
+                            }))
+                            .labelsHidden().toggleStyle(.checkbox).frame(width: 88)
+                            .disabled(parameters["area_\(group.id)"] == nil)
+                            ForEach(headers.indices, id: \.self) { i in
+                                let text = group.cells[i]
+                                Text(text).lineLimit(1).frame(width: widths[i], alignment: .leading)
+                                    .help(text).textSelection(.enabled)
+                            }
+                        }.monospacedDigit()
+                    }
+                } header: {
+                    HStack {
+                        Text("Refine Area").frame(width: 88)
+                        ForEach(headers.indices, id: \.self) { i in
+                            Text(LocalizedStringKey(headers[i])).frame(width: widths[i], alignment: .leading)
+                        }
+                    }.font(.headline).padding(.vertical, 4).background(.background)
                 }
             }
         }
@@ -390,6 +406,6 @@ private struct NumericFitField: View {
     }
 
     private var formatted: String {
-        value.formatted(.number.grouping(.never).precision(.significantDigits(1...12)))
+        String(value)
     }
 }

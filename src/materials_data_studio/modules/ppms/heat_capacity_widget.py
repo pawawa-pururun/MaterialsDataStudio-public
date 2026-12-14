@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.export import export_numeric
+from materials_data_studio.core.measurement_branches import branch_controls
 from materials_data_studio.core.models import Dataset, ModuleType
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.core.source_io import import_source
@@ -114,7 +115,7 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.residual_widget = create_plot_widget()
         self._build_controls()
         from materials_data_studio.ui.branch_controls import BranchControls
-        self.branch_controls = BranchControls(self.state, {"low_min": self.low_min, "low_max": self.low_max, "low_weighted": self.low_weighted, "fix_low_gamma": self.fix_low_gamma, "de_min": self.de_min, "de_max": self.de_max, "excluded_ranges": self.excluded_ranges, "entropy_min": self.entropy_min, "entropy_max": self.entropy_max, "einstein_terms": self.einstein_terms, "theta_d": self.theta_d, "theta_e1": self.theta_e1, "theta_e2": self.theta_e2, "weight_d": self.weight_d, "weight_e1": self.weight_e1, "weight_e2": self.weight_e2, "gamma": self.gamma, "fix_gamma": self.fix_gamma, "fix_theta_d": self.fix_theta_d, "fix_theta_e1": self.fix_theta_e1, "fix_theta_e2": self.fix_theta_e2, "fix_weight_d": self.fix_weight_d, "fix_weight_e1": self.fix_weight_e1, "fix_weight_e2": self.fix_weight_e2, "constrain_atoms": self.constrain_atoms, "de_weighted": self.de_weighted})
+        self.branch_controls = BranchControls(self.state, branch_controls(self, "heat_capacity"))
         self._build_layout()
         from materials_data_studio.ui.analysis_ranges import install_fit_range
         install_fit_range(self.cp_plot, self.de_min, self.de_max, exclusions=self.excluded_ranges)

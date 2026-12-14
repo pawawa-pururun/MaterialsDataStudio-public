@@ -259,6 +259,8 @@ right-drag zooms to a rectangular region. Right-click and choose `View All` to
 auto-scale both axes. `Plot Options > Legends` toggles the legend. Top and right
 spines and inward ticks are visible by default.
 
+On Mac, use **Data and Branches…** to inspect measurement rows, branch boundaries and editable custom columns. See the [Mac workflow guide](cross_platform_en.md#comparing-datasets-and-refining-xrd-series-on-mac).
+
 On Mac, pinch to zoom or use the wheel. Right-click or open **Plot Options** to choose the active
 axes, grid lines, legend and cursor. **View All** restores the initial range. On supported plots,
 choose **Set fit range** and drag horizontally. During XRD refinement, **Fit log** lists Rwp,

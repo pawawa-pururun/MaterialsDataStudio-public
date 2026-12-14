@@ -119,6 +119,17 @@ the build target. The zoom controls use Liquid Glass from macOS 26 onward.
 
 ### Comparing datasets and refining XRD series on Mac
 
+On Mac, Control-click a dataset to duplicate it, remove it, or edit its name and tags.
+Open **Data and Branches…** in the Inspector to inspect raw and processed values.
+For MPMS and PPMS branches, row numbers refer to the full measurement, start at zero and include both endpoints.
+Choose a signal and click **Preview** before **Apply branches**. Applying an automatic split replaces existing branches.
+Refit branches after changing their range or mode. In Custom Plot, choose **Edit columns** to duplicate or delete columns.
+Click **Save edits** before moving to another page. The original measurement values remain available.
+
+For XRD, click **Estimate arPLS Background** to preview the curve, then enable **Subtract background**.
+For a simulated CIF phase, adjust particle size, isotropic strain and preferred orientation.
+Check the active session before applying wavelength or normalization to all patterns.
+
 In Materials Analysis, use the menu beside XRD, MPMS and PPMS to show or hide
 all datasets in the current measurement view or apply a color palette. Control-click
 a dataset to move it up or down. In Graph Editor, select a trace in the Inspector,

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -29,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.export import export_numeric
+from materials_data_studio.core.measurement_branches import branch_controls
 from materials_data_studio.core.models import Dataset, ModuleType
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.core.source_io import import_source
@@ -101,7 +100,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         self._build_controls()
         self._build_layout()
         from materials_data_studio.ui.branch_controls import BranchControls
-        self.branch_controls = BranchControls(self.state, {"fit_min": self.fit_min, "fit_max": self.fit_max, "fit_formula": self.fit_formula})
+        self.branch_controls = BranchControls(self.state, branch_controls(self, "generic"))
         from materials_data_studio.ui.analysis_ranges import install_fit_range
         install_fit_range(self.plot_widget, self.fit_min, self.fit_max)
         self.dataset_list.current_dataset_changed.connect(self._load_selected)
@@ -315,33 +314,34 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         from materials_data_studio.ui.branch_controls import branch_context
         branch_context(self, dataset)
         self.columns.clear()
-        self.x_axis.clear()
-        self.y_axis.clear()
-        if dataset is None:
-            self.variables_label.setPlainText("Import a dataset to see available symbols.")
-            self._refresh_fit_result(None)
-            return
-        self.sample_weight.setValue(float(dataset.metadata.get("sample_weight_mg", 0)))
-        self.formula.setText(str(dataset.metadata.get("formula", "")))
-        self._update_sample_labels(dataset)
-        for descriptor in self._descriptors(dataset):
-            item = QListWidgetItem(
-                f"{descriptor.get('name')}  [{descriptor.get('symbol')}]"
-                + (" (text)" if descriptor.get("kind") == "text" else "")
-            )
-            item.setData(Qt.ItemDataRole.UserRole, descriptor.get("key"))
-            self.columns.addItem(item)
-        for descriptor in self._numeric_descriptors(dataset):
-            for combo in (self.x_axis, self.y_axis):
-                combo.addItem(descriptor.get("name", ""), descriptor.get("key"))
-        selected_x = str(dataset.metadata.get("generic_x", ""))
-        selected_y = str(dataset.metadata.get("generic_y", ""))
-        for combo, key in ((self.x_axis, selected_x), (self.y_axis, selected_y)):
-            index = combo.findData(key)
-            if index >= 0:
-                combo.setCurrentIndex(index)
-        if self.y_axis.count() > 1 and self.y_axis.currentIndex() == 0 and not selected_y:
-            self.y_axis.setCurrentIndex(1)
+        with QSignalBlocker(self.x_axis), QSignalBlocker(self.y_axis):
+            self.x_axis.clear()
+            self.y_axis.clear()
+            if dataset is None:
+                self.variables_label.setPlainText("Import a dataset to see available symbols.")
+                self._refresh_fit_result(None)
+                return
+            self.sample_weight.setValue(float(dataset.metadata.get("sample_weight_mg", 0)))
+            self.formula.setText(str(dataset.metadata.get("formula", "")))
+            self._update_sample_labels(dataset)
+            for descriptor in self._descriptors(dataset):
+                item = QListWidgetItem(
+                    f"{descriptor.get('name')}  [{descriptor.get('symbol')}]"
+                    + (" (text)" if descriptor.get("kind") == "text" else "")
+                )
+                item.setData(Qt.ItemDataRole.UserRole, descriptor.get("key"))
+                self.columns.addItem(item)
+            for descriptor in self._numeric_descriptors(dataset):
+                for combo in (self.x_axis, self.y_axis):
+                    combo.addItem(descriptor.get("name", ""), descriptor.get("key"))
+            selected_x = str(dataset.metadata.get("generic_x", ""))
+            selected_y = str(dataset.metadata.get("generic_y", ""))
+            for combo, key in ((self.x_axis, selected_x), (self.y_axis, selected_y)):
+                index = combo.findData(key)
+                if index >= 0:
+                    combo.setCurrentIndex(index)
+            if self.y_axis.count() > 1 and self.y_axis.currentIndex() == 0 and not selected_y:
+                self.y_axis.setCurrentIndex(1)
         symbols = [
             descriptor.get("symbol", "") for descriptor in self._numeric_descriptors(dataset)
         ]
@@ -375,20 +375,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         descriptor = self._current_descriptor(dataset)
         if descriptor is None:
             return
-        key = f"calculated_{uuid.uuid4().hex}"
-        name = f"{descriptor.get('name', 'Column')} copy"
-        dataset.processed_data[key] = np.array(self._array(dataset, descriptor), copy=True)
-        self._descriptors(dataset).append(
-            {
-                "key": key,
-                "name": name,
-                "symbol": self._unique_symbol(dataset, name),
-                "kind": descriptor.get("kind", "numeric"),
-                "origin": "duplicate",
-            }
-        )
-        self.state.modified = True
-        self._load_selected(dataset)
+        self.apply_duplicate_column(dataset, descriptor)
 
     def _delete_column(self) -> None:
         dataset = self.dataset_list.current_dataset()
@@ -397,12 +384,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         descriptor = self._current_descriptor(dataset)
         if descriptor is None:
             return
-        self._descriptors(dataset).remove(descriptor)
-        dataset.processed_data.pop(descriptor["key"], None)
-        from materials_data_studio.core.processing import invalidate_results
-        invalidate_results(dataset, "Input column removed")
-        self.state.modified = True
-        self._load_selected(dataset)
+        self.apply_delete_column(dataset, descriptor)
 
     def _edit_column(self) -> None:
         dataset = self.dataset_list.current_dataset()
@@ -434,15 +416,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
             show_error(self, "Column Edit Error", str(exc))
             dialog.deleteLater()
             return
-        dataset.processed_data[descriptor["key"]] = edited
-        from materials_data_studio.core.processing import invalidate_results
-        invalidate_results(dataset, "Input column edited")
-        if descriptor.get("origin") == "calculated":
-            descriptor["frozen"] = True
-            descriptor.pop("stale", None)
-        dataset.analysis_results.pop("generic_fit", None)
-        self.state.modified = True
-        self.refresh_plot()
+        self.apply_edit_column(dataset, descriptor, edited)
         dialog.deleteLater()
 
     def _choose_color(self) -> None:

@@ -41,22 +41,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from materials_data_studio.core.models import (
-    AxisType,
-    Dataset,
-    ModuleType,
-    NormalizationMode,
-    PlotStyle,
-)
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.core.workers import Worker
-from materials_data_studio.modules.xrd.cif_backend import (
-    extract_cif_symmetry,
-    extract_cif_tables,
-)
-from materials_data_studio.modules.xrd.peak_fitting.configuration import (
-    phase_document,
-)
 from materials_data_studio.modules.xrd.peak_fitting.export import (
     export_analysis_log,
     export_fit_data,
@@ -79,15 +65,10 @@ from materials_data_studio.modules.xrd.peak_fitting.peak_workflow import PeakWor
 from materials_data_studio.modules.xrd.peak_fitting.reflections import (
     group_reflections,
 )
-from materials_data_studio.modules.xrd.transforms import (
-    normalization_factor,
-    process_intensity,
-)
 from materials_data_studio.plotting.matplotlib_backend import (
     FIGURE_FILE_FILTERS,
     resolve_figure_export_path,
 )
-from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
@@ -100,7 +81,6 @@ from materials_data_studio.ui.action_layout import (
     set_feedback,
     set_result_table_density,
 )
-from materials_data_studio.ui.analysis_ranges import parse_excluded_ranges
 from materials_data_studio.ui.dialogs import show_error
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.localization import tr
@@ -233,20 +213,6 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         self._restoring = False
         self.apply_theme(theme)
         self._refresh_plots()
-
-    @staticmethod
-    def compatible_datasets(state: ProjectState) -> list[Dataset]:
-        """Return experimental angle-dispersive datasets only."""
-        return [
-            dataset
-            for dataset in state.datasets
-            if dataset.module_type is ModuleType.XRD
-            and not dataset.metadata.get("is_simulated_phase")
-            and not dataset.metadata.get("phase_annotation")
-            and not dataset.metadata.get("fit_model")
-            and str(dataset.metadata.get("source_axis", "two_theta"))
-            == AxisType.TWO_THETA.value
-        ]
 
     def _spin(
         self,
@@ -627,14 +593,10 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         options: dict[str, Any] = dict(smoothness=self.arpls_smoothness.value(), convergence_ratio=self.arpls_ratio.value(), max_iterations=self.arpls_iterations.value())
         cancelled = self._background_stop
         def complete(background):
-            from materials_data_studio.core.processing import record_operation
             if self.sequence_apply is not None:
                 self.sequence_background = background
             else:
-                dataset.processed_data["background"] = background
-                dataset.metadata.update(background_method="arpls", background_enabled=True, background_preview=False,
-                                        arpls_smoothness=options["smoothness"], arpls_convergence_ratio=options["convergence_ratio"], arpls_max_iterations=options["max_iterations"])
-                record_operation(dataset, "background", options)
+                self._save_background(dataset, background, options)
                 self.state.modified = True
             self._result = None
             self._set_result_actions(False)
@@ -672,33 +634,6 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         for phase in self.phase_datasets(self.state):
             self.phase_combo.addItem(phase.display_name, phase.dataset_id)
         self.phase_combo.blockSignals(False)
-
-    def _experimental_arrays(
-        self, dataset: Dataset
-    ) -> tuple[np.ndarray, np.ndarray]:
-        if (
-            str(dataset.metadata.get("source_axis", AxisType.TWO_THETA.value))
-            != AxisType.TWO_THETA.value
-        ):
-            raise ValueError("TOF datasets are not supported by this Bragg-angle fit.")
-        x = np.asarray(dataset.array("x"), dtype=float)
-        raw = np.asarray(dataset.array("intensity"), dtype=float)
-        if self.sequence_apply is not None:
-            return x, raw
-        y = process_intensity(
-            x,
-            raw,
-            normalization=NormalizationMode(
-                str(dataset.metadata.get("normalization", "none"))
-            ),
-            scale=float(dataset.metadata.get("scale", 1.0)),
-            offset=float(dataset.metadata.get("offset", 0.0)),
-            background=dataset.processed_data.get("background"),
-            subtract_background=bool(
-                dataset.metadata.get("background_enabled", False)
-            ),
-        )
-        return x, y
 
     def _initialize_selection(self) -> None:
         enabled = self.dataset_combo.count() > 0 and self.phase_combo.count() > 0
@@ -772,9 +707,6 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         self._result = None
         self._set_result_actions(False)
         return True
-
-    def _excluded_ranges(self) -> tuple[tuple[float, float], ...]:
-        return parse_excluded_ranges(self.exclusions.text())
 
     def _current_table_parameters(self) -> dict[str, FitParameter]:
         values = {}
@@ -853,10 +785,10 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
                     else f"{parameter.standard_error:.6g}"
                 )
                 for column, value in (
-                    (2, f"{parameter.value:.12g}"),
+                    (2, str(float(parameter.value))),
                     (3, error),
-                    (4, f"{parameter.lower:.12g}"),
-                    (5, f"{parameter.upper:.12g}"),
+                    (4, str(float(parameter.lower))),
+                    (5, str(float(parameter.upper))),
                     (6, parameter.unit),
                     (7, parameter.status),
                 ):
@@ -906,74 +838,6 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
                 error_item.setText("—")
         set_feedback(self.progress_label, tr("Fit results are stale" if self._stale_fit else "Not fitted"), "warning" if self._stale_fit else "information")
         self._preview_timer.start()
-
-    def _configuration(self) -> FitConfiguration:
-        dataset, phase = self._dataset(), self._phase()
-        if dataset is None or phase is None or not self.phase_enabled.isChecked():
-            raise ValueError("Select and enable an experimental dataset and CIF phase.")
-        x, y = self._experimental_arrays(dataset)
-        document = phase_document(phase)
-        cell, _sites, _warnings = extract_cif_tables(document)
-        symmetry = extract_cif_symmetry(document)
-        current_background = dataset.processed_data.get("background")
-        if current_background is not None:
-            normalization = NormalizationMode(
-                str(dataset.metadata.get("normalization", "none"))
-            )
-            scale = float(dataset.metadata.get("scale", 1.0))
-            offset = float(dataset.metadata.get("offset", 0.0))
-            raw = np.asarray(dataset.array("intensity"), dtype=float)
-            if dataset.metadata.get("background_enabled", False):
-                current_background = np.full_like(raw, offset)
-            else:
-                current_background = (
-                    np.asarray(current_background, dtype=float)
-                    * normalization_factor(x, raw, normalization)
-                    * scale
-                    + offset
-                )
-        else:
-            current_background = np.zeros_like(y)
-        if self.sequence_apply is not None:
-            current_background = self.sequence_background if self.sequence_background is not None else np.zeros_like(y)
-        uncertainty = next(
-            (
-                np.asarray(dataset.array(name), dtype=float)
-                for name in ("intensity_error", "uncertainty", "sigma")
-                if name in dataset.raw_data or name in dataset.processed_data
-            ),
-            None,
-        )
-        return FitConfiguration(
-            dataset.dataset_id,
-            dataset.display_name,
-            phase.dataset_id,
-            phase.display_name,
-            phase.source_filename,
-            x,
-            y,
-            self._reflections(),
-            cell,
-            symmetry.crystal_system,
-            self._current_table_parameters(),
-            (self.fit_min.value(), self.fit_max.value()),
-            self._excluded_ranges(),
-            str(self.intensity_mode.currentData()),
-            self.grouping_factor.value(),
-            "current",
-            0,
-            (
-                np.asarray(current_background, dtype=float)
-                if current_background is not None
-                else None
-            ),
-            str(self.weighting.currentData()),
-            uncertainty,
-            str(self.loss.currentData()),
-            le_bail_cycles=self.le_bail_cycles.value(),
-            radiation=self.radiation.currentData(),
-            alpha2_ratio=self.alpha2_ratio.value(),
-        )
 
     def _run_or_stop_fit(self) -> None:
         if self._fit_worker is not None:
@@ -1074,30 +938,7 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
             set_feedback(self.progress_label, "Fit finished without convergence", "warning")
         state = tr("Converged") if statistics.success else tr("Review required")
         self.results_drawer.summary.setText(f"{state} · Rwp {statistics.r_wp:.2%}")
-        lines = [
-            f"Success: {statistics.success}",
-            statistics.message,
-            f"Points: {statistics.data_points}; excluded: {statistics.excluded_points}",
-            f"Nonlinear parameters: {statistics.nonlinear_parameters}; "
-            f"linear parameters: {statistics.linear_parameters}; "
-            f"groups: {statistics.active_groups}",
-            f"SSR: {statistics.sum_squared_residuals:.7g}; "
-            f"RMS: {statistics.rms_residual:.7g}",
-            f"Rp: {statistics.r_p:.7g}; Rwp residual indicator: {statistics.r_wp:.7g}",
-            (
-                "Reduced χ² residual indicator: "
-                + (
-                    f"{statistics.reduced_chi_square:.7g}"
-                    if statistics.reduced_chi_square is not None
-                    else "not meaningful"
-                )
-            ),
-            f"Optimizer evaluations: {statistics.evaluations}",
-            f"Le Bail cycles: {statistics.cycles}",
-        ]
-        if result.warnings:
-            lines.extend(["", "Warnings:", *result.warnings])
-        self.status.setPlainText("\n".join(lines))
+        self._describe_result(result)
         self.state.modified = True
 
     def _fit_error(self, message: str, traceback_text: str) -> None:
@@ -1190,76 +1031,9 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
             exclusions = self._excluded_ranges()
         except Exception:
             return
-        try:
-            calculated, background, groups = preview_pattern(
-                self._configuration()
-            )
-        except Exception:
-            if self._result is not None and np.array_equal(self._result.x, x):
-                calculated = self._result.calculated
-                background = self._result.background
-                groups = self._result.groups
-            else:
-                calculated = np.zeros_like(observed)
-                background = np.zeros_like(observed)
-                groups = []
-        self._preview_groups = groups
+        main_spec, residual_spec, groups = self._fit_preview(x, observed, preview_pattern)
+        residual_spec.y_label = tr("Residual")
         self._fill_reflection_table(groups)
-        residual = observed - calculated
-        main_spec = PlotSpec(
-            "2θ (deg)",
-            "Intensity",
-            [
-                CurveSpec(
-                    x,
-                    observed,
-                    "Observed",
-                    PlotStyle(
-                        color="#334155",
-                        line_width=0.8,
-                        marker="none",
-                        legend_text="Observed",
-                    ),
-                ),
-                CurveSpec(
-                    x,
-                    calculated,
-                    "Calculated",
-                    PlotStyle(
-                        color="#DC2626",
-                        line_width=1.5,
-                        marker="none",
-                        legend_text="Calculated",
-                    ),
-                ),
-                CurveSpec(
-                    x,
-                    background,
-                    "Background",
-                    PlotStyle(
-                        color="#F59E0B",
-                        line_style="--",
-                        line_width=1.2,
-                        marker="none",
-                        legend_text="Background",
-                    ),
-                ),
-            ],
-            title="Observed, calculated, background, and CIF reflection ticks",
-        )
-        residual_spec = PlotSpec(
-            "2θ (deg)",
-            tr("Residual"),
-            [
-                CurveSpec(
-                    x,
-                    residual,
-                    "Residual",
-                    PlotStyle(color="#475569", line_width=0.9, marker="none"),
-                )
-            ],
-            legend_enabled=False,
-        )
         render_plot(self.main_plot, main_spec)
         render_plot(self.residual_plot, residual_spec)
         main_item, residual_item = self.main_plot.getPlotItem(), self.residual_plot.getPlotItem()
@@ -1310,23 +1084,12 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
                 excluded_region.setZValue(-10)
                 plot.addItem(excluded_region)
         if groups:
-            minimum = float(np.nanmin(observed))
-            span = max(float(np.nanmax(observed) - minimum), 1.0)
-            tick_x = []
-            tick_y = []
-            for group in groups:
-                position = (
-                    group.fitted_two_theta_deg
-                    if np.isfinite(group.fitted_two_theta_deg)
-                    else group.calculated_two_theta_deg
-                )
-                tick_x.extend([position, position, np.nan])
-                tick_y.extend(
-                    [minimum - 0.08 * span, minimum - 0.02 * span, np.nan]
-                )
+            positions, low, high = self._tick_positions(groups, main_spec.curves[0].y)
+            tick_x = [[pos, pos, np.nan] for pos in positions]
+            tick_y = [[low, high, np.nan] for _ in positions]
             self.main_plot.plot(
-                np.asarray(tick_x),
-                np.asarray(tick_y),
+                np.asarray(tick_x).ravel(),
+                np.asarray(tick_y).ravel(),
                 pen=pg.mkPen("#2563EB", width=1),
             )
         self.main_plot.addItem(self.reflection_hover)
@@ -1367,24 +1130,7 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
                     )
                 )
                 self.reflection_table.setCellWidget(row, 0, checkbox)
-                hkl = "; ".join(
-                    " ".join(str(value) for value in member)
-                    for reflection in group.reflections
-                    for member in reflection.member_hkls
-                )
-                values = (
-                    str(group.group_id),
-                    group.phase_name,
-                    hkl,
-                    f"{group.calculated_two_theta_deg:.7g}",
-                    f"{group.fitted_two_theta_deg:.7g}",
-                    f"{group.calculated_d_a:.7g}",
-                    f"{group.fitted_d_a:.7g}",
-                    f"{group.calculated_intensity:.7g}",
-                    f"{group.fitted_area:.7g}",
-                    f"{group.fwhm_deg:.7g}",
-                    group.status,
-                )
+                values = self._reflection_values(group)
                 for column, value in enumerate(values, start=1):
                     self.reflection_table.setItem(
                         row, column, QTableWidgetItem(value)
@@ -1466,26 +1212,11 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         )
         if response != QMessageBox.StandardButton.Yes:
             return
-        self._result = None
-        self._undo_fit_state = None
         self._pending_fit_state = None
-        self._area_refine.clear()
         self.undo_fit_button.setEnabled(False)
         self._set_result_actions(False)
-        self.exclusions.clear()
-        self.background_mode.setCurrentIndex(
-            self.background_mode.findData("current")
-        )
-        self.intensity_mode.setCurrentIndex(
-            self.intensity_mode.findData("independent")
-        )
-        self.grouping_factor.setValue(0.5)
-        self.weighting.setCurrentIndex(self.weighting.findData("uniform"))
-        self.loss.setCurrentIndex(self.loss.findData("linear"))
-        self._set_full_range(refresh=False)
-        self._rebuild_parameters({})
-        self.status.setPlainText("Restored original CIF and dataset starting values.")
-        self._refresh_plots()
+        self.background_mode.setCurrentIndex(self.background_mode.findData("current"))
+        self._reset_fit_inputs()
 
     def _send_sequence_template(self) -> None:
         if self.sequence_template is None or self._fit_worker is not None:
@@ -1708,12 +1439,15 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
                 int(state.get("le_bail_cycles", 20))
             )
             self.background_order.setValue(int(state.get("background_order", 2)))
-            self.radiation.setCurrentText(state.get("radiation", "Cu Kα1"))
+            dataset = self._dataset()
+            default_radiation = dataset.metadata.get("radiation", "Cu Kα1") if dataset else "Cu Kα1"
+            self.radiation.setCurrentText(state.get("radiation", default_radiation))
             self.alpha2_ratio.setValue(float(state.get("alpha2_ratio", .5)))
             stored_parameters = {
                 name: FitParameter(**value)
                 for name, value in dict(state.get("parameters", {})).items()
             }
+            self._area_refine.clear()
             self._rebuild_parameters(stored_parameters)
             sizes = state.get("splitter_sizes")
             if isinstance(sizes, list):
