@@ -111,6 +111,9 @@ struct PeakFitEditor: View {
             if fit.choices["phase"]?.items.isEmpty != false {
                 Text("Import and simulate a CIF phase in XRD.").foregroundStyle(.secondary).font(.caption)
             }
+            Toggle("Enable selected phase", isOn: Binding(get: { fit.phaseEnabled }, set: {
+                submit("settings", fit: fit, extra: ["phaseEnabled": $0])
+            }))
             picker("Radiation", key: "radiation", fit: fit)
             picker("Intensity Model", key: "intensity_mode", fit: fit)
             picker("Weighting", key: "weighting", fit: fit)
@@ -120,7 +123,7 @@ struct PeakFitEditor: View {
             HStack {
                 Button("Run Fit") { submit("run", fit: fit) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!fit.backgroundReady || fit.choices["phase"]?.items.isEmpty != false)
+                    .disabled(!fit.phaseEnabled || !fit.backgroundReady || fit.choices["phase"]?.items.isEmpty != false)
                 Button("Undo Fit") { model.run("peak_fit_undo") }.disabled(!fit.canUndo)
             }
             Menu("Use as Sequential Template…") {
@@ -148,6 +151,10 @@ struct PeakFitEditor: View {
                 NumericFitField("Lower", value: parameter.lower) { change(parameter, "lower", $0, fit: fit) }
                 NumericFitField("Upper", value: parameter.upper) { change(parameter, "upper", $0, fit: fit) }
             }
+            if let error = parameter.standard_error {
+                Text("Standard error: \(error.formatted(.number.precision(.significantDigits(1...6))))")
+                    .font(.caption).monospacedDigit().textSelection(.enabled)
+            }
             Text(parameter.unit + " · " + parameter.status).font(.caption2).foregroundStyle(.secondary)
         }
     }
@@ -159,7 +166,12 @@ struct PeakFitEditor: View {
     private func results(_ fit: FitState) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let preview = model.fitPreview {
-                AnalysisPreview(image: preview, info: model.fitPlotInfo)
+                AnalysisPreview(model: model, image: preview, info: model.fitPlotInfo,
+                                setRange: fit.busy ? nil : { low, high in
+                    settings["fit_min"] = String(low)
+                    settings["fit_max"] = String(high)
+                    submit("settings", fit: fit)
+                })
                     .accessibilityLabel("Peak fitting preview")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(14)
@@ -172,12 +184,17 @@ struct PeakFitEditor: View {
                 reflectionTable(fit).frame(height: 120)
                 Divider()
             }
-            if !fit.status.isEmpty {
-                ScrollView {
-                    Text(fit.status).font(.caption).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            if !fit.status.isEmpty || !fit.progressDetails.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Fit log").font(.headline)
+                    ScrollView {
+                        Text([fit.status, fit.progressDetails].filter { !$0.isEmpty }.joined(separator: "\n"))
+                            .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .defaultScrollAnchor(fit.busy ? .bottom : .top)
                 }
-                .frame(height: 86)
+                .padding(8).frame(height: 122)
                 Divider()
             }
             HStack {

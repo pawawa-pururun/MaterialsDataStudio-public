@@ -67,6 +67,12 @@ center, and editing controls in the Inspector. Filter the source list using its
 search field. Drag the pane boundaries to resize them. Use the toolbar or
 the View menu to show and hide the sidebar and Inspector.
 
+On an analysis plot, left-drag to pan, right-drag to zoom into a rectangle, or use the wheel
+or a pinch gesture. Right-click to enter **Axis limits** or choose **View All** to reset.
+Use **Dataset style** to edit the selected curve’s line, markers and legend text.
+Residuals with the same horizontal coordinate appear below the main plot and zoom with it.
+In XRD Peak Fitting, **Fit log** reports Rwp and changes for each Le Bail cycle.
+
 Import synthetic or measured XRD, MPMS and PPMS data in Materials Analysis.
 Use the toolbar to save an MDSS session, export the figure, or transfer the
 active plot into Graph Editor. Edit axes and trace appearance in the Inspector,

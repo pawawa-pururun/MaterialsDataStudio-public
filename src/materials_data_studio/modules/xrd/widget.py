@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import math
-from contextlib import suppress
 from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Any, cast
@@ -32,7 +30,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from materials_data_studio.core.exceptions import InvalidAxisConversionError
 from materials_data_studio.core.export import export_numeric
 from materials_data_studio.core.models import (
     AxisType,
@@ -59,12 +56,10 @@ from materials_data_studio.modules.xrd.cif_profile import apply_cif_profile
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.dataset_tree import XrdDatasetTree
 from materials_data_studio.modules.xrd.display_cache import DisplayDataCache
-from materials_data_studio.modules.xrd.models import TofCalibration
 from materials_data_studio.modules.xrd.parser import (
     parse_xrd_rasx,
     parse_xrd_text,
 )
-from materials_data_studio.modules.xrd.radiation import CU_ALPHA1, CU_ALPHA2, CU_BETA
 from materials_data_studio.modules.xrd.simulation import (
     OccupancyPreviewModel,
     SimulatedPattern,
@@ -78,7 +73,6 @@ from materials_data_studio.modules.xrd.simulation import (
 )
 from materials_data_studio.modules.xrd.transforms import (
     convert_x_axis,
-    tof_to_d,
 )
 from materials_data_studio.modules.xrd.xrd_workflow import XrdWorkflow
 from materials_data_studio.plotting.colors import color_code, qt_color
@@ -975,37 +969,6 @@ class XrdWidget(QWidget, XrdWorkflow):
         if value is not None:
             self.wavelength.setValue(value)
         self._apply_selected_settings()
-
-    def _cursor_readout(self, x: float, radiation: bool) -> tuple[str, list[tuple[str, float]]]:
-        axis = AxisType(str(self.display_axis.currentData()))
-        wavelength = CU_ALPHA1 if radiation and axis == AxisType.TWO_THETA else self.wavelength.value()
-        angle = math.nan
-        spacing = math.nan
-        if axis == AxisType.TWO_THETA:
-            angle = x
-            if 0 < angle <= 180:
-                spacing = wavelength / (2 * math.sin(math.radians(angle / 2)))
-        else:
-            if axis == AxisType.D_SPACING:
-                spacing = x
-            elif axis == AxisType.INV_D and x > 0:
-                spacing = 1 / x
-            elif axis == AxisType.TOF:
-                with suppress(InvalidAxisConversionError):
-                    spacing = float(tof_to_d(x, TofCalibration(
-                        self.difa.value(), self.difc.value(), self.tzero.value()
-                    )).item())
-            if spacing >= wavelength / 2:
-                angle = math.degrees(2 * math.asin(wavelength / (2 * spacing)))
-        guides = []
-        if radiation and axis == AxisType.TWO_THETA and math.isfinite(spacing):
-            for label, wave in (("Cu Kα2", CU_ALPHA2), ("Cu Kβ", CU_BETA)):
-                if spacing >= wave / 2:
-                    guides.append((label, math.degrees(2 * math.asin(wave / (2 * spacing)))))
-        angle_text = f"{angle:.6g}°" if math.isfinite(angle) else "—"
-        spacing_text = f"{spacing:.6g} Å" if math.isfinite(spacing) and spacing > 0 else "—"
-        other = "" if axis in (AxisType.TWO_THETA, AxisType.D_SPACING) else f"{AXIS_LABELS[axis]} = {x:.6g} · "
-        return f"{other}2θ = {angle_text} · d = {spacing_text}", guides
 
     def _build_cif_profile_controls(self) -> None:
         size_form = self._size_strain_form

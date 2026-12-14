@@ -91,6 +91,7 @@ class PhaseAnalysis(SearchWorkflow):
         self.form = PhaseSettings()
         self.status, self.details = Text(), Text()
         self.job: Task | None = None
+        self._theme = "light"
         self.plot = None
         self._preview_cache = None
         self.preview_pending = True
@@ -264,7 +265,13 @@ class PhaseWorkspace:
         if window._busy:
             raise ValueError("Wait for the phase calculation or stop it before editing.")
 
-        if action == "dataset":
+        if action == "scale":
+            factor = float(request["factor"])
+            if not math.isfinite(factor) or factor <= 0:
+                raise ValueError("Choose a positive stick height.")
+            window.stick_scale = min(1000., max(.001, window.stick_scale * factor))
+            window.changed()
+        elif action == "dataset":
             index = window.dataset_combo.findData(request["value"])
             if index < 0:
                 raise ValueError("The experimental dataset is no longer available.")

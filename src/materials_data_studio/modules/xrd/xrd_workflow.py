@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import logging
+import math
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,7 @@ from materials_data_studio.modules.xrd.parser import (
     XrdParseResult,
 )
 from materials_data_studio.modules.xrd.peak_fitting.models import PeakFitResult
+from materials_data_studio.modules.xrd.radiation import CU_ALPHA1, CU_ALPHA2, CU_BETA
 from materials_data_studio.modules.xrd.simulation import (
     SimulatedPattern,
     display_pattern_data,
@@ -42,6 +45,7 @@ from materials_data_studio.modules.xrd.simulation import (
 from materials_data_studio.modules.xrd.transforms import (
     convert_x_axis,
     normalization_factor,
+    tof_to_d,
 )
 from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.styles import default_plot_style
@@ -218,6 +222,37 @@ class XrdWorkflow:
             pattern.occupancy_model, dataset.processed_data, dataset.metadata
         )
         self.refresh()
+
+    def _cursor_readout(self: Any, x: float, radiation: bool) -> tuple[str, list[tuple[str, float]]]:
+        axis = AxisType(str(self.display_axis.currentData()))
+        wavelength = CU_ALPHA1 if radiation and axis == AxisType.TWO_THETA else self.wavelength.value()
+        angle = math.nan
+        spacing = math.nan
+        if axis == AxisType.TWO_THETA:
+            angle = x
+            if 0 < angle <= 180:
+                spacing = wavelength / (2 * math.sin(math.radians(angle / 2)))
+        else:
+            if axis == AxisType.D_SPACING:
+                spacing = x
+            elif axis == AxisType.INV_D and x > 0:
+                spacing = 1 / x
+            elif axis == AxisType.TOF:
+                with suppress(InvalidAxisConversionError):
+                    spacing = float(tof_to_d(x, TofCalibration(
+                        self.difa.value(), self.difc.value(), self.tzero.value()
+                    )).item())
+            if spacing >= wavelength / 2:
+                angle = math.degrees(2 * math.asin(wavelength / (2 * spacing)))
+        guides = []
+        if radiation and axis == AxisType.TWO_THETA and math.isfinite(spacing):
+            for label, wave in (("Cu Kα2", CU_ALPHA2), ("Cu Kβ", CU_BETA)):
+                if spacing >= wave / 2:
+                    guides.append((label, math.degrees(2 * math.asin(wave / (2 * spacing)))))
+        angle_text = f"{angle:.6g}°" if math.isfinite(angle) else "—"
+        spacing_text = f"{spacing:.6g} Å" if math.isfinite(spacing) and spacing > 0 else "—"
+        other = "" if axis in (AxisType.TWO_THETA, AxisType.D_SPACING) else f"{AXIS_LABELS[axis]} = {x:.6g} · "
+        return f"{other}2θ = {angle_text} · d = {spacing_text}", guides
 
     def build_plot_spec(self: Any) -> PlotSpec:
         """Build one PlotSpec using each dataset's wavelength and processing state."""

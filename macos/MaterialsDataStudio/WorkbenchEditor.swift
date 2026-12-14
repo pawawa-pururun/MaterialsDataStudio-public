@@ -177,7 +177,7 @@ struct WorkbenchEditor: View {
                 .frame(maxHeight: 75)
             }
             if let preview = model.workbenchPreview {
-                Image(nsImage: preview).resizable().scaledToFit()
+                AnalysisPreview(model: model, image: preview, info: model.workbenchPlotInfo)
                     .frame(maxWidth: .infinity, maxHeight: 245)
                     .accessibilityLabel("Recipe Figure Preview")
             }

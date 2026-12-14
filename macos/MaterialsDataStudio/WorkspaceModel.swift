@@ -11,6 +11,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var fitPreview: NSImage?
     @Published var phasePlotInfo: PlotInfo?
     @Published var fitPlotInfo: PlotInfo?
+    @Published var workbenchPlotInfo: PlotInfo?
     @Published var workbenchPreview: NSImage?
     @Published var busy = false
     @Published var requestedUpdateCheck = false
@@ -92,6 +93,7 @@ final class WorkspaceModel: ObservableObject {
                 var result = try await engine.send(command, values: request)
                 if result.previewUnchanged {
                     result.preview = workspace.preview
+                    result.plotInfo = workspace.plotInfo
                 } else if result.preview != workspace.preview {
                     preview = result.preview.flatMap { NSImage(data: $0) }
                 }
@@ -114,9 +116,13 @@ final class WorkspaceModel: ObservableObject {
                     fitPlotInfo = nil
                 }
                 if let workbench = result.workbench {
-                    if !workbench.previewUnchanged { workbenchPreview = workbench.preview.flatMap { NSImage(data: $0) } }
+                    if !workbench.previewUnchanged {
+                        workbenchPreview = workbench.preview.flatMap { NSImage(data: $0) }
+                        workbenchPlotInfo = workbench.plotInfo
+                    }
                 } else {
                     workbenchPreview = nil
+                    workbenchPlotInfo = nil
                 }
                 workspace = result
                 succeeded = true
@@ -124,6 +130,22 @@ final class WorkspaceModel: ObservableObject {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    // Plot requests share the serial service connection, but never replace
+    // the session snapshot or block the stop button during a running fit.
+    func cursorReading(token: String, axis: Int, x: Double, y: Double,
+                       tolerance: Double, radiation: Bool) async throws -> PlotReading? {
+        let result = try await engine.send("plot_cursor", values: [
+            "token": token, "axis": axis, "x": x, "y": y, "tolerance": tolerance, "radiation": radiation
+        ])
+        return result.cursor
+    }
+
+    func redraw(token: String, ranges: [[Double]], grid: [Bool], legend: Bool) async throws -> WorkspaceState {
+        try await engine.send("plot_redraw", values: [
+            "token": token, "ranges": ranges, "grid": grid, "legend": legend
+        ])
     }
 
     private func choose(_ types: [UTType]) -> URL? {

@@ -497,7 +497,13 @@ struct WorkspaceView: View {
     private var plotCanvas: some View {
             ZStack(alignment: .bottom) {
                 GeometryReader { geometry in
-                    if let image = model.preview {
+                    if !isGraph, let image = model.preview, let info = state.plotInfo {
+                        AnalysisPreview(model: model, image: image, info: info,
+                                        setRange: state.canSetRange == true ? { low, high in
+                            model.run("analysis_range", ["token": info.token, "bounds": [low, high]])
+                        } : nil)
+                            .padding(8)
+                    } else if let image = model.preview {
                         ScrollView([.horizontal, .vertical]) {
                             Image(nsImage: image)
                                 .resizable()
@@ -523,7 +529,7 @@ struct WorkspaceView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                if model.preview != nil {
+                if isGraph && model.preview != nil {
                     zoomBar.padding(.bottom, 16)
                 }
             }
@@ -601,6 +607,18 @@ struct WorkspaceView: View {
                                 model.run("xrd_option", ["id": option.id, "value": $0])
                             }
                             .id("\(option.id)-\(option.number ?? 0)")
+                        }
+                    }
+                    if let selected = state.analysisSelected, let fields = state.styleFields {
+                        DisclosureGroup("Dataset style") {
+                            ForEach(fields) { field in
+                                AnalysisOptionEditor(option: field) {
+                                    model.run("analysis_style", ["dataset": selected, "id": field.id, "value": $0])
+                                }
+                            }
+                            Button("Reset Style") {
+                                model.run("analysis_style", ["dataset": selected, "id": "reset"])
+                            }
                         }
                     }
                     if let feedback = state.analysisFeedback, !feedback.isEmpty {

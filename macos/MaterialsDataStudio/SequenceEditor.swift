@@ -72,7 +72,7 @@ struct SequenceEditor: View {
                         .frame(minWidth: 520)
                         .disabled(state.busy || model.busy)
                     if let preview {
-                        AnalysisPreview(image: preview, info: plotInfo)
+                        AnalysisPreview(model: model, image: preview, info: plotInfo)
                             .frame(minWidth: 170, idealWidth: 320)
                     }
                 }

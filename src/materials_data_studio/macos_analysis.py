@@ -145,6 +145,9 @@ class Diffraction(Analysis, XrdWorkflow, XrdModuleState):
         self.stacking_offset = Scalar(100.0, -1000000000000.0, 1000000000000.0, 2)
         self.transparent = Flag(False)
         self.wavelength = Scalar(1.540598, 0.01, 10.0, 6)
+        self.difa = Scalar(0, -1e12, 1e12, 6)
+        self.difc = Scalar(0, -1e12, 1e12, 6)
+        self.tzero = Scalar(0, -1e12, 1e12, 6)
         self.wavelength_preset = Choice(['Cu Kα1/2', 'Cu Kα1', 'Cu Kα average', 'Mo Kα1', 'Co Kα1', 'Fe Kα1', 'Cr Kα1', 'Ag Kα1', 'Custom'])
 
     def _load_selected(self, dataset: Dataset) -> None:
@@ -152,6 +155,9 @@ class Diffraction(Analysis, XrdWorkflow, XrdModuleState):
         self.scale.setValue(meta.get("scale", 1.0))
         self.offset.setValue(meta.get("offset", 0.0))
         self.normalization.setCurrentIndex(self.normalization.findData(meta.get("normalization", "none")))
+        calibration = meta.get("tof_calibration")
+        for name in ("difa", "difc", "tzero"):
+            getattr(self, name).setValue(calibration.get(name, 0.) if isinstance(calibration, dict) else 0.)
         self.wavelength.setValue(meta.get("wavelength_a", 1.540598))
         self.wavelength_preset.setCurrentText(meta.get("radiation", "Custom"))
 
@@ -166,12 +172,20 @@ class Diffraction(Analysis, XrdWorkflow, XrdModuleState):
                                         ("Automatic multiplier" if log else "Automatic offset", "automatic")]
             self.stacking_offset.low = 1.0 if log else -1e12
             self.stacking_offset.setValue(self.stacking_offset.value())
-        if dataset is not None and name in {"wavelength", "normalization", "scale", "offset"}:
+        if dataset is not None and name in {"difa", "difc", "tzero"}:
+            dataset.metadata["tof_calibration"] = {key: getattr(self, key).value() for key in ("difa", "difc", "tzero")}
+        if name == "wavelength_preset":
+            from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
+
+            value = WAVELENGTH_PRESETS_A[self.wavelength_preset.currentText()]
+            if value is not None:
+                self.wavelength.setValue(value)
+        if dataset is not None and name in {"wavelength", "wavelength_preset", "normalization", "scale", "offset"}:
             if name == "wavelength":
                 self.wavelength_preset.setCurrentText("Custom")
             dataset.metadata.update(wavelength_a=self.wavelength.value(), radiation=self.wavelength_preset.currentText(),
                                     normalization=self.normalization.currentData(), scale=self.scale.value(), offset=self.offset.value())
-            if name == "wavelength" and dataset.metadata.get("is_simulated_phase"):
+            if name in {"wavelength", "wavelength_preset"} and dataset.metadata.get("is_simulated_phase"):
                 self._recalculate_cif_dataset(dataset, show_progress=False)
         self.refresh_plot()
 

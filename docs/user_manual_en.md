@@ -259,6 +259,11 @@ right-drag zooms to a rectangular region. Right-click and choose `View All` to
 auto-scale both axes. `Plot Options > Legends` toggles the legend. Top and right
 spines and inward ticks are visible by default.
 
+On Mac, pinch to zoom or use the wheel. Right-click or open **Plot Options** to choose the active
+axes, grid lines, legend and cursor. **View All** restores the initial range. On supported plots,
+choose **Set fit range** and drag horizontally. During XRD refinement, **Fit log** lists Rwp,
+individual parameter changes and the largest parameter and area changes for each Le Bail cycle.
+
 The main **View** menu also shows the active Interactive Plot's options,
 including axis range, mouse mode, and export. Under **Plot Options**, enable
 **Plot Cursor** to show a vertical line. The X position appears beside its

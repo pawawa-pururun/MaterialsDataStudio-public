@@ -61,6 +61,14 @@ def build_figure(
         dpi=spec.dpi,
     )
     axis = figure.add_subplot(111)
+    draw_spec(axis, spec, appearance=appearance, theme=theme)
+    figure.tight_layout()
+    return figure
+
+
+def draw_spec(axis: Any, spec: PlotSpec, *, appearance: PlotAppearance | None, theme: str) -> None:
+    """Draw one panel, including in a linked pattern/residual figure."""
+    figure = axis.figure
     for curve in spec.curves:
         style = curve.style
         from materials_data_studio.plotting.marker_symbols import mpl_symbol
@@ -181,8 +189,6 @@ def build_figure(
             for text in legend.get_texts():
                 text.set_color(colors.legend_text)
                 text.set_fontsize(appearance.legend_font_size)
-    figure.tight_layout()
-    return figure
 
 
 def export_figure(

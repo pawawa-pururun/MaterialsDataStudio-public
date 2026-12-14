@@ -1020,20 +1020,7 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         def report(progress: FitProgress) -> None:
             if progress_emitter is None:
                 return
-            percent = round(100 * progress.cycle / progress.total_cycles)
-            changes = ", ".join(
-                f"{name} {value:+.4g}"
-                for name, value in progress.parameter_changes.items()
-            )
-            detail = (
-                f"Cycle {progress.cycle}/{progress.total_cycles} | "
-                f"Rwp {progress.r_wp:.6g} | "
-                f"max parameter Δ {progress.maximum_parameter_change:.4g} | "
-                f"max area Δ {progress.maximum_area_change:.4g}"
-            )
-            if changes:
-                detail += f"\n  {changes}"
-            progress_emitter(percent, detail)
+            progress_emitter(*progress.display())
 
         worker = Worker(
             fit_pattern,
