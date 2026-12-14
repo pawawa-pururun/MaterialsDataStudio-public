@@ -29,7 +29,6 @@ from materials_data_studio.modules.xrd.phase_search import experimental_data
 from materials_data_studio.modules.xrd.simulation import display_pattern_data, simulate_cif
 from materials_data_studio.plotting.appearance import load_plot_appearance
 from materials_data_studio.plotting.figure_export import (
-    analysis_view_range,
     export_plot_curves,
     figure_export_spec,
 )
@@ -143,7 +142,7 @@ def test_native_preferences_and_export_reuse_shared_appearance(tmp_path, monkeyp
     spec = workspace.analysis_plot()
     assert spec is not None
     expected = tmp_path / "expected.png"
-    view_range = analysis_view_range(spec)
+    view_range = workspace.plots["main"].widgets[0].getViewBox().viewRange()
     export_figure(expected, figure_export_spec(spec, 10.0, 8.0, 200, False, view_range=view_range),
                   appearance=load_plot_appearance(), theme="dark")
     assert_same_pixels(expected, output_after)
@@ -189,7 +188,7 @@ def test_analysis_workspace_saves_and_exports_same_figure(tmp_path, monkeypatch)
     assert spec is not None and spec.curves
     expected = tmp_path / "qt.png"
     actual = tmp_path / "swift.png"
-    view_range = analysis_view_range(spec)
+    view_range = workspace.plots["main"].widgets[0].getViewBox().viewRange()
     export_figure(expected, figure_export_spec(spec, spec.figure_width_cm, spec.figure_height_cm,
                                               spec.dpi, spec.transparent, view_range=view_range),
                   appearance=load_plot_appearance())
@@ -322,6 +321,10 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(tmp_path, monkey
     assert initial["choices"]["phase"]["items"] and initial["parameters"]
     adapter = workspace.fit
     assert adapter is not None and adapter.window.main_plot is not None
+    group = adapter.window._preview_groups[0]
+    hover = workspace.dispatch({"command": "plot_cursor", "token": initial["plotInfo"]["token"],
+                                "axis": 0, "x": group.calculated_two_theta_deg, "y": 0., "tolerance": .1})
+    assert initial["plotInfo"]["hover"] and "hkl:" in hover["cursor"]["hover"]
     workspace.dispatch({"command": "peak_fit_background"})
     wait_until(lambda: not workspace.dispatch({"command": "peak_fit_poll"})["fit"]["busy"], timeout=30_000)
     assert workspace.dispatch({"command": "peak_fit_poll"})["fit"]["backgroundReady"]
@@ -422,6 +425,11 @@ def test_native_heat_capacity_fit_reuses_numerics_and_updates_the_plot(tmp_path,
     linked = workspace.dispatch({"command": "analysis_setting", "id": "show_low_residual", "value": True})
     assert len(linked["plotInfo"]["axes"]) == 2
     squared = workspace.dispatch({"command": "tab", "group": "plot", "index": 1})
+    import pyqtgraph as pg
+
+    items = workspace.plots["main"].widgets[1].getPlotItem().items
+    regions = [item.getRegion() for item in items if isinstance(item, pg.LinearRegionItem)]
+    assert regions == [(widget.entropy_min.value() ** 2, widget.entropy_max.value() ** 2)]
     workspace.dispatch({"command": "analysis_range", "token": squared["plotInfo"]["token"], "bounds": [4, 81]})
     assert (widget.low_min.value(), widget.low_max.value()) == (2, 9)
 
@@ -717,7 +725,7 @@ def test_interactive_plot_redraw_and_export(tmp_path, monkeypatch):
     assert zoom["plotInfo"]["axes"][0][4:] == ranges[0]
     assert zoom["plotInfo"]["home"] == info["home"]
     assert zoom["plotInfo"]["grid"] == [True, False]
-    assert not workspace.plots["main"].legends[0].get_visible()
+    assert not workspace.plots["main"].legends[0].isVisible()
     with pytest.raises(ValueError):
         workspace.dispatch({**request, "ranges": [[0, 0, 1, 2]]})
     assert workspace.plots["main"].limits() == ranges
@@ -737,7 +745,7 @@ def test_interactive_plot_redraw_and_export(tmp_path, monkeypatch):
         workspace.dispatch(request)
     log_zoom = workspace.dispatch({**request, "token": log["plotInfo"]["token"], "ranges": [[25., 45., 1., 3.]]})
     assert log_zoom["plotInfo"]["axes"][0][4:] == [25., 45., 1., 3.]
-    assert workspace.plots["main"].figure.axes[0].get_ylim() == (10, 1000)
+    assert workspace.plots["main"].widgets[0].getViewBox().viewRange()[1] == [1, 3]
 
 
 def test_xrd_radiation_and_arpls_controls(tmp_path, monkeypatch):

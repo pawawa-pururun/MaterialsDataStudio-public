@@ -71,9 +71,6 @@ from materials_data_studio.modules.xrd.simulation import (
     store_occupancy_preview_model,
     warm_cif_simulator,
 )
-from materials_data_studio.modules.xrd.transforms import (
-    convert_x_axis,
-)
 from materials_data_studio.modules.xrd.xrd_workflow import XrdWorkflow
 from materials_data_studio.plotting.colors import color_code, qt_color
 from materials_data_studio.plotting.interactive_cursor import PlotCursor
@@ -1754,69 +1751,12 @@ class XrdWidget(QWidget, XrdWorkflow):
         ):
             self._peak_label.hide()
             return
-        preview = self._live_cif_previews.get(dataset.dataset_id)
-        positions = np.asarray(
-            preview.two_theta_deg
-            if preview is not None
-            else dataset.metadata.get("stick_two_theta_deg", []),
-            dtype=float,
-        )
-        theta = np.deg2rad(positions / 2.0)
-        positions = (
-            positions
-            + float(dataset.metadata.get("simulation_zero_shift_deg", 0.0))
-            + float(dataset.metadata.get("simulation_displacement_coefficient_deg", 0.0))
-            * np.cos(theta)
-        )
-        d_spacing = np.asarray(
-            preview.d_spacing_a
-            if preview is not None and preview.d_spacing_a is not None
-            else dataset.metadata.get("stick_d_spacing_a", []),
-            dtype=float,
-        )
-        hkl_labels = (
-            preview.hkl_labels
-            if preview is not None
-            else dataset.metadata.get("stick_hkl_labels", [])
-        )
-        if (
-            not isinstance(hkl_labels, list)
-            or len(positions) == 0
-            or len(d_spacing) != len(positions)
-            or len(hkl_labels) != len(positions)
-        ):
-            self._peak_label.hide()
-            return
-        try:
-            display_positions = convert_x_axis(
-                positions,
-                AxisType.TWO_THETA,
-                AxisType(str(self.display_axis.currentData())),
-                wavelength_a=float(dataset.metadata.get("wavelength_a", 1.540598)),
-            )
-        except Exception:
-            self._peak_label.hide()
-            return
         view_box = plot_item.getViewBox()
-        cursor = view_box.mapSceneToView(position)
-        peak_index = int(np.argmin(np.abs(display_positions - cursor.x())))
-        peak_x = float(display_positions[peak_index])
-        curve = next(
-            (
-                candidate
-                for candidate in self.current_spec.curves
-                if candidate.label == dataset.display_name
-            ),
-            None,
-        )
-        if curve is None or len(curve.x) == 0:
+        peak = self._cif_peak_at(dataset, view_box.mapSceneToView(position).x())
+        if peak is None:
             self._peak_label.hide()
             return
-        plotted_index = int(np.argmin(np.abs(curve.x - peak_x)))
-        peak_y = float(curve.y[plotted_index])
-        peak_y_view = (
-            float(np.log10(peak_y)) if self.log_y_axis.isChecked() and peak_y > 0 else peak_y
-        )
+        peak_x, peak_y_view, text = peak
         peak_scene = view_box.mapViewToScene(QPointF(peak_x, peak_y_view))
         distance = float(
             np.hypot(
@@ -1830,7 +1770,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         self._peak_label.setColor(
             "#E5E7EB" if str(self.plot_widget.property("materialsTheme")) == "dark" else "#172033"
         )
-        self._peak_label.setText(f"{hkl_labels[peak_index]}\nd = {d_spacing[peak_index]:.7g} Å")
+        self._peak_label.setText(text)
         self._peak_label.setPos(peak_x, peak_y_view)
         self._peak_label.show()
 

@@ -68,9 +68,11 @@ MacはApple SiliconのネイティブPythonを使用します。Intel MacとRose
 Pythonは対象外です。CIではApple Silicon向けwheelを利用し、Intel向けのソースビルド用
 Homebrew/OpenMP準備は行いません。
 
-Windows・LinuxではQt 6.11.2以降が必要です。Mac版の画面にはSwiftUIとAppKitを使用します。
-通常のMac版ビルドとアプリ内更新ではPySide6、shiboken6、pyqtgraphを取得しません。
-Macで他のOS向けのQt画面の回帰テストを行うときだけ、`--extra qt-tests`を追加します。
+全OSでQt 6.11.2以降を使用します。Mac版はSwiftUIとAppKitで操作を受け取り、
+同梱のPythonワーカーがWindows版と共通のPyQtGraphで解析図を画面外に描画します。
+通常のビルドにPySide6、shiboken6、pyqtgraphが含まれます。Graph Editorと図の書き出しには
+両OSで共通のMatplotlib描画処理を使用します。
+Qtを含む更新を拒否する旧版から移行する場合は、新しいDMGから手動でインストールしてください。
 
 凍結版はフォントキャッシュを再起動後も再利用します。Macでは
 `~/Library/Caches/org.kageyamalab.MaterialsDataStudio/matplotlib/system-fonts`、Linuxでは
@@ -110,7 +112,7 @@ uv run --no-sync python scripts/build_desktop.py
 
 ビルド先は`.test-tmp/desktop-build`、成果物は`release_assets`です。
 Linuxでは凍結アプリで解析・グラフ出力・オフライン参照DB・保存のスモークテストを行います。
-MacではDMGをマウントし、SwiftUIの起動設定、Qt部品が含まれないこと、同梱した処理プログラムで
+MacではDMGをマウントし、SwiftUIの起動設定、Qtの画面外描画プラグイン、同梱した処理プログラムで
 解析図とグラフの両方が描画できることを確認します。
 
 出力先は`--work`と`--output`で変更できます。

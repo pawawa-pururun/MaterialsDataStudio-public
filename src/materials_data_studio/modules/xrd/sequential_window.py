@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from materials_data_studio.core.models import Dataset, PlotStyle
+from materials_data_studio.core.models import PlotStyle
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.sequential import (
     FAILURES,
@@ -74,7 +74,6 @@ from materials_data_studio.modules.xrd.sequential_results import (
     diffraction_map,
     graph_snapshot,
     parse_hkl_overlays,
-    pattern_curves,
     pattern_snapshot,
     reflection_tracks,
     series_rows,
@@ -86,7 +85,6 @@ from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
-    link_residual_plot,
     render_plot,
 )
 from materials_data_studio.ui.action_layout import ActionBar, action_row, set_feedback
@@ -687,16 +685,6 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
             self.refresh()
         return True
 
-    def _measured_range(self, dataset: Dataset | None) -> tuple[float, float] | None:
-        if dataset is None:
-            return None
-        x = np.asarray(dataset.raw_data["x"], dtype=float)
-        finite = x[np.isfinite(x)]
-        if finite.size < 2:
-            return None
-        lower, upper = float(np.min(finite)), float(np.max(finite))
-        return (lower, upper) if lower < upper else None
-
     def _refresh_fit_range(self) -> None:
         options = self.sequence.strategy
         self.fit_range.set_range(options.fit_range, self._measured_range(self.datasets.get(self.selected())))
@@ -708,32 +696,6 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
         if lower < upper:
             self.fit_range.set_range((float(lower), float(upper)))
             self.strategy_changed()
-
-    def _draw_fit_range(self, dataset: Dataset | None) -> None:
-        if dataset is None:
-            return
-        row = next((row for row in self.sequence.patterns if row.dataset_id == dataset.dataset_id), None)
-        measured = self._measured_range(dataset)
-        if row is None or measured is None:
-            return
-        options = self.sequence.effective(row)
-        values = tuple(options.fit_range) if options.fit_range is not None else measured
-        override = "fit_range" in row.overrides or "fit_range" in self.sequence.segments.get(row.segment, {})
-        within_data = measured[0] - 1e-8 <= values[0] < values[1] <= measured[1] + 1e-8
-        movable = within_data and not (override or self.task or self.queue)
-        for plot, can_move in ((self.pattern_plot, movable), (self.residual_plot, False)):
-            region = pg.LinearRegionItem(values, movable=can_move, brush=pg.mkBrush(37, 99, 235, 18), pen=pg.mkPen("#2563EB"))
-            region.setZValue(-20)
-            if can_move:
-                region.setBounds(measured)
-                region.sigRegionChangeFinished.connect(lambda region=region: self._range_dragged(region))
-            item = cast(Any, plot.getPlotItem())
-            item.addItem(region, ignoreBounds=True)
-            for lower, upper in options.excluded:
-                excluded = pg.LinearRegionItem((lower, upper), movable=False,
-                                               brush=pg.mkBrush(220, 38, 38, 35), pen=pg.mkPen(None))
-                excluded.setZValue(-10)
-                item.addItem(excluded, ignoreBounds=True)
 
     def preflight(self):
         if not self.strategy_changed():
@@ -1045,27 +1007,17 @@ class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
             self.pattern_review_reason.hide()
         curves, residual = [], []
         if fit is not None:
-            curves, residual = pattern_curves(fit, tr)
-            ticks = np.array([group.fitted_two_theta_deg for group in fit.groups if group.enabled and math.isfinite(group.fitted_two_theta_deg)])
-            if len(ticks):
-                floor = float(np.nanmin(fit.observed))
-                curves.append(CurveSpec(ticks, np.full_like(ticks, floor), tr("Reflections"),
-                                        PlotStyle(color="#357ACC", line_style="none", marker="|", marker_size=6)))
+            from materials_data_studio.modules.xrd.sequential_results import preview_curves
+
+            curves, residual = preview_curves(fit, tr)
         elif dataset:
             curves = [CurveSpec(np.asarray(dataset.raw_data["x"], dtype=float), np.asarray(dataset.raw_data["intensity"], dtype=float), tr("Observed"), PlotStyle(color="#397DAF"))]
         render_plot(self.pattern_plot, PlotSpec("2θ (deg)", tr("Intensity"), curves, legend_enabled=len(curves) > 1))
         render_plot(self.residual_plot, PlotSpec("2θ (deg)", tr("Residual"), residual, legend_enabled=False))
-        self._draw_fit_range(dataset)
-        link_residual_plot(self.pattern_plot, self.residual_plot)
-        residual_axis = cast(Any, self.residual_plot.getPlotItem()).getAxis("left")
-        residual_axis.enableAutoSIPrefix(False)
-        residual_axis.setStyle(maxTickLevel=0)
-        residual_axis.setTickDensity(.45)
-        show_residual = bool(residual)
-        self.residual_plot.setVisible(show_residual)
-        pattern_axis = cast(Any, self.pattern_plot.getPlotItem()).getAxis("bottom")
-        pattern_axis.setStyle(showValues=not show_residual)
-        pattern_axis.label.setVisible(not show_residual and pattern_axis.label.isVisible())
+        from materials_data_studio.plotting.analysis_overlays import mark_sequence
+
+        mark_sequence(self, dataset, self.pattern_plot, self.residual_plot, bool(residual), self._range_dragged)
+        self.residual_plot.setVisible(bool(residual))
         parameters = [item for item in fit.parameters.values() if item.name in PARAMETERS] if fit else []
         self.parameters.setRowCount(len(parameters))
         for i, item in enumerate(parameters):

@@ -440,6 +440,47 @@ class PeakWorkflow:
         self.status.setPlainText("Restored original CIF and dataset starting values.")
         self._refresh_plots()
 
+    def _reflection_at(self: Any, x: float, tolerance: float) -> tuple[float, str] | None:
+        groups = self._preview_groups
+        if not groups:
+            return None
+        positions = np.asarray(
+            [
+                group.fitted_two_theta_deg
+                if np.isfinite(group.fitted_two_theta_deg)
+                else group.calculated_two_theta_deg
+                for group in groups
+            ]
+        )
+        index = int(np.argmin(np.abs(positions - x)))
+        if abs(positions[index] - x) > tolerance:
+            return None
+        group = groups[index]
+        hkl = "; ".join(
+            " ".join(str(value) for value in member)
+            for reflection in group.reflections
+            for member in reflection.member_hkls
+        )
+        fitted_position = (
+            group.fitted_two_theta_deg
+            if np.isfinite(group.fitted_two_theta_deg)
+            else group.calculated_two_theta_deg
+        )
+        fitted_d = (
+            group.fitted_d_a
+            if np.isfinite(group.fitted_d_a)
+            else group.calculated_d_a
+        )
+        return float(positions[index]), (
+            f"{group.phase_name} — Group {group.group_id}\n"
+            f"hkl: {hkl}\n"
+            f"2θ calc/fit: {group.calculated_two_theta_deg:.7g} / "
+            f"{fitted_position:.7g} deg\n"
+            f"d calc/fit: {group.calculated_d_a:.7g} / {fitted_d:.7g} Å\n"
+            f"Icalc: {group.calculated_intensity:.7g}; "
+            f"area: {group.fitted_area:.7g}"
+        )
+
     def _fit_preview(self: Any, x, observed, calculate=preview_pattern):
         # Reuse the solved arrays. Re-evaluating a preview can change refined areas.
         if self._result is not None:

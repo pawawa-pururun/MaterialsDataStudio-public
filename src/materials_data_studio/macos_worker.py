@@ -20,6 +20,8 @@ def main() -> int:
         return 2
     for variable in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ.setdefault(variable, "2")
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    os.environ["PYQTGRAPH_QT_LIB"] = "PySide6"
     os.environ["MPLBACKEND"] = "Agg"
     from materials_data_studio.core.matplotlib_cache import configure_frozen_matplotlib_cache
     configure_frozen_matplotlib_cache()

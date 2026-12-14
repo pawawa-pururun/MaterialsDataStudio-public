@@ -7,7 +7,6 @@ import logging
 from pathlib import Path
 
 import numpy as np
-import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -542,19 +541,9 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         if self.tabs.currentIndex() == 0:
             self.current_spec = self._mt_spec()
             render_plot(self.mt_plot, self.current_spec)
-            dataset = self.dataset_list.current_dataset()
-            if dataset is not None and not any(dataset.metadata.get(key) for key in ("fit_model", "measurement_container", "measurement_parent")):
-                split = self._split_for(dataset)
-                temperature = dataset.raw_data["temperature_k"]
-                if len(temperature):
-                    self.mt_plot.addItem(
-                        pg.InfiniteLine(
-                            pos=float(temperature[split.active_index]),
-                            angle=90,
-                            pen=pg.mkPen("#94A3B8", style=Qt.PenStyle.DotLine),
-                            label="ZFC/FC split",
-                        )
-                    )
+            from materials_data_studio.plotting.analysis_overlays import mark_branch_split
+
+            mark_branch_split(self, self.mt_plot)
         else:
             self.current_spec = self._mh_spec()
             render_plot(self.mh_plot, self.current_spec)

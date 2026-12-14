@@ -95,17 +95,13 @@ def measurement(window, request: dict[str, Any], theme: str) -> dict[str, Any]:
                  average=b.get("average_pairs", True), mode=b.get("mode", ""), bridge=int(b.get("bridge", 1)))
             for b in branches])
     if operation == "preview":
-        from materials_data_studio.macos_plot import render_preview
+        from materials_data_studio.macos_plot import InteractivePlot
         from materials_data_studio.plotting.branch_preview import branch_preview
-        from materials_data_studio.plotting.matplotlib_backend import build_figure
 
         row = request["branch"]
         lo, hi = int(row["start"]), int(row["stop"])
         if not 0 <= lo <= hi < measurement_row_count(root):
             raise ValueError("Invalid original row interval.")
         spec = branch_preview(root, request["signal"], dict(start=lo, stop=hi, average_pairs=row["average"]))
-        spec.figure_width_cm, spec.figure_height_cm, spec.dpi = 24, 7, 120
-        figure = build_figure(spec, theme=theme)
-        figure.axes[0].axvspan(lo, hi, color="#0F6B78", alpha=.2)
-        result["plot"] = render_preview(figure)
+        result["plot"] = InteractivePlot(spec, theme, selection=(lo, hi)).image()
     return result

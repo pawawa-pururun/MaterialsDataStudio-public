@@ -55,7 +55,9 @@ jobs:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - run: sw_vers && xcodebuild -version && test "$(uname -m)" = arm64
       - run: uv sync --frozen --extra dev
-      - run: uv run --no-sync pytest -q tests/gui/test_macos_workspace.py tests/integrations/test_macos_updates.py
+      - run: uv run --no-sync pytest -q tests/gui/test_macos_workspace.py tests/gui/test_analysis_parity.py tests/integrations/test_macos_updates.py
+        env:
+          QT_QPA_PLATFORM: offscreen
       - run: uv run --no-sync python -m scripts.check_macos_workspace
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -539,17 +538,9 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         residual = self._residual_spec()
         render_plot(self.residual_widget, residual)
         if residual.curves:
-            self.residual_widget.addItem(pg.InfiniteLine(
-                pos=0, angle=0, pen=pg.mkPen("#64748B", style=Qt.PenStyle.DashLine),
-            ))
-            bounds = (self.entropy_min.value(), self.entropy_max.value())
-            region = pg.LinearRegionItem(
-                values=tuple(t * t for t in bounds) if index == 1 else bounds,
-                movable=False, brush=pg.mkBrush(37, 99, 235, 35), pen=pg.mkPen(None),
-            )
-            residual_item = self.residual_widget.getPlotItem()
-            assert residual_item is not None
-            residual_item.addItem(region, ignoreBounds=True)
+            from materials_data_studio.plotting.analysis_overlays import mark_entropy_range
+
+            mark_entropy_range(self, self.residual_widget)
             link_residual_plot(plot, self.residual_widget)
         set_residual_available(self.residual_widget, bool(residual.curves))
         self.dataset_list.refresh_diagnostics()

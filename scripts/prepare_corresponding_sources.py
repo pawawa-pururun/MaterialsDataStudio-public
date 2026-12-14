@@ -29,12 +29,9 @@ def source_manifest() -> list[dict]:
     return records
 
 
-QT_SOURCES = {"qtbase", "qtsvg", "qtwayland", "pyside6-essentials+shiboken6", "pyqtgraph"}
-
-
 def build_sources() -> list[dict]:
     return [item for item in source_manifest()
-            if (sys.platform != "darwin" or item["project"] not in QT_SOURCES)
+            if (sys.platform != "darwin" or item["project"] != "qtwayland")
             and (sys.platform == "win32" or item["project"] != "velopack")]
 
 

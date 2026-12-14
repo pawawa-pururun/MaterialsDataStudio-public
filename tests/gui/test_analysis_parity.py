@@ -107,3 +107,38 @@ def test_peak_fit_inputs_match(qtbot, tmp_path, monkeypatch):
     reset = asdict(mac._configuration())
     for key, value in asdict(qt._configuration()).items():
         np.testing.assert_equal(reset[key], value, err_msg=key)
+
+
+def test_zoomed_analysis_pixels_match_desktop(qtbot, tmp_path, monkeypatch):
+    import base64
+
+    from PySide6.QtGui import QImage
+
+    from materials_data_studio.plotting.pyqtgraph_backend import create_plot_widget, render_plot
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    worker = Workspace()
+    worker.dispatch({"command": "analysis"})
+    state = worker.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    info = state["plotInfo"]
+    assert info["renderer"] == "pyqtgraph"
+    bounds = [22., 42., -50., 4400.]
+    zoom = worker.dispatch({"command": "plot_redraw", "token": info["token"],
+                            "ranges": [bounds], "legend": True, "grid": [True, False]})
+    assert zoom["plotInfo"]["axes"][0][4:] == bounds
+    assert worker.analysis is not None
+    desktop = XrdWidget(deepcopy(worker.analysis.state))
+    qtbot.addWidget(desktop)
+    desktop.refresh()
+    reference = create_plot_widget(cursor=False, analysis_legend=True)
+    qtbot.addWidget(reference)
+    reference.resize(1000, 710)
+    reference.show()
+    render_plot(reference, desktop.build_plot_spec())
+    reference.getViewBox().setRange(xRange=bounds[:2], yRange=bounds[2:], padding=0)
+    reference.showGrid(x=True, y=False)
+    reference.grab()
+    reference.getPlotItem().layout.activate()
+    image = QImage.fromData(base64.b64decode(zoom["preview"]))
+    assert image == reference.grab().toImage().convertToFormat(image.format())

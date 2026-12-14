@@ -70,9 +70,7 @@ from materials_data_studio.plotting.matplotlib_backend import (
     resolve_figure_export_path,
 )
 from materials_data_studio.plotting.pyqtgraph_backend import (
-    apply_plot_theme,
     create_plot_widget,
-    render_plot,
 )
 from materials_data_studio.ui.action_layout import (
     ActionBar,
@@ -1034,68 +1032,14 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         main_spec, residual_spec, groups = self._fit_preview(x, observed, preview_pattern)
         residual_spec.y_label = tr("Residual")
         self._fill_reflection_table(groups)
-        render_plot(self.main_plot, main_spec)
-        render_plot(self.residual_plot, residual_spec)
-        main_item, residual_item = self.main_plot.getPlotItem(), self.residual_plot.getPlotItem()
-        if main_item is not None and residual_item is not None:
-            main_item.setLabel("bottom", "")
-            main_item.getAxis("bottom").setStyle(showValues=False)
-            main_item.getAxis("bottom").setHeight(12)
-        from materials_data_studio.plotting.pyqtgraph_backend import link_residual_plot
+        from materials_data_studio.modules.xrd.peak_fitting.preview import render_fit
 
-        link_residual_plot(self.main_plot, self.residual_plot)
+        render_fit(self.main_plot, self.residual_plot, main_spec, residual_spec, groups,
+                   (self.fit_min.value(), self.fit_max.value()), exclusions, self._range_region_changed)
         self.residual_plot.setToolTip(tr("Residual = observed − calculated intensity"))
-        self.residual_plot.addItem(
-            pg.InfiniteLine(
-                pos=0,
-                angle=0,
-                pen=pg.mkPen("#94A3B8", style=Qt.PenStyle.DashLine),
-            )
-        )
-        fit_region = pg.LinearRegionItem(
-            values=(self.fit_min.value(), self.fit_max.value()),
-            orientation="vertical",
-            movable=True,
-            brush=pg.mkBrush(37, 99, 235, 18),
-            pen=pg.mkPen("#2563EB"),
-        )
-        fit_region.setZValue(-20)
-        fit_region.sigRegionChangeFinished.connect(
-            lambda: self._range_region_changed(fit_region)
-        )
-        self.main_plot.addItem(fit_region)
-        residual_fit_region = pg.LinearRegionItem(
-            values=(self.fit_min.value(), self.fit_max.value()),
-            orientation="vertical",
-            movable=False,
-            brush=pg.mkBrush(37, 99, 235, 12),
-            pen=pg.mkPen("#2563EB"),
-        )
-        residual_fit_region.setZValue(-20)
-        self.residual_plot.addItem(residual_fit_region)
-        for lower, upper in exclusions:
-            for plot in (self.main_plot, self.residual_plot):
-                excluded_region = pg.LinearRegionItem(
-                    values=(lower, upper),
-                    movable=False,
-                    brush=pg.mkBrush(220, 38, 38, 35),
-                    pen=pg.mkPen(None),
-                )
-                excluded_region.setZValue(-10)
-                plot.addItem(excluded_region)
-        if groups:
-            positions, low, high = self._tick_positions(groups, main_spec.curves[0].y)
-            tick_x = [[pos, pos, np.nan] for pos in positions]
-            tick_y = [[low, high, np.nan] for _ in positions]
-            self.main_plot.plot(
-                np.asarray(tick_x).ravel(),
-                np.asarray(tick_y).ravel(),
-                pen=pg.mkPen("#2563EB", width=1),
-            )
         self.main_plot.addItem(self.reflection_hover)
         self.reflection_hover.hide()
-        apply_plot_theme(self.main_plot, self._theme)
-        apply_plot_theme(self.residual_plot, self._theme)
+        self.apply_theme(self._theme)
 
     def _fill_reflection_table(
         self, source: PeakFitResult | list[Any]
@@ -1151,56 +1095,18 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
         if plot_item is None or not plot_item.sceneBoundingRect().contains(position):
             self.reflection_hover.hide()
             return
-        groups = self._preview_groups
-        if not groups:
-            self.reflection_hover.hide()
-            return
         view_box = plot_item.getViewBox()
         cursor = view_box.mapSceneToView(position)
-        positions = np.asarray(
-            [
-                group.fitted_two_theta_deg
-                if np.isfinite(group.fitted_two_theta_deg)
-                else group.calculated_two_theta_deg
-                for group in groups
-            ]
-        )
-        index = int(np.argmin(np.abs(positions - cursor.x())))
-        scene_peak = view_box.mapViewToScene(
-            pg.Point(positions[index], cursor.y())
-        )
-        if abs(scene_peak.x() - position.x()) > 12:
+        peak = self._reflection_at(cursor.x(), 12 * abs(view_box.viewPixelSize()[0]))
+        if peak is None:
             self.reflection_hover.hide()
             return
-        group = groups[index]
-        hkl = "; ".join(
-            " ".join(str(value) for value in member)
-            for reflection in group.reflections
-            for member in reflection.member_hkls
-        )
-        fitted_position = (
-            group.fitted_two_theta_deg
-            if np.isfinite(group.fitted_two_theta_deg)
-            else group.calculated_two_theta_deg
-        )
-        fitted_d = (
-            group.fitted_d_a
-            if np.isfinite(group.fitted_d_a)
-            else group.calculated_d_a
-        )
+        peak_x, text = peak
         self.reflection_hover.setColor(
             "#E5E7EB" if self._theme == "dark" else "#172033"
         )
-        self.reflection_hover.setText(
-            f"{group.phase_name} — Group {group.group_id}\n"
-            f"hkl: {hkl}\n"
-            f"2θ calc/fit: {group.calculated_two_theta_deg:.7g} / "
-            f"{fitted_position:.7g} deg\n"
-            f"d calc/fit: {group.calculated_d_a:.7g} / {fitted_d:.7g} Å\n"
-            f"Icalc: {group.calculated_intensity:.7g}; "
-            f"area: {group.fitted_area:.7g}"
-        )
-        self.reflection_hover.setPos(float(positions[index]), float(cursor.y()))
+        self.reflection_hover.setText(text)
+        self.reflection_hover.setPos(peak_x, float(cursor.y()))
         self.reflection_hover.show()
 
     def _reset_initial(self) -> None:
@@ -1473,8 +1379,9 @@ class XrdPeakFittingWindow(QMainWindow, PeakWorkflow):
     def apply_theme(self, theme: str) -> None:
         """Update both fit plots to the application light/dark theme."""
         self._theme = theme if theme in {"light", "dark"} else "light"
-        apply_plot_theme(self.main_plot, self._theme)
-        apply_plot_theme(self.residual_plot, self._theme)
+        from materials_data_studio.modules.xrd.peak_fitting.preview import apply_fit_theme
+
+        apply_fit_theme(self.main_plot, self.residual_plot, self._theme)
 
     def refresh_sources(self) -> None:
         """Refresh source selectors while preserving compatible UUID selections."""

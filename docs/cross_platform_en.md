@@ -20,10 +20,11 @@ uv run --no-sync python scripts/build_desktop.py
 
 The build compiles and bundles the Rust shared library for the target OS. Source
 installs can use the Python implementations without a compiled library.
-Linux uses Qt 6.11.2 or newer. macOS uses SwiftUI and AppKit with a separate
-Python worker for shared analysis and rendering. Normal Mac builds and updates
-do not download PySide6, shiboken6 or pyqtgraph. Only cross-platform Qt GUI tests
-on Mac need the optional `--extra qt-tests` dependencies.
+All platforms use Qt 6.11.2 or newer. On macOS, SwiftUI and AppKit handle
+interaction. The bundled Python worker uses the same PyQtGraph plots as
+Windows and renders them offscreen. Normal builds include PySide6, shiboken6
+and pyqtgraph. Graph Editor and figure export share Matplotlib on both systems.
+If an older version rejects updates containing Qt, install from the new DMG manually.
 
 The build verifies the upstream sources and gathers license notices. The Mac
 build checks the mounted DMG for Qt components and renders both workspaces

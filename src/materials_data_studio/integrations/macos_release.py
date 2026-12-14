@@ -70,10 +70,11 @@ def application_update_repository() -> str:
 
 
 def verify_native_contents(bundle: Path) -> None:
-    """Reject a legacy launcher or Qt runtime before distribution or installation."""
+    """Require the SwiftUI launcher and the scientific worker's offscreen platform plugin."""
     if (bundle_info(bundle).get("CFBundleExecutable") != "MDSWorkspace"
             or not (bundle / "Contents/MacOS/MDSWorkspace").is_file()):
         raise ValueError("The disk image does not launch the native SwiftUI workspace")
-    for path in (bundle / "Contents").rglob("*"):
-        if re.match(r"(?i)^(pyside[26]|shiboken[26]|pyqt(?:5|6|graph)|(?:lib)?qt[56]?(?:core|gui|widgets)|libqcocoa)", path.name):
-            raise ValueError("The native application contains a Qt component")
+    if not (bundle / EXECUTABLE).is_file():
+        raise ValueError("The scientific worker is missing")
+    if not any(path.is_file() for path in (bundle / "Contents/Frameworks").rglob("platforms/libqoffscreen.dylib")):
+        raise ValueError("The Qt offscreen platform plugin is missing")

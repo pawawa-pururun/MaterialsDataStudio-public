@@ -204,8 +204,7 @@ def test_native_mount_verify_swap_and_restore(monkeypatch, tmp_path, launch_fail
     assert not list(tmp_path.glob(".mds-replacement-*"))
 
 
-@pytest.mark.parametrize("component", ["PySide6/QtCore.abi3.so", "shiboken6", "QtCore.framework", "libqcocoa.dylib", "pyqtgraph"])
-def test_native_bundle_rejects_legacy_components(tmp_path, component):
+def test_native_bundle_requires_swiftui_and_offscreen_renderer(tmp_path):
     app = tmp_path / macos_release.BUNDLE_NAME
     worker = fake_bundle(app, "0.17.4")
     worker.touch()
@@ -216,9 +215,14 @@ def test_native_bundle_rejects_legacy_components(tmp_path, component):
     info["CFBundleExecutable"] = "MDSWorkspace"
     worker.with_name("MDSWorkspace").touch()
     plist.write_bytes(plistlib.dumps(info))
+    with pytest.raises(ValueError, match="offscreen"):
+        macos_release.verify_native_contents(app)
+    plugin = app / "Contents/Frameworks/PySide6/Qt/plugins/platforms/libqoffscreen.dylib"
+    plugin.parent.mkdir(parents=True)
+    plugin.touch()
     macos_release.verify_native_contents(app)
-    (app / "Contents/Frameworks" / component).mkdir(parents=True)
-    with pytest.raises(ValueError, match="Qt component"):
+    worker.unlink()
+    with pytest.raises(ValueError, match="worker"):
         macos_release.verify_native_contents(app)
 
 

@@ -18,8 +18,8 @@ from scripts.build_macos_workspace import ROOT, build_macos_workspace
 def check(work: Path) -> None:
     if os.environ.get("GITHUB_ACTIONS") == "true":
         for module in ("PySide6", "shiboken6", "pyqtgraph"):
-            if find_spec(module) is not None:
-                raise RuntimeError(f"Unexpected Qt dependency in the SwiftUI job: {module}")
+            if find_spec(module) is None:
+                raise RuntimeError(f"Missing plot dependency in the SwiftUI job: {module}")
     work.mkdir(parents=True, exist_ok=True)
     env = {
         **os.environ,

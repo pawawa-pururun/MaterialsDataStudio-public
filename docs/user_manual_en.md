@@ -261,9 +261,11 @@ spines and inward ticks are visible by default.
 
 On Mac, use **Data and Branches…** to inspect measurement rows, branch boundaries and editable custom columns. See the [Mac workflow guide](cross_platform_en.md#comparing-datasets-and-refining-xrd-series-on-mac).
 
+Mac and Windows use the same analysis plots. Figure export uses the current axis limits.
 On Mac, pinch to zoom or use the wheel. Right-click or open **Plot Options** to choose the active
 axes, grid lines, legend and cursor. **View All** restores the initial range. On supported plots,
-choose **Set fit range** and drag horizontally. During XRD refinement, **Fit log** lists Rwp,
+choose **Set fit range** and drag horizontally. Hover over a CIF peak to see its Miller indices and spacing. In Peak Fitting, hover near a reflection to compare calculated and fitted 2θ and spacing, calculated intensity and fitted area.
+During XRD refinement, **Fit log** lists Rwp,
 individual parameter changes and the largest parameter and area changes for each Le Bail cycle.
 
 The main **View** menu also shows the active Interactive Plot's options,

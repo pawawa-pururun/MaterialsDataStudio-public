@@ -8,6 +8,7 @@ struct PlotInfo: Decodable {
     let axes, home: [[Double]]
     let logs: [[Bool]]
     let grid: [Bool]
+    let hover: Bool?
     let hasLegend, legend: Bool
 }
 
@@ -32,6 +33,7 @@ private struct PlotPanel: View {
     let original: NSImage
     let info: PlotInfo
     @State private var rendered: NSImage?
+    @State private var renderedInfo: PlotInfo?
     @State private var ranges: [[Double]]
     @State private var grid: [Bool]
     @State private var legend = true
@@ -39,6 +41,7 @@ private struct PlotPanel: View {
     @State private var radiation = false
     @State private var focused = false
     @State private var reading = ""
+    @State private var peak: String?
     @State private var revision = 0
     @State private var problem: String?
     @State private var axisMode = 0
@@ -72,6 +75,7 @@ private struct PlotPanel: View {
                     guard reply.plotInfo?.token == info.token, let data = reply.preview,
                           let image = NSImage(data: data) else { return }
                     rendered = image
+                    renderedInfo = reply.plotInfo
                     problem = nil
                 } catch {
                     if !Task.isCancelled { problem = error.localizedDescription }
@@ -190,14 +194,21 @@ private struct PlotPanel: View {
             if cursor { Text(reading.isEmpty ? " " : reading).monospacedDigit().font(.caption) }
             Image(nsImage: rendered ?? original).resizable().scaledToFit()
                 .overlay {
-                    PlotInput(model: model, radiation: radiation, info: info, ranges: ranges, mode: axisMode, rectangle: rectangleMode, selecting: selectingRange,
-                              cursor: cursor, read: { reading = $0 }, change: { n, r in
+                    PlotInput(model: model, radiation: radiation, info: renderedInfo ?? info, ranges: ranges, mode: axisMode, rectangle: rectangleMode, selecting: selectingRange,
+                              cursor: cursor, read: { reading = $0 }, showPeak: { peak = $0 }, change: { n, r in
                                   if selectingRange {
                                       selectingRange = false
                                       setRange?(info.logs[n][0] ? pow(10, r[0]) : r[0],
                                                 info.logs[n][0] ? pow(10, r[1]) : r[1])
                                   } else { apply(n, r) }
                               }, menu: { showOptions = true })
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let peak {
+                        Text(peak).font(.caption).monospacedDigit().padding(6)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+                            .padding(8).allowsHitTesting(false)
+                    }
                 }
                 .popover(isPresented: $showOptions) { VStack(alignment: .leading) { actions }.padding() }
                 .accessibilityLabel("Scientific figure")
@@ -229,6 +240,7 @@ private struct PlotInput: NSViewRepresentable {
     let mode: Int
     let rectangle, selecting, cursor: Bool
     let read: (String) -> Void
+    let showPeak: (String?) -> Void
     let change: (Int, [Double]) -> Void
     let menu: () -> Void
 
@@ -272,7 +284,7 @@ private struct PlotInput: NSViewRepresentable {
         private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
         override func mouseMoved(with event: NSEvent) {
-            guard input.cursor else { return }
+            guard input.cursor || input.info.hover == true else { return }
             let p = location(event)
             guard let n = axis(p) else { mouseExited(with: event); return }
             marker = p
@@ -282,7 +294,8 @@ private struct PlotInput: NSViewRepresentable {
             let y = r[2] + (p.y - f.minY) / f.height * (r[3] - r[2])
             let caption = String(format: "x %.6g   y %.6g", input.info.logs[n][0] ? pow(10, x) : x,
                                  input.info.logs[n][1] ? pow(10, y) : y)
-            input.read(caption)
+            if input.cursor { input.read(caption) }
+            input.showPeak(nil)
             lookup?.cancel()
             hits = []
             guides = []
@@ -293,7 +306,9 @@ private struct PlotInput: NSViewRepresentable {
                 let result = try? await input.model.cursorReading(
                     token: token, axis: n, x: x, y: y, tolerance: (r[1] - r[0]) * 4 / f.width,
                     radiation: input.radiation)
-                guard !Task.isCancelled, input.cursor, token == input.info.token, let result else { return }
+                guard !Task.isCancelled, token == input.info.token, let result else { return }
+                input.showPeak(result.hover)
+                guard input.cursor else { return }
                 hits = result.values
                 guides = result.guides
                 input.read(result.label ?? caption)
@@ -306,6 +321,7 @@ private struct PlotInput: NSViewRepresentable {
             marker = nil
             needsDisplay = true
             input.read("")
+            input.showPeak(nil)
         }
 
         override func draw(_ dirtyRect: NSRect) {

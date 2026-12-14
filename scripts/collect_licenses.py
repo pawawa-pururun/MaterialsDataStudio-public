@@ -55,8 +55,6 @@ def collect(destination: Path) -> dict:
     inventory = []
     for distribution in sorted(metadata.distributions(), key=lambda d: d.metadata["Name"].lower()):
         name, version = distribution.metadata["Name"], distribution.version
-        if sys.platform == "darwin" and name.lower() in {"pyside6-essentials", "shiboken6", "pyqtgraph", "pytest-qt"}:
-            continue
         component = re.sub(r"[^a-z0-9_.-]", "-", name.lower()) + "-" + version
         notices = []
         for entry in distribution.files or ():

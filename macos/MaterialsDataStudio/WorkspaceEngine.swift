@@ -354,6 +354,7 @@ struct RecoveryEntry: Decodable, Identifiable {
 }
 
 struct PlotReading: Decodable {
+    let hover: String?
     let values, guides: [Double]
     let label: String?
 }

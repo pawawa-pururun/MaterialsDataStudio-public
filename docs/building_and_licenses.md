@@ -37,8 +37,8 @@ The release's `release-manifest.json` lists the SHA-256 of both archives. For ea
 distributed binaries so recipients can rebuild the exact components. Native
 Linux and macOS builds collect licenses from the pinned source archives and
 the build environment. The Linux package includes Qt Wayland notices.
-The SwiftUI DMG and the in-app update contain no Qt UI libraries. The separate
-cross-platform source archive includes Qt sources for the other platforms.
+The SwiftUI DMG and in-app update include Qt, PySide6, shiboken6 and pyqtgraph
+for offscreen plotting. The build collects their notices and corresponding sources.
 [Native build instructions](cross_platform_en.md)
 
 ## Rebuild MDS or replace a library
