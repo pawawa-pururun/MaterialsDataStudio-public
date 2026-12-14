@@ -17,6 +17,10 @@ on:
         description: Exact source commit to test and package
         type: string
         default: ''
+      desktop_run:
+        description: Optional matching main run for Windows and Linux development packages
+        type: string
+        default: ''
       release_run:
         description: Successful SwiftUI build run ID to publish as a development prerelease
         type: string
@@ -113,6 +117,7 @@ jobs:
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
       DEVELOPMENT_VERSION: ${{ inputs.development_version }}
+      DESKTOP_RUN: ${{ inputs.desktop_run }}
       SOURCE_COMMIT: ${{ inputs.source_sha }}
       EXISTING_RUN: ${{ inputs.release_run }}
       ARTIFACT_DIGEST: ${{ inputs.release_artifact_digest }}
@@ -149,6 +154,7 @@ jobs:
     env:
       UV_PYTHON: '3.12'
       DEVELOPMENT_VERSION: ${{ inputs.development_version }}
+      DESKTOP_RUN: ${{ inputs.desktop_run }}
       SOURCE_COMMIT: ${{ inputs.source_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

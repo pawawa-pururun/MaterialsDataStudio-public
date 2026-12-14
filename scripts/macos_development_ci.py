@@ -86,9 +86,10 @@ def restore_swiftui_build(name: str, commit: str, version: str, run_id: str, fol
         raise ValueError("Provide a successful SwiftUI run ID and its artifact's SHA-256 digest")
     run = release.api(f"repos/{name}/actions/runs/{run_id}")
     workflow = ".github/workflows/macos-swiftui-check.yml"
-    if (run["conclusion"], run["event"], run["head_branch"], run["path"].split("@")[0]) != (
-        "success", "workflow_dispatch", "codex/macos-swiftui-workspace", workflow,
-    ):
+    main_build = run["head_branch"] == "main" and run["head_sha"] == commit
+    if (run["conclusion"] != "success" or run["event"] != "workflow_dispatch"
+            or run["path"].split("@")[0] != workflow
+            or not (main_build or run["head_branch"] == "codex/macos-swiftui-workspace")):
         raise ValueError("The source run must be a successful manually dispatched SwiftUI build")
     subprocess.run(["git", "diff", "--quiet", commit, run["head_sha"], "--", ".", f":(exclude){workflow}"],
                    cwd=ROOT, check=True)
@@ -150,6 +151,51 @@ def actions_audit(commit: str) -> PrivacyAudit:
                         upstream_sources={item["name"]: item["sha256"] for item in pinned})
 
 
+def desktop_files(version: str) -> dict[str, list[str]]:
+    prefix = f"MaterialsDataStudio-v{version}"
+    setup = prefix + "-Setup.exe"
+    linux = prefix + "-linux-x86_64.tar.gz"
+    return {
+        "development-Windows": [setup, setup + ".sha256", f"MaterialsDataStudio-{version}-full.nupkg",
+                                "releases.win.json", "signature.json"],
+        "development-Linux": [linux, linux + ".sha256"],
+    }
+
+
+def add_desktop_assets(name: str, commit: str, version: str, run_id: str, output: Path, audit: PrivacyAudit):
+    if not re.fullmatch(r"[1-9][0-9]*", run_id):
+        raise ValueError("Invalid desktop build ID")
+    endpoint = f"repos/{name}/actions/runs/{run_id}"
+    run = release.api(endpoint)
+    if (run["path"], run["event"], run["head_branch"], run["head_sha"], run["conclusion"]) != (
+        ".github/workflows/dev-desktop.yml", "workflow_dispatch", "main", commit, "success",
+    ):
+        raise ValueError("Expected matching successful main desktop build")
+    artifacts = release.api(endpoint + "/artifacts")["artifacts"]
+    for label, filenames in desktop_files(version).items():
+        artifact, = [item for item in artifacts if item["name"] == label and not item["expired"]]
+        archive = output.parent / (label + ".zip")
+        with archive.open("wb") as stream:
+            subprocess.run(["gh", "api", f"repos/{name}/actions/artifacts/{artifact['id']}/zip"],
+                           stdout=stream, check=True)
+        if "sha256:" + release.digest(archive) != artifact["digest"]:
+            raise ValueError("Desktop artifact digest mismatch")
+        with zipfile.ZipFile(archive) as source:
+            for filename in filenames:
+                with source.open(filename) as src, (output / filename).open("xb") as dest:
+                    shutil.copyfileobj(src, dest)
+                with (output / filename).open("rb") as stream:
+                    audit.scan(filename, stream)
+        release.validate_checksum_pair(output, {f: release.digest(output / f) for f in filenames}, filenames[0])
+    release.validate_feed(output, version)
+    signature = json.loads((output / "signature.json").read_text(encoding="utf-8-sig"))
+    if signature["sha256"] != release.digest(output / desktop_files(version)["development-Windows"][0]):
+        raise ValueError("Windows installer signature record mismatch")
+    sums = {p.name: release.digest(p) for p in sorted(output.iterdir()) if p.name != "SHA256SUMS"}
+    (output / "SHA256SUMS").write_text("".join(f"{sha}  {file}\n" for file, sha in sums.items()), encoding="ascii")
+    return {p.name: {"digest": "sha256:" + release.digest(p), "size": p.stat().st_size} for p in output.iterdir()}
+
+
 def prepare(name: str, version: str, output: Path, run_id: str, source_commit: str, *,
             swiftui_digest: str = "") -> None:
     if os.uname().sysname != "Darwin" or os.uname().machine != "arm64":
@@ -179,6 +225,8 @@ def prepare(name: str, version: str, output: Path, run_id: str, source_commit: s
         raise ValueError("Unexpected macOS development asset list")
     for filename in assets:
         shutil.move(staging / filename, output / filename)
+    if desktop := os.environ.get("DESKTOP_RUN"):
+        assets = add_desktop_assets(name, commit, version, desktop, output, audit)
     (output / MANIFEST).write_text(json.dumps({
         "repository": name, "source_commit": commit, "version": version, "assets": assets,
     }), encoding="utf-8")
@@ -189,6 +237,9 @@ def publish(name: str, version: str, folder: Path, source_commit: str, *, swiftu
     commit = manifest["source_commit"]
     expected = manifest["assets"]
     filenames = asset_names(version)
+    if os.environ.get("DESKTOP_RUN"):
+        for files in desktop_files(version).values():
+            filenames.update(files)
     if (manifest["repository"] != name or manifest["version"] != version or commit != source_commit
             or expected.keys() != filenames or {path.name for path in folder.iterdir()} != filenames | {MANIFEST}):
         raise ValueError("Verified artifact manifest does not match this publication")
@@ -212,6 +263,9 @@ def publish(name: str, version: str, folder: Path, source_commit: str, *, swiftu
         return
     english = "macOS development build with the native SwiftUI workspace" if swiftui else "macOS development build"
     japanese = "SwiftUIワークスペースを搭載したmacOS開発版" if swiftui else "macOS開発版"
+    if os.environ.get("DESKTOP_RUN"):
+        english = "Development build for Windows x64 (unsigned Setup), Linux x86_64 and macOS (SwiftUI)"
+        japanese = "Windows x64（未署名のSetup）、Linux x86_64、macOS（SwiftUI）用の開発版"
     body = development.signed_release_notes(
         f"## English\n\n{english} {version} from `{commit[:12]}`. Install the Apple Silicon DMG.\n\n"
         f"## 日本語\n\nコミット `{commit[:12]}` から作成した{japanese} {version} です。Apple Silicon用DMGを使用してください。",
@@ -221,6 +275,9 @@ def publish(name: str, version: str, folder: Path, source_commit: str, *, swiftu
 
     body = NATIVE_MARKER + "\n\n" + body
     draft = development.stage(name, version, commit, folder, body, current, expected)
+    if os.environ.get("DESKTOP_RUN"):
+        release.api(f"repos/{name}/releases/{draft['id']}", method="PATCH",
+                    payload={"name": "Materials Data Studio " + tag + " (Windows, Linux, macOS)"})
     development.promote(name, draft["id"])
     release.verify_remote(name, draft["id"], expected)
 
