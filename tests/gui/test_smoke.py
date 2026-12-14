@@ -53,7 +53,7 @@ def test_main_window_has_registered_tabs(qtbot, monkeypatch) -> None:  # type: i
         "Send to Igor Pro",
         "Undo",
         "Redo",
-        "Edit current plot in Graph Editor",
+        "Send to Graph Editor",
         "Analysis Workbench…",
         "Recent files / resume workspace",
     ]
@@ -113,7 +113,13 @@ def test_main_window_has_registered_tabs(qtbot, monkeypatch) -> None:  # type: i
 
     canvas = window.active_widget().findChild(AnalysisCanvas)
     assert canvas is not None
-    actions = [window.export_figure_action, window.export_data_action, window.edit_graph_action, window.send_to_igor_action]
+    actions = [window.export_figure_action, window.export_data_action]
+    for action in (window.edit_graph_action, window.send_to_igor_action):
+        from PySide6.QtWidgets import QToolButton
+
+        button = next(button for button in window.main_toolbar.findChildren(QToolButton) if button.defaultAction() == action)
+        assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        assert widgets.index(button) > widgets.index(window.analyze)
     assert [button.defaultAction() for button in canvas.export_buttons] == actions
     button_order = [canvas.controls.indexOf(button) for button in (*canvas.export_buttons, canvas.focus_button)]
     assert button_order == sorted(button_order)
@@ -170,6 +176,7 @@ def test_nested_plot_options_use_translucent_menu_forms(qtbot):  # type: ignore[
     position = form.mapTo(average, QPoint(3, form.height() - 12))
     assert 0 < pixels.pixelColor(round(position.x() * scale), round(position.y() * scale)).alpha() < 255
     average.close()
+    assert average.graphicsEffect() is None
 
 
 def test_fresh_main_window_remains_clean_and_closes(
@@ -234,22 +241,36 @@ def test_generated_toolbar_icon_assets_are_theme_complete() -> None:
             assert image.pixelColor(0, 0).alpha() == 0
 
 
-def test_dark_theme_updates_qt_and_plot_scenes(qtbot) -> None:  # type: ignore[no-untyped-def]
-    from PySide6.QtWidgets import QApplication
+def test_dark_theme_updates_qt_and_plot_scenes() -> None:
+    import subprocess
+    import sys
 
-    from materials_data_studio.ui.main_window import MainWindow
+    # Replacing QApplication's stylesheet while many unrelated Qt test windows
+    # have shared the process can crash Qt on Windows. Test both changes in a
+    # fresh QApplication so the assertion still exercises the native style update.
+    completed = subprocess.run(
+        [sys.executable, "-c", """
+from PySide6.QtWidgets import QApplication
+from materials_data_studio.ui.main_window import MainWindow
+from materials_data_studio.ui.theme import DARK, LIGHT
 
-    window = MainWindow()
-    qtbot.addWidget(window)
-    window.apply_theme("light")
-    light_icon_key = window.new_action.icon().cacheKey()
-    window.apply_theme("dark")
-    from materials_data_studio.ui.theme import DARK
-    assert DARK.background in QApplication.instance().styleSheet()
-    assert window.new_action.icon().cacheKey() != light_icon_key
-    xrd = window.module_tabs.widget(0)
-    assert xrd.plot_widget.property("materialsTheme") == "dark"
-    window.apply_theme("light")
+app = QApplication([])
+app.setStyle("Fusion")
+window = MainWindow()
+window.apply_theme("light")
+light_icon_key = window.new_action.icon().cacheKey()
+window.apply_theme("dark")
+assert DARK.background in app.styleSheet()
+assert window.new_action.icon().cacheKey() != light_icon_key
+assert window.module_tabs.widget(0).plot_widget.property("materialsTheme") == "dark"
+window.apply_theme("light")
+assert LIGHT.background in app.styleSheet()
+assert window.module_tabs.widget(0).plot_widget.property("materialsTheme") == "light"
+window.close()
+"""],
+        capture_output=True, text=True, encoding="utf-8", timeout=45,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
 
 
 def test_open_session_action_does_not_pass_checked_bool(
@@ -515,7 +536,10 @@ def test_file_send_to_igor_is_external_output_only(
     from materials_data_studio.plotting.igor_h5xp import IgorExportResult
     from materials_data_studio.ui.main_window import MainWindow
 
-    window = MainWindow()
+    dataset = Dataset("Synthetic XRD", ModuleType.XRD,
+                      {"x": np.array([20., 25., 30.]), "intensity": np.array([2., 8., 3.])},
+                      metadata={"source_axis": "two_theta", "wavelength_a": 1.540598})
+    window = MainWindow(ProjectState([dataset]))
     qtbot.addWidget(window)
     window.state.modified = False
     undo_count = window.undo_stack.count()
@@ -858,7 +882,7 @@ Temperature (K),Custom Signal
     assert len(widget.heat_capacity.plot_widget.listDataItems()) == 1
     assert len(widget.resistivity.plot_widget.listDataItems()) == 1
     assert len(widget.generic.plot_widget.listDataItems()) == 1
-    assert widget.heat_capacity.plot_tabs.count() == 2
+    assert widget.heat_capacity.plot_tabs.count() == 3
     assert widget.resistivity.plot_tabs.count() == 2
     from PySide6.QtWidgets import QScrollArea
 

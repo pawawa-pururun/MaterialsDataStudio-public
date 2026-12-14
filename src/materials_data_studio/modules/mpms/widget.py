@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -30,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.export import export_numeric
-from materials_data_studio.core.models import Dataset, ModuleType
+from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.core.source_io import import_source
 from materials_data_studio.core.units import (
@@ -43,6 +42,9 @@ from materials_data_studio.modules.mpms.curie_weiss import (
 )
 from materials_data_studio.modules.mpms.models import FitResult, SweepSegment
 from materials_data_studio.modules.mpms.mpms_workflow import MpmsWorkflow
+from materials_data_studio.modules.mpms.mt_analysis import (
+    split_branches,
+)
 from materials_data_studio.modules.mpms.parser import parse_mpms_dc
 from materials_data_studio.plotting.colors import color_code, qt_color
 from materials_data_studio.plotting.matplotlib_backend import (
@@ -50,7 +52,7 @@ from materials_data_studio.plotting.matplotlib_backend import (
     export_figure,
     resolve_figure_export_path,
 )
-from materials_data_studio.plotting.plot_spec import PlotSpec
+from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
@@ -59,14 +61,21 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
 )
 from materials_data_studio.plotting.styles import default_plot_style
 from materials_data_studio.ui.action_layout import button_role, install_dataset_import
-from materials_data_studio.ui.analysis_canvas import AnalysisCanvas, ResultsDrawer, reveal_results
+from materials_data_studio.ui.analysis_canvas import (
+    AnalysisCanvas,
+    ResultsDrawer,
+    reveal_results,
+    set_result_summary,
+)
 from materials_data_studio.ui.dialogs import show_error, show_warning
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.fit_results import FitResultTable
 from materials_data_studio.ui.measurement_tree import MeasurementTree
 from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
 from materials_data_studio.ui.panels import dataset_context, install_settings_panel
+from materials_data_studio.ui.plot_stacking import PlotStacking
 from materials_data_studio.ui.style_inputs import ColorButton, ColorEdit, StyleCombo, get_plot_color
 from materials_data_studio.ui.tasks import run_task
 from materials_data_studio.ui.workspace_layout import (
@@ -80,9 +89,31 @@ LOGGER = logging.getLogger(__name__)
 
 
 class MpmsWidget(QWidget, MpmsWorkflow):
-    show_results = reveal_results
-
     """Multi-dataset MPMS workspace backed by testable numerical functions."""
+
+
+    show_results = reveal_results
+    _set_result_summary = set_result_summary
+
+    def _selected_segments(self):
+        return {
+            int(self.segment_list.item(row).data(Qt.ItemDataRole.UserRole))
+            for row in range(self.segment_list.count())
+            if self.segment_list.item(row).checkState() == Qt.CheckState.Checked
+        }
+
+    def _set_residual(self, spec):
+        render_plot(self.residual_plot, spec)
+        set_residual_available(self.residual_plot, bool(spec.curves))
+
+    def _report_error(self, *args, **kwargs):
+        return show_error(self, *args, **kwargs)
+
+    def _report_warning(self, *args, **kwargs):
+        return show_warning(self, *args, **kwargs)
+
+    def _run_task(self, *args, **kwargs):
+        return run_task(self, *args, **kwargs)
 
     def __init__(self, state: ProjectState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -91,11 +122,12 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.current_spec = PlotSpec("Temperature (K)", "χ⁻¹ (mol Oe emu⁻¹)")
         self.dataset_list = MeasurementTree(state, ModuleType.MPMS)
         self.tabs = QTabWidget()
+        self.tabs.setProperty("plotModeTabs", True)
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setProperty("navigation", "mode")
         self.tabs.tabBar().setExpanding(False)
-        self.mt_plot = create_plot_widget()
-        self.mh_plot = create_plot_widget()
+        self.mt_plot = create_plot_widget(analysis_legend=True)
+        self.mh_plot = create_plot_widget(analysis_legend=True)
         self.tabs.addTab(self.mt_plot, "M–T / Curie–Weiss")
         self.tabs.addTab(self.mh_plot, "M–H")
         self._build_controls()
@@ -134,9 +166,11 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.sample_weight.setDecimals(6)
 
         self.mt_mode = QComboBox()
-        self.mt_mode.addItem("χ⁻¹–T", "chi_inverse")
+        self.mt_mode.addItem("M–T", "moment")
         self.mt_mode.addItem("χ–T", "chi")
-        self.mt_mode.addItem("Raw M–T", "moment")
+        self.mt_mode.addItem("χT–T", "chi_t")
+        self.mt_mode.addItem("χ⁻¹–T", "chi_inverse")
+        self.mt_mode.setCurrentIndex(self.mt_mode.findData("chi_inverse"))
         self.mt_mode.currentIndexChanged.connect(self.refresh_plot)
         self.manual_split = QSpinBox()
         self.manual_split.setRange(-1, 10_000_000)
@@ -163,9 +197,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         run_fit = QPushButton("Run Curie-Weiss Fit")
         button_role(run_fit, "primary")
         run_fit.clicked.connect(self._run_fit)
-        self.fit_result = QPlainTextEdit()
-        self.fit_result.setReadOnly(True)
-        self.fit_result.setMaximumHeight(190)
+        self.fit_result = FitResultTable()
         self.residual_plot = create_plot_widget()
 
         self.field_unit = QComboBox()
@@ -234,6 +266,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         left = QGroupBox("Datasets")
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(self.dataset_list)
+        self.plot_stacking = PlotStacking(self.dataset_list, "mpms", self.refresh_plot)
         import_button = QPushButton("Import MPMS Data")
         button_role(import_button, "primary")
         import_button.clicked.connect(self.choose_import_files)
@@ -277,6 +310,9 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         button_role(run_fit, "primary")
         run_fit.clicked.connect(self._run_fit)
         mt_form.addRow(run_fit)
+        clear_fit = QPushButton("Clear fit result")
+        clear_fit.clicked.connect(self._clear_fit)
+        mt_form.addRow(clear_fit)
 
         mh_card = QGroupBox("M–H Sweeps")
         mh_form = QFormLayout(mh_card)
@@ -335,7 +371,8 @@ class MpmsWidget(QWidget, MpmsWorkflow):
                 self.field_unit: lambda: self.tabs.currentIndex() == 1,
                 self.magnetization_unit: lambda: self.tabs.currentIndex() == 1,
                 self.center_zero: lambda: self.tabs.currentIndex() == 1,
-            })
+            }, choices={self.mt_mode: ("M", "χ", "χT", "χ⁻¹"), self.field_unit: None,
+                        self.magnetization_unit: ("emu", "emu/g", "emu/mol", "μB/f.u.")})
             self.tabs.currentChanged.connect(row.refresh)
             from materials_data_studio.ui.action_layout import icon_action
             drawer = canvas.findChild(ResultsDrawer)
@@ -374,6 +411,9 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         from materials_data_studio.ui.branch_controls import branch_context
         branch_context(self, dataset)
         if dataset is None:
+            render_plot(self.residual_plot, PlotSpec("Temperature (K)", "Residual", legend_enabled=False))
+            set_residual_available(self.residual_plot, False)
+            self.fit_result.clear()
             return
         controls = (self.formula, self.molar_mass, self.manual_split)
         for control in controls:
@@ -389,9 +429,25 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.manual_split.setValue(-1 if manual is None else int(manual))
         for control in controls:
             control.blockSignals(False)
+        fit_data = dataset.analysis_results.get("curie_weiss_fit")
+        self._show_curie_result(FitResult(**fit_data) if isinstance(fit_data, dict) else None)
         self._load_segments(dataset)
         self._load_branch_style()
-        self._restore_fit(dataset)
+        residual_curves = []
+        if isinstance(fit_data, dict):
+            result = FitResult(**fit_data)
+            temperature = np.asarray(dataset.raw_data["temperature_k"], dtype=float)
+            _, inverse = self._cached_susceptibility(dataset.raw_data["moment_emu"], dataset.raw_data["field_oe"],
+                sample_weight_mg=float(dataset.metadata["sample_weight_mg"]), molar_mass_g_mol=float(dataset.metadata["molar_mass_g_mol"]))
+            if not dataset.metadata.get("measurement_parent"):
+                position = 1 if result.branch == "FC" else 0
+                split = self._split_for(dataset)
+                temperature = np.asarray(split_branches(temperature, split)[position], dtype=float)
+                inverse = np.asarray(split_branches(inverse, split)[position], dtype=float)
+            mask = (temperature >= result.t_min) & (temperature <= result.t_max)
+            residual_curves = [CurveSpec(temperature[mask], inverse[mask] - curie_weiss_inverse(temperature[mask], result.c, result.theta, result.chi0), "Residual", PlotStyle(color="#475569", marker="o", line_style="none"))]
+        render_plot(self.residual_plot, PlotSpec("Temperature (K)", "Residual", residual_curves, legend_enabled=False))
+        set_residual_available(self.residual_plot, bool(residual_curves))
         self.refresh_plot()
 
     def _apply_manual_split(self, value: int) -> None:
@@ -448,7 +504,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         style.marker_fill_color = None if fill.lower() == "none" else fill
         style.legend_text = self.branch_legend.text().strip()
         dataset.metadata[f"{branch.lower()}_style"] = style.to_dict()
-        if dataset.metadata.get("measurement_parent"):
+        if dataset.metadata.get("measurement_parent") or dataset.metadata.get("fit_model"):
             dataset.plot_style = style
         self.state.modified = True
         self.dataset_list.refresh_style_indicators()
@@ -464,7 +520,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         if color.isValid():
             style.color = color_code(color)
             dataset.metadata[f"{branch.lower()}_style"] = style.to_dict()
-            if dataset.metadata.get("measurement_parent"):
+            if dataset.metadata.get("measurement_parent") or dataset.metadata.get("fit_model"):
                 dataset.plot_style = style
             self.branch_color.set_color(color_code(color))
             self.state.modified = True
@@ -476,7 +532,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         if dataset is None:
             return
         branch = self.style_branch.currentText()
-        if dataset.metadata.get("measurement_parent"):
+        if dataset.metadata.get("measurement_parent") or dataset.metadata.get("fit_model"):
             dataset.plot_style = default_plot_style(dataset.plot_order, dataset.display_name)
         dataset.metadata.pop(f"{branch.lower()}_style", None)
         self._load_branch_style()
@@ -505,7 +561,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
             self.current_spec = self._mt_spec()
             render_plot(self.mt_plot, self.current_spec)
             dataset = self.dataset_list.current_dataset()
-            if dataset is not None and not dataset.metadata.get("measurement_container") and not dataset.metadata.get("measurement_parent"):
+            if dataset is not None and not any(dataset.metadata.get(key) for key in ("fit_model", "measurement_container", "measurement_parent")):
                 split = self._split_for(dataset)
                 temperature = dataset.raw_data["temperature_k"]
                 if len(temperature):
@@ -520,6 +576,15 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         else:
             self.current_spec = self._mh_spec()
             render_plot(self.mh_plot, self.current_spec)
+        residual = getattr(self.residual_plot, "_materials_plot_spec", None)
+        # Curie-Weiss minimizes residuals in inverse susceptibility.
+        available = (self.tabs.currentIndex() == 0 and self.mt_mode.currentData() != "chi_t"
+                     and isinstance(residual, PlotSpec) and bool(residual.curves))
+        if available:
+            from materials_data_studio.plotting.pyqtgraph_backend import link_residual_plot
+
+            link_residual_plot(self.mt_plot, self.residual_plot)
+        set_residual_available(self.residual_plot, available)
         self.dataset_list.refresh_diagnostics()
 
     def _sync_legend_context_actions(self, checked: bool) -> None:
@@ -648,23 +713,3 @@ class MpmsWidget(QWidget, MpmsWorkflow):
             Path(name).write_text("\n".join(lines) + "\n", encoding="utf-8")
         except OSError as exc:
             show_error(self, "Analysis Log Error", str(exc))
-
-    def _selected_segments(self):
-        return {
-            int(self.segment_list.item(row).data(Qt.ItemDataRole.UserRole))
-            for row in range(self.segment_list.count())
-            if self.segment_list.item(row).checkState() == Qt.CheckState.Checked
-        }
-
-    def _set_residual(self, spec):
-        render_plot(self.residual_plot, spec)
-        set_residual_available(self.residual_plot, bool(spec.curves))
-
-    def _report_error(self, *args, **kwargs):
-        return show_error(self, *args, **kwargs)
-
-    def _report_warning(self, *args, **kwargs):
-        return show_warning(self, *args, **kwargs)
-
-    def _run_task(self, *args, **kwargs):
-        return run_task(self, *args, **kwargs)

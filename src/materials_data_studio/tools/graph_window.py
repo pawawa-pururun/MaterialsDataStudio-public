@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QTabWidget,
+    QToolButton,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -75,7 +76,7 @@ from materials_data_studio.tools.graph_drawing import (
     install_drawing_toolbar,
     moved_drawing,
 )
-from materials_data_studio.tools.graph_handles import DrawingSelectionOverlay, modifier
+from materials_data_studio.tools.graph_handles import DrawingSelectionOverlay, axis_hit, modifier
 from materials_data_studio.tools.graph_history import GraphEditorController
 from materials_data_studio.tools.graph_menus import graph_context_menu, zoom_region
 from materials_data_studio.tools.graph_properties import GraphProperties
@@ -285,19 +286,16 @@ class GraphEditorWindow(GraphProperties, PxpViewerWindow):
         self.quick_toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.quick_toolbar.setMovable(False)
         self.quick_toolbar.setFloatable(False)
-        for action in (self.open_action, self.save_action, self.import_action):
-            self.quick_toolbar.addAction(action)
-        self.quick_toolbar.addSeparator()
-        self.quick_toolbar.addAction(self.export_data_action)
-        self.quick_toolbar.addAction(self.export_figure_action)
-        self.quick_toolbar.addAction(self.send_to_igor_action)
-        self.quick_toolbar.addSeparator()
         self.undo_action = QAction("Undo", self)
         self.redo_action = QAction("Redo", self)
         self.undo_action.setEnabled(False)
         self.redo_action.setEnabled(False)
-        self.quick_toolbar.addAction(self.undo_action)
-        self.quick_toolbar.addAction(self.redo_action)
+        for action in (self.open_action, self.save_action, self.undo_action, self.redo_action, self.import_action):
+            self.quick_toolbar.addAction(action)
+        self.quick_toolbar.addSeparator()
+        self.quick_toolbar.addAction(self.export_data_action)
+        self.quick_toolbar.addAction(self.export_figure_action)
+        self.quick_toolbar.addSeparator()
         fit_page = QAction(interface_icon("graph"), "Fit page", self)
         self.page_zoom = QComboBox()
         self.page_zoom.setAccessibleName("Page zoom")
@@ -309,6 +307,10 @@ class GraphEditorWindow(GraphProperties, PxpViewerWindow):
         fit_page.triggered.connect(lambda: self.page_zoom.setCurrentIndex(0))
         self.quick_toolbar.addWidget(self.page_zoom)
         self.quick_toolbar.addAction(fit_page)
+        self.quick_toolbar.addAction(self.send_to_igor_action)
+        send_button = self.quick_toolbar.widgetForAction(self.send_to_igor_action)
+        if isinstance(send_button, QToolButton):
+            send_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         from materials_data_studio.ui.workspace_layout import panel_button
 
         spacer = QWidget()
@@ -367,10 +369,10 @@ class GraphEditorWindow(GraphProperties, PxpViewerWindow):
         add_update_actions(self.help_menu, self)
         self.help_menu.addSeparator()
         self.graph_manual_dialogs: dict[str, Any] = {}
-        self.graph_manual_action = self.help_menu.addAction("Graph Viewer Manual (English)")
+        self.graph_manual_action = self.help_menu.addAction("Graph Editor Manual (English)")
         self.graph_manual_action.setShortcut("F1")
         self.graph_manual_action.triggered.connect(lambda: self.show_graph_manual("en"))
-        self.japanese_graph_manual_action = self.help_menu.addAction("Graph Viewer マニュアル (日本語)")
+        self.japanese_graph_manual_action = self.help_menu.addAction("Graph Editor マニュアル (日本語)")
         self.japanese_graph_manual_action.triggered.connect(lambda: self.show_graph_manual("ja"))
         from materials_data_studio.ui.licenses import show_licenses
         self.english_license_action = self.help_menu.addAction("Licenses and Source (English)", lambda: show_licenses(self, "en"))
@@ -515,7 +517,7 @@ class GraphEditorWindow(GraphProperties, PxpViewerWindow):
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
             setattr(self, attribute, action)
             self.edit_menu.addAction(action)
-            self.quick_toolbar.addAction(action)
+            self.quick_toolbar.insertAction(self.import_action, action)
         self.update_icons()
         self.edit_menu.addAction(self.reset_action)
         self.install_paste_action()
@@ -956,7 +958,7 @@ class GraphEditorWindow(GraphProperties, PxpViewerWindow):
             try:
                 dialog = UserManualDialog(resolve_graph_manual_path(language), self)
             except (OSError, UnicodeError) as exc:
-                QMessageBox.warning(self, "Graph Viewer Manual", str(exc))
+                QMessageBox.warning(self, "Graph Editor Manual", str(exc))
                 return
             self.graph_manual_dialogs[language] = dialog
         dialog.show()
@@ -1704,21 +1706,32 @@ class GraphEditorWindow(GraphProperties, PxpViewerWindow):
         if not event.dblclick and begin_resize(self, event):
             return
         renderer = self.canvas.get_renderer()
-        # Prefer text over axes/images, then the front-most overlapping peer.
+        # An axis double-click must also work where a trace meets the axis.
         priority = {"drawing": 0, "label": 0, "annotation": 1, "legend": 1, "colorbar": 2, "trace": 3, "axis": 4, "image": 5}
+        if event.dblclick:
+            priority["axis"] = 2
         for artist, target in sorted(self.artist_targets.items(), key=lambda item: (priority.get(item[1][0], 9), -item[0].get_zorder())):
             artist: Any = artist
             if not artist.get_visible():
                 continue
             kind, identifier = target
             try:
-                hit = artist.get_window_extent(renderer).contains(event.x, event.y) if kind in {"label", "annotation", "legend", "colorbar"} else artist.contains(event)[0]
+                if kind == "axis":
+                    hit = axis_hit(artist, event, renderer, self.canvas.device_pixel_ratio)
+                elif kind in {"label", "annotation", "legend", "colorbar"}:
+                    hit = artist.get_window_extent(renderer).contains(event.x, event.y)
+                else:
+                    hit = artist.contains(event)[0]
             except (TypeError, AttributeError):
                 hit = False
             if not hit:
                 continue
             self.select_target(kind, identifier)
-            if kind == "trace" and modifier(event, "shift") and not event.dblclick:
+            if kind == "axis" and event.dblclick:
+                if self.options.isHidden():
+                    self.splitter.toggle_panel(2, True)
+                return
+            if kind == "trace" and hasattr(artist, "get_xdata") and modifier(event, "shift") and not event.dblclick:
                 graph = self.graph()
                 assert graph is not None
                 trace = next(t for t in graph.traces if t.name == identifier)

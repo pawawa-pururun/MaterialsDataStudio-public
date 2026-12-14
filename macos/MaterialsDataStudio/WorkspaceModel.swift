@@ -9,6 +9,8 @@ final class WorkspaceModel: ObservableObject {
     @Published var preview: NSImage?
     @Published var phasePreview: NSImage?
     @Published var fitPreview: NSImage?
+    @Published var phasePlotInfo: PlotInfo?
+    @Published var fitPlotInfo: PlotInfo?
     @Published var workbenchPreview: NSImage?
     @Published var busy = false
     @Published var requestedUpdateCheck = false
@@ -94,14 +96,22 @@ final class WorkspaceModel: ObservableObject {
                     preview = result.preview.flatMap { NSImage(data: $0) }
                 }
                 if let phase = result.phase {
-                    if !phase.previewUnchanged { phasePreview = phase.preview.flatMap { NSImage(data: $0) } }
+                    if !phase.previewUnchanged {
+                        phasePreview = phase.preview.flatMap { NSImage(data: $0) }
+                        phasePlotInfo = phase.plotInfo
+                    }
                 } else {
                     phasePreview = nil
+                    phasePlotInfo = nil
                 }
                 if let fit = result.fit {
-                    if !fit.previewUnchanged { fitPreview = fit.preview.flatMap { NSImage(data: $0) } }
+                    if !fit.previewUnchanged {
+                        fitPreview = fit.preview.flatMap { NSImage(data: $0) }
+                        fitPlotInfo = fit.plotInfo
+                    }
                 } else {
                     fitPreview = nil
+                    fitPlotInfo = nil
                 }
                 if let workbench = result.workbench {
                     if !workbench.previewUnchanged { workbenchPreview = workbench.preview.flatMap { NSImage(data: $0) } }

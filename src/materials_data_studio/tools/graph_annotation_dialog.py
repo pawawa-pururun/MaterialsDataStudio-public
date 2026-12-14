@@ -68,6 +68,8 @@ class AnnotationDialog(QDialog):
         header.addWidget(self.duplicate_button)
         layout.addLayout(header)
         self.tabs = QTabWidget()
+        self.tabs.setProperty("sidebarPanel", True)
+        self.tabs.setProperty("flatTabs", True)
         layout.addWidget(self.tabs, 3)
         self.fields: dict[str, tuple[Any, Any]] = {}
         annotation = next((a for a in self.graph.annotations if a.name == identifier), None)
@@ -138,7 +140,29 @@ class AnnotationDialog(QDialog):
         self.field(frame, "frame_width", "Border thickness (pt)", self.annotation_style.frame_width, float)
         self.field(frame, "frame_color", "Border color", color_text(self.annotation_style.frame_color), str)
         self.field(frame, "transparent", "Transparent background", self.annotation_style.transparent, bool)
-        self.field(frame, "background_color", "Background color", color_text(self.annotation_style.background_color), str)
+        background = color_text(self.annotation_style.background_color)
+        self.field(frame, "background_color", "Background color",
+                   "none" if self.annotation_style.transparent else background, str)
+        picker = self.fields["background_color"][0]
+        transparent = self.fields["transparent"][0]
+        last_color = background
+
+        def sync_picker(checked: bool) -> None:
+            picker.setText("none" if checked else last_color)
+
+        def sync_transparency() -> None:
+            nonlocal last_color
+            color = picker.text()
+            if color != "none":
+                last_color = color
+                source = self.fields.get("background_mode")
+                if source is not None:
+                    combo = source[0]
+                    combo.setCurrentIndex(combo.findData("0"))
+            transparent.setChecked(color == "none")
+
+        transparent.toggled.connect(sync_picker)
+        picker.colorChosen.connect(sync_transparency)
         if not colorbar:
             self.field(frame, "background_mode", "Background source", str(self.annotation_style.background_mode),
                        [("Custom color", "0"), ("Plot background", "2"), ("Window background", "3")])
@@ -233,6 +257,11 @@ class AnnotationDialog(QDialog):
             if key == "color_table":
                 colormap_swatches(widget)
         else:
+            if key == "background_color":
+                widget = ColorEdit(str(value), allow_none=True, allow_automatic=False)
+                self.fields[key] = widget, parser
+                form.addRow(caption, widget)
+                return
             control = FontEdit if key == "font" else ColorEdit if "color" in key else QLineEdit
             widget = control("" if value is None else str(value))
         self.fields[key] = widget, parser
@@ -273,8 +302,11 @@ class AnnotationDialog(QDialog):
         layout = copy.deepcopy(self.layout_state)
         style_keys = {"anchor", "x_percent", "y_percent", "frame", "frame_style", "frame_width", "transparent", "background_mode", "exterior", "padding", "shadow", "font_size", "line_spacing",
                       "symbol_size", "symbol_width", "symbol_min_width", "symbol_max_width", "vertical", "width", "height", "height_percent", "log_axis"}
+        background = values["background_color"]
+        values["transparent"] = background == "none"
         style = replace(self.annotation_style, **{k: v for k, v in values.items() if k in style_keys},
-                        color=igor_color(values["color"]), frame_color=igor_color(values["frame_color"]), background_color=igor_color(values["background_color"]))
+                        color=igor_color(values["color"]), frame_color=igor_color(values["frame_color"]),
+                        background_color=self.annotation_style.background_color if background == "none" else igor_color(background))
         if style.font_size != self.annotation_style.font_size:
             style = replace(style, inherit_graph_font=style.font_size == 0)
         if style.padding != self.annotation_style.padding:

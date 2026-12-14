@@ -81,7 +81,8 @@ class _FrostedPopup(QGraphicsEffect):
         window = parent.window()
         area = QRect(window.mapFromGlobal(frame.mapToGlobal(QPoint())), frame.size())
         # Capture only the app underneath the popup, with padding for the blur.
-        region = area.adjusted(-16, -16, 16, 16).intersected(window.rect())
+        # The downsampled blur has a 7 px radius, approximately 14 logical pixels.
+        region = area.adjusted(-36, -36, 36, 36).intersected(window.rect())
         if not window.isVisible() or region.isEmpty():
             return
 
@@ -94,7 +95,7 @@ class _FrostedPopup(QGraphicsEffect):
         if reduced.isNull():
             return
         width, height = reduced.width(), reduced.height()
-        blurred = Image.frombytes("RGBA", (width, height), bytes(reduced.constBits())).filter(ImageFilter.GaussianBlur(4))
+        blurred = Image.frombytes("RGBA", (width, height), bytes(reduced.constBits())).filter(ImageFilter.GaussianBlur(7))
         self.backdrop = QImage(blurred.tobytes(), width, height, QImage.Format.Format_RGBA8888).copy()
         self.backdrop_rect = QRectF(region.translated(-area.topLeft()))
         self.update()
@@ -114,7 +115,7 @@ class _FrostedPopup(QGraphicsEffect):
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             painter.setClipPath(outline)
-            painter.setOpacity(.18)
+            painter.setOpacity(.24)
             painter.drawImage(self.backdrop_rect, self.backdrop)
             painter.restore()
         painter.strokePath(outline, QPen(QColor(tokens.border), 1))
@@ -125,10 +126,16 @@ class _FrostedPopup(QGraphicsEffect):
 def _prepare_popup(frame: QWidget) -> None:
     # Windows needs a frameless HWND for per-pixel alpha. The native popup
     # shadow otherwise fills the rounded corners with a rectangular backing.
+    if frame.property("mdsFrostedFrame"):
+        return
+    frame.setProperty("mdsFrostedFrame", True)
     frame.setWindowFlags(frame.windowFlags() | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.NoDropShadowWindowHint)
     frame.setAutoFillBackground(False)
     frame.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    if QApplication.platformName() == "windows":
+        # Keep the initial native surface transparent until Qt has painted it.
+        frame.setWindowOpacity(0.)
 
 
 def prepare_menu_tree(menu: QMenu) -> None:
@@ -163,12 +170,12 @@ class _PopupStyle(QObject):
                         layout.setContentsMargins(6, 6, 6, 6)
                 self._show_backdrop(watched)
             elif event.type() == QEvent.Type.Hide:
-                self._remove_backdrop(watched)
+                self._reset_backdrop(watched)
             return False
         if watched.metaObject().className() != "QComboBoxPrivateContainer":
             return False
         if event.type() == QEvent.Type.Hide:
-            self._remove_backdrop(watched)
+            self._reset_backdrop(watched)
             return False
         combo = watched.parentWidget()
         view = watched.findChild(QAbstractItemView)
@@ -193,27 +200,38 @@ class _PopupStyle(QObject):
                 view.setItemDelegate(_ChoiceDelegate(combo, view))
                 view.setMouseTracking(True)
         if event.type() == QEvent.Type.Show:
-            QTimer.singleShot(0, watched, lambda: self._fit_contents(watched, combo, view))
-            self._show_backdrop(watched)
+            self._show_backdrop(watched, combo, view)
         return False
 
-    @staticmethod
-    def _show_backdrop(frame: QWidget) -> None:
-        if frame.graphicsEffect() is not None:
-            return
-        frame.setGraphicsEffect(_FrostedPopup(frame))
+    def _show_backdrop(
+        self, frame: QWidget, combo: QComboBox | None = None, view: QAbstractItemView | None = None,
+    ) -> None:
+        native = QApplication.platformName() == "windows"
+        if native and frame.windowOpacity() != 0.:
+            frame.setWindowOpacity(0.)
+        if frame.graphicsEffect() is None:
+            frame.setGraphicsEffect(_FrostedPopup(frame))
 
-        def capture() -> None:
+        def present() -> None:
+            if not frame.isVisible():
+                return
+            if combo is not None and view is not None:
+                self._fit_contents(frame, combo, view)
             effect = frame.graphicsEffect()
             if isinstance(effect, _FrostedPopup):
                 effect.capture()
+            if native:
+                frame.repaint()
+                frame.setWindowOpacity(1.)
 
-        QTimer.singleShot(0, frame, capture)
+        QTimer.singleShot(0, frame, present)
 
     @staticmethod
-    def _remove_backdrop(frame: QWidget) -> None:
+    def _reset_backdrop(frame: QWidget) -> None:
         if isinstance(frame.graphicsEffect(), _FrostedPopup):
-            # Qt removes the effect on None, which the PySide type stub omits.
+            if QApplication.platformName() == "windows":
+                frame.setWindowOpacity(0.)
+            # Release the effect and captured window pixels before a later style change.
             frame.setGraphicsEffect(None)  # pyright: ignore[reportArgumentType]
 
     @staticmethod
@@ -241,6 +259,8 @@ class _PopupStyle(QObject):
 
 def install_popup_style(app: QApplication) -> None:
     if app.findChild(_PopupStyle, "MdsPopupStyle") is None:
+        for effect in (Qt.UIEffect.UI_AnimateCombo, Qt.UIEffect.UI_AnimateMenu, Qt.UIEffect.UI_FadeMenu):
+            app.setEffectEnabled(effect, False)
         style = _PopupStyle(app)
         style.setObjectName("MdsPopupStyle")
         app.installEventFilter(style)

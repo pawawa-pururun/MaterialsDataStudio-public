@@ -7,12 +7,10 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtWidgets import QWidget
 
 from materials_data_studio.core.project_state import ProjectState
+from materials_data_studio.modules.mpms.mpms_workflow import MpmsModuleState
 
 if TYPE_CHECKING:
     from materials_data_studio.modules.mpms.widget import MpmsWidget
-
-
-from materials_data_studio.modules.mpms.mpms_workflow import MpmsModuleState
 
 
 class MpmsModule(MpmsModuleState):

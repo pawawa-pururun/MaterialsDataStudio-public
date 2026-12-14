@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import AppKit
 import Foundation
 import SwiftUI
@@ -138,6 +139,38 @@ struct QuickFitEditor: View {
     }
 }
 
+struct FitResultsGrid: View {
+    let rows: [[String]]
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("Parameter")
+                    Text("Value")
+                    Text("Std. error")
+                    Text("Unit")
+                    Text("State")
+                }.fontWeight(.medium).foregroundStyle(.secondary)
+                Divider()
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { index, value in
+                            if index == 0 || index == 4 {
+                                Text(LocalizedStringKey(value))
+                            } else {
+                                Text(verbatim: value).monospacedDigit()
+                            }
+                        }
+                    }
+                }
+            }
+            .font(.caption).textSelection(.enabled).fixedSize()
+            .padding(.bottom, 6)
+        }
+    }
+}
+
 struct TraceAppearanceEditor: View {
     let traces: [GraphTrace]
     @ObservedObject var model: WorkspaceModel
@@ -150,6 +183,16 @@ struct TraceAppearanceEditor: View {
                     ForEach(traces) { Text($0.id).tag($0.id) }
                 }
                 if let trace = traces.first(where: { $0.id == selected }) {
+                    HStack {
+                        Button {
+                            model.run("graph_trace", ["trace": trace.id, "field": "move", "value": -1])
+                        } label: { Label("Move up", systemImage: "arrow.up") }
+                        .disabled(trace.id == traces.first?.id)
+                        Button {
+                            model.run("graph_trace", ["trace": trace.id, "field": "move", "value": 1])
+                        } label: { Label("Move down", systemImage: "arrow.down") }
+                        .disabled(trace.id == traces.last?.id)
+                    }
                     TraceAppearanceFields(trace: trace) { property, value in
                         model.run("graph_trace", ["trace": trace.id, "field": property, "value": value])
                     }
@@ -529,5 +572,95 @@ struct GraphCreationEditor: View {
             else { model.run("select", ["value": name]) }
             dismiss()
         }
+    }
+}
+
+struct PlotInfo: Decodable {
+    let axes: [[Double]]
+    let withoutLegend: Data?
+}
+
+struct AnalysisPreview: View {
+    let image: NSImage
+    let info: PlotInfo?
+    @State private var legend = true
+    @State private var cursor = false
+    @State private var focused = false
+    @State private var reading = ""
+    @State private var zoom: CGFloat = 1
+    @State private var saveError: String?
+
+    private var displayed: NSImage {
+        if !legend, let data = info?.withoutLegend, let alternate = NSImage(data: data) {
+            return alternate
+        }
+        return image
+    }
+
+    var body: some View {
+        panel(expanded: false)
+            .sheet(isPresented: $focused) {
+                panel(expanded: true).padding().frame(minWidth: 760, minHeight: 540)
+            }
+            .alert("Export failed", isPresented: Binding(
+                get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+            )) { Button("OK") {} } message: { Text(saveError ?? "") }
+    }
+
+    private func panel(expanded: Bool) -> some View {
+        VStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    Button { zoom = 1 } label: { Label("Auto range", systemImage: "arrow.up.left.and.arrow.down.right") }
+                        .help("Auto range")
+                    Button { zoom = min(zoom * 1.5, 6) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                        .disabled(zoom >= 6).help("Zoom In")
+                    Toggle(isOn: $legend) { Label("Legend", systemImage: "list.bullet.rectangle") }
+                        .disabled(info?.withoutLegend == nil).help("Legend")
+                    Toggle(isOn: $cursor) { Label("Cursor", systemImage: "scope") }.help("Cursor")
+                    Button(action: save) { Label("Export PNG…", systemImage: "square.and.arrow.up") }.help("Export PNG…")
+                    Button { focused = !expanded } label: {
+                        Label(expanded ? "Done" : "Focus plot", systemImage: expanded ? "xmark" : "arrow.up.left.and.down.right.magnifyingglass")
+                    }.help(expanded ? "Done" : "Focus plot")
+                }.labelStyle(.iconOnly).toggleStyle(.button).controlSize(.small)
+            }
+            if cursor { Text(reading.isEmpty ? " " : reading).monospacedDigit().font(.caption) }
+            GeometryReader { proxy in
+                let scale = min(proxy.size.width / image.size.width, proxy.size.height / image.size.height) * zoom
+                let width = image.size.width * scale
+                let height = image.size.height * scale
+                ScrollView([.horizontal, .vertical]) {
+                    Image(nsImage: displayed).resizable().frame(width: width, height: height)
+                        .onContinuousHover { phase in
+                            guard cursor, case .active(let point) = phase else { reading = ""; return }
+                            reading = coordinates(Double(point.x / width), 1 - Double(point.y / height))
+                        }
+                        .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
+                }
+            }
+        }
+    }
+
+    private func coordinates(_ x: Double, _ y: Double) -> String {
+        for a in info?.axes ?? [] where a.count == 8 {
+            let u = (x - a[0]) / a[2], v = (y - a[1]) / a[3]
+            if (0...1).contains(u), (0...1).contains(v) {
+                return String(format: "x %.6g   y %.6g", a[4] + u * (a[5] - a[4]), a[6] + v * (a[7] - a[6]))
+            }
+        }
+        return ""
+    }
+
+    private func save() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "Plot.png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            guard let tiff = displayed.tiffRepresentation,
+                  let data = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+            else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: url, options: .atomic)
+        } catch { saveError = error.localizedDescription }
     }
 }

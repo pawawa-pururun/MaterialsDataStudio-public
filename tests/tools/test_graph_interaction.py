@@ -299,3 +299,72 @@ def test_large_graph_data_export_preserves_integer_precision_and_ragged_columns(
     np.testing.assert_array_equal(np.asarray([row[0] for row in rows[1:]], dtype=np.int64), signed)
     np.testing.assert_array_equal([float(row[2]) for row in rows[1:5]], floats)
     assert rows[-1][1:] == ["", "", ""]
+
+
+def test_axis_double_click_from_spine_and_tick(window: GraphEditorWindow) -> None:
+    actions = window.quick_toolbar.actions()
+    save_index = actions.index(window.save_action)
+    assert actions[save_index + 1:save_index + 3] == [window.undo_action, window.redo_action]
+
+    from matplotlib.axis import XAxis
+    from matplotlib.spines import Spine
+
+    from materials_data_studio.tools.graph_handles import axis_parts
+
+    renderer = window.canvas.get_renderer()
+    axis = next(artist for artist, target in window.artist_targets.items()
+                if target == ("axis", "bottom") and isinstance(artist, XAxis))
+    spine = next(artist for artist, target in window.artist_targets.items()
+                 if target == ("axis", "bottom") and isinstance(artist, Spine) and artist.spine_type == "bottom")
+    for target in (spine, axis):
+        window.select_target("trace", "y")
+        window.splitter.toggle_panel(2, False)
+        window.canvas.draw()
+        if isinstance(target, Spine):
+            path = target.get_transform().transform_path(target.get_path())
+            x, y = np.mean(path.vertices, axis=0)
+        else:
+            tick_bounds = [part.get_window_extent(renderer) for part in axis_parts(axis)
+                           if hasattr(part, "get_markersize")]
+            middle = (axis.axes.bbox.x0 + axis.axes.bbox.x1) / 2
+            bounds = min(tick_bounds, key=lambda rect: abs((rect.x0 + rect.x1) / 2 - middle))
+            x, y = bounds.x0 + bounds.width / 2, bounds.y0 + bounds.height / 2
+        window.pointer_press(SimpleNamespace(button=1, dblclick=True, x=x, y=y, inaxes=None))
+        assert not window.options.isHidden()
+        assert window.properties.currentWidget() is window.property_widgets["axis"]["page"]
+        assert tuple(window.property_widgets["axis"]["selected"]) == ("bottom",)
+
+
+@pytest.mark.parametrize("kind", ["trace", "axis"])
+def test_selection_outline_preserves_original_pixels(window: GraphEditorWindow, kind: str) -> None:
+    from matplotlib.lines import Line2D
+    from matplotlib.spines import Spine
+
+    window.resize(1280, 740)
+    QApplication.processEvents()
+    window.splitter.toggle_panel(2, True)
+    window.canvas.draw()
+    if kind == "trace":
+        window.select_target("trace", "y")
+        line = next(a for a, target in window.artist_targets.items()
+                    if target == ("trace", "y") and isinstance(a, Line2D))
+        xy = np.asarray(line.get_transform().transform_path(line.get_path()).vertices, dtype=float)
+        points = (np.mean(xy[1:3], axis=0), xy[2])
+    else:
+        window.select_target("axis", "bottom")
+        spine = next(a for a, target in window.artist_targets.items()
+                     if target == ("axis", "bottom") and isinstance(a, Spine) and a.spine_type == "bottom")
+        xy = np.asarray(spine.get_transform().transform_path(spine.get_path()).vertices, dtype=float)
+        points = (np.mean(xy, axis=0),)
+
+    overlay = window.drawing_selection_overlay
+    overlay.hide()
+    original = window.canvas.grab().toImage()
+    overlay.show()
+    selected = window.canvas.grab().toImage()
+    for x_position, y_position in points:
+        x = round(x_position)
+        y = round(window.figure.bbox.height - y_position)
+        assert selected.pixel(x, y) == original.pixel(x, y)
+        assert any(selected.pixel(i, j) != original.pixel(i, j)
+                   for i in range(x - 12, x + 13) for j in range(y - 12, y + 13))

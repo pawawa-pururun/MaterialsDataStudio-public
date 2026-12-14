@@ -618,8 +618,12 @@ struct WorkspaceView: View {
                                 ForEach(section.buttons) { button in
                                     Button(LocalizedStringKey(button.name)) { model.run("analysis_run", ["id": button.id]) }
                                 }
-                                ForEach(Array(section.results.enumerated()), id: \.offset) { _, result in
-                                    Text(result).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                                if let rows = section.rows, !rows.isEmpty {
+                                    FitResultsGrid(rows: rows)
+                                } else {
+                                    ForEach(Array(section.results.enumerated()), id: \.offset) { _, result in
+                                        Text(result).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                                    }
                                 }
                             }
                             .padding(.top, 8)

@@ -90,7 +90,7 @@ def test_main_manual_is_overview_only_and_viewer_has_details(language):
     main = resolve_user_manual_path(language).read_text(encoding="utf-8")
     graph = resolve_graph_manual_path(language).read_text(encoding="utf-8")
     assert "Tools > Graph Editor / Igor Import" in main
-    assert "Help > Graph Viewer Manual" in main
+    assert "Help > Graph Editor Manual" in main
     assert "tickEnab" not in main and "scope()" not in main
     assert "Send to Igor Pro" in graph and "LoadWave/G" in graph
     assert "Resample" in graph and "Violin" in graph and "Statistics > T-Test" in graph

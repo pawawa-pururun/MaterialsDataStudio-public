@@ -7,6 +7,8 @@ from typing import Any
 
 import numpy as np
 
+from materials_data_studio.core.fit_datasets import is_saved_fit, save_fit_curve
+from materials_data_studio.core.fit_results import ResultRow
 from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle, source_sha256
 from materials_data_studio.core.source_io import ImportedSource
 from materials_data_studio.core.units import FieldUnit, convert_field
@@ -124,7 +126,7 @@ class TransportWorkflow:
         return [replace(segment) for segment in self._segment_cache.get_or_create(arrays, mode, calculate)]
 
     def _selected_segment(self: Any, dataset: Dataset):
-        if dataset.metadata.get("measurement_parent"):
+        if dataset.metadata.get("measurement_parent") or dataset.metadata.get("fit_model"):
             from dataclasses import replace
 
             from materials_data_studio.core.array_revision import ArrayRevisionCache
@@ -256,6 +258,8 @@ class TransportWorkflow:
         for dataset in self.dataset_list.datasets():
             if not dataset.visible or dataset.metadata.get("measurement_container"):
                 continue
+            if dataset.metadata.get("fit_model") and mode != "rho_t":
+                continue
             if dataset.metadata.get("measurement_parent") and dataset.metadata.get("measurement_branch", {}).get("mode") != mode:
                 continue
             dataset.plot_warning = ""
@@ -290,13 +294,17 @@ class TransportWorkflow:
                         if isinstance(style_data, dict)
                         else dataset.plot_style
                     )
+                    is_fit = bool(dataset.metadata.get("fit_model"))
+                    label = dataset.display_name if is_fit else f"{dataset.display_name} — {setting.get('name')} — {segment.label}"
+                    source_id = str(dataset.metadata.get("fit_source", dataset.dataset_id))
                     curves.append(
                         CurveSpec(
                             x,
                             y,
-                            f"{dataset.display_name} — {setting.get('name')} — {segment.label}",
+                            label,
                             style,
                             error_y=sigma,
+                            stack_group=f"{source_id}:{bridge}",
                         )
                     )
                     fit_key = (
@@ -304,7 +312,7 @@ class TransportWorkflow:
                         if self.display_mode.currentData() == "arrhenius"
                         else f"bridge_{bridge}_vrh_fit"
                     )
-                    if mode == "rho_t" and self.display_mode.currentData() in {"arrhenius", "vrh"} and fit_key in dataset.processed_data:
+                    if mode == "rho_t" and self.display_mode.currentData() in {"arrhenius", "vrh"} and fit_key in dataset.processed_data and not is_saved_fit(dataset, fit_key):
                         fit = np.asarray(dataset.processed_data[fit_key], dtype=float)[indices]
                         result = dataset.analysis_results.get(f"{self.display_mode.currentData()}_bridge_{bridge}", {})
                         fit_mask = (temperature[indices] >= result.get("minimum_k", -np.inf)) & (temperature[indices] <= result.get("maximum_k", np.inf)) & np.isfinite(fit)
@@ -318,12 +326,13 @@ class TransportWorkflow:
                 except Exception as exc:
                     dataset.plot_warning = f"Not plotted: {exc}"
                     continue
+        log_y = self.log_y.isChecked() and (mode == "rho_h" or self.display_mode.currentData() == "normal")
         return PlotSpec(
             x_label,
             y_label,
-            curves,
+            self.plot_stacking.apply(curves, logarithmic=log_y),
             legend_enabled=self.legend.isChecked(),
-            y_log_scale=self.log_y.isChecked() and (mode == "rho_h" or self.display_mode.currentData() == "normal"),
+            y_log_scale=log_y,
             figure_width_cm=self.figure_width.value(),
             figure_height_cm=self.figure_height.value(),
             dpi=self.figure_dpi.value(),
@@ -332,7 +341,7 @@ class TransportWorkflow:
 
     def _run_fit(self: Any, *, on_error=None) -> None:
         dataset = self.dataset_list.current_dataset()
-        if dataset is None or self.plot_type.currentData() != "rho_t":
+        if dataset is None or dataset.metadata.get("fit_model") or self.plot_type.currentData() != "rho_t":
             return
         bridge = int(self.bridge.currentData())
         try:
@@ -343,7 +352,7 @@ class TransportWorkflow:
                 resistivity=self.vertical_unit.currentData() == "resistivity",
             )
             indices = segment.indices
-            temperature = dataset.array("temperature_k")[indices]
+            temperature = np.asarray(dataset.array("temperature_k"), dtype=float)[indices]
             fit_error = (
                 error[indices] if error is not None and self.fit_weighted.isChecked() else None
             )
@@ -405,6 +414,10 @@ class TransportWorkflow:
             if model == "vrh":
                 parameters["dimension"] = int(self.vrh_dimension.currentData())
             record_operation(dataset, "mott_vrh" if model == "vrh" else "arrhenius", parameters)
+            fit_mask = ((temperature >= self.fit_min.value()) & (temperature <= self.fit_max.value())
+                        & np.isfinite(result.fitted_values))
+            self._save_transport_fit(dataset, bridge, key, model, indices[fit_mask],
+                                     temperature[fit_mask], np.exp(result.fitted_values[fit_mask]))
             self.state.modified = True
             self._refresh_result(dataset)
             self.refresh_plot()
@@ -426,31 +439,43 @@ class TransportWorkflow:
         self._refresh_result(dataset)
         self.refresh_plot()
 
-    def _refresh_result(self: Any, dataset: Dataset) -> None:
-        if self.bridge.currentData() is None:
-            return
-        bridge = int(self.bridge.currentData())
+    def _refresh_result(self: Any, dataset: Dataset | None) -> None:
+        self._set_result_summary(dataset)
+        bridge = self.bridge.currentData()
         model = str(self.display_mode.currentData())
-        result = dataset.analysis_results.get(f"{model}_bridge_{bridge}")
+        result = dataset.analysis_results.get(f"{model}_bridge_{bridge}") if dataset and bridge is not None else None
         if not isinstance(result, dict):
-            self.fit_result.setText("No transport fit.")
+            self.fit_result.clear()
             return
         if model == "arrhenius":
-            energy = float(result.get("activation_energy_ev", np.nan))
-            headline = f"Ea = {energy:.8g} ± {float(result.get('activation_energy_error_ev', np.nan)):.3g} eV ({energy * 1000:.8g} meV)"
+            energy = result.get("activation_energy_ev")
+            energy_error = result.get("activation_energy_error_ev")
+            rows = [ResultRow("Activation energy", energy, energy_error, "eV")]
+            if energy is not None:
+                rows.append(ResultRow("Activation energy", float(energy) * 1000,
+                                      float(energy_error) * 1000 if energy_error is not None else None, "meV"))
+            slope_unit = "K"
         else:
-            headline = (
-                f"T0 = {float(result.get('characteristic_temperature_k', np.nan)):.8g} ± {float(result.get('characteristic_temperature_error_k', np.nan)):.3g} K; "
-                f"Mott VRH, d = {int(result.get('dimension', 3))}"
-            )
-        self.fit_result.setText(
-            headline
-            + f"\nPrefactor = {float(result.get('prefactor', np.nan)):.8g} ± {float(result.get('prefactor_error', np.nan)):.3g}"
-            + f"\nSlope = {float(result.get('slope', np.nan)):.8g}; "
-            + f"R² = {float(result.get('r_squared', np.nan)):.8g}"
-            + f"\nIncluded {int(result.get('point_count', 0))}; "
-            + f"excluded {int(result.get('excluded_count', 0))} points"
-        )
+            dimension = int(result.get("dimension", 3))
+            rows = [
+                ResultRow("Characteristic temperature", result.get("characteristic_temperature_k"),
+                          result.get("characteristic_temperature_error_k"), "K"),
+                ResultRow("Dimension", dimension),
+            ]
+            slope_unit = f"K^(1/{dimension + 1})"
+        vertical_source = str(result.get("vertical_source", ""))
+        prefactor_unit = {"raw": "Ω", "resistivity": "Ω·cm"}.get(vertical_source, "")
+        rows.extend((
+            ResultRow("Prefactor", result.get("prefactor"), result.get("prefactor_error"), prefactor_unit),
+            ResultRow("Slope", result.get("slope"), result.get("slope_error"), slope_unit),
+            ResultRow("Intercept", result.get("intercept"), result.get("intercept_error")),
+            ResultRow("R²", result.get("r_squared")),
+            ResultRow("Included points", result.get("point_count")),
+            ResultRow("Excluded points", result.get("excluded_count")),
+            ResultRow("Minimum temperature", result.get("minimum_k"), unit="K"),
+            ResultRow("Maximum temperature", result.get("maximum_k"), unit="K"),
+        ))
+        self.fit_result.set_rows(rows)
 
     def serialize_state(self: Any) -> dict[str, Any]:
         return {
@@ -467,6 +492,7 @@ class TransportWorkflow:
             "figure_dpi": self.figure_dpi.value(),
             "transparent": self.transparent.isChecked(),
             "splitter_sizes": self.splitter.session_sizes(),
+            "stacking": self.plot_stacking.serialize(),
         }
 
     def restore_state(self: Any, state: dict[str, Any]) -> None:
@@ -493,6 +519,7 @@ class TransportWorkflow:
         self.figure_height.setValue(float(state.get("figure_height", 11)))
         self.figure_dpi.setValue(int(state.get("figure_dpi", 300)))
         self.transparent.setChecked(bool(state.get("transparent", False)))
+        self.plot_stacking.restore(state.get("stacking", {}))
         self.splitter.restore_session_sizes(state.get("splitter_sizes"))
         self.refresh()
 
@@ -553,3 +580,27 @@ class TransportWorkflow:
                     )
                 )
         return PlotSpec("Temperature (K)", "ln-value residual", curves, legend_enabled=False)
+
+    def _save_transport_fit(self: Any, dataset: Dataset, bridge: int, key: str, model: str,
+                            indices: np.ndarray, temperature: np.ndarray, values: np.ndarray) -> None:
+        if not len(temperature):
+            return
+        original = self._bridge_setting(dataset, bridge)
+        kind = str(original["kind"])
+        if kind == "resistance":
+            source, unit = "resistance", "ohm"
+            if self.vertical_unit.currentData() == "resistivity":
+                values = values / self._factor(original)
+        else:
+            source, kind, unit = "resistivity_ohm_cm", "resistivity", "ohm_cm"
+        order = np.argsort(temperature, kind="stable")
+        setting = {**original, "visible": True, "source": source, "kind": kind, "unit": unit}
+        caption = "Arrhenius fit" if model == "arrhenius" else "Mott VRH fit"
+        fit = save_fit_curve(self.state, dataset, key, f"{caption} · Bridge {bridge}", {
+            "temperature_k": temperature[order], "field_oe": dataset.array("field_oe")[indices][order],
+            "measurement_order": np.arange(len(order)), f"bridge_{bridge}_{source}": values[order],
+        }, {"ppms_kind": self.kind, "plot_type": "rho_t", "fit_bridge": bridge,
+             "bridges": {str(bridge): {"available": True, "source_columns": [source]}},
+             "bridge_settings": {str(bridge): setting}})
+        setting["style"] = fit.plot_style.to_dict()
+        self.dataset_list.refresh()

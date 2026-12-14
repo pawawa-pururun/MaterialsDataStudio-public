@@ -187,6 +187,9 @@ def test_sequence_window_runs_and_keeps_session_results(qtbot, monkeypatch):
     window = widget.open_sequence()
     qtbot.addWidget(window)
     assert widget.open_sequence() is window
+    primary, residual = window.pattern_plot.getViewBox(), window.residual_plot.getViewBox()
+    qtbot.waitUntil(lambda: primary.viewRange()[0][1] > 60.)
+    np.testing.assert_allclose(residual.viewRange()[0], primary.viewRange()[0])
     window.run()
     qtbot.waitUntil(lambda: window.task is None and not window.queue, timeout=30000)
     assert len(window.sequence.results) == 3
@@ -197,6 +200,17 @@ def test_sequence_window_runs_and_keeps_session_results(qtbot, monkeypatch):
         qtbot.wait(10)
     assert window.map_data is not None
     assert not window.review_drawer.toggle.isChecked()
+    review_key = window.selected()
+    review_record = window.sequence.results[review_key]
+    original = review_record.copy()
+    review_record.update(status="Review required", warnings=["Rwp 25.00% exceeds the quality threshold of 10.00%."])
+    window.draw_pattern()
+    assert not window.pattern_review_reason.isHidden()
+    assert "25.00%" in window.pattern_review_reason.text()
+    assert "10.00%" in window.pattern_review_reason.text()
+    review_record.update(original)
+    window.draw_pattern()
+    assert window.pattern_review_reason.isHidden()
     revisions = {key: record["revision"] for key, record in window.sequence.results.items()}
     window.review_drawer.toggle.setChecked(True)
     window.review_results.setCurrentCell(1, 0)
@@ -251,11 +265,22 @@ def test_sequence_window_runs_and_keeps_session_results(qtbot, monkeypatch):
     region = next(item for item in window.pattern_plot.items() if isinstance(item, pg.LinearRegionItem))
     region.setRegion((26., 64.))
     assert window.sequence.strategy.fit_range == (26.0, 64.0)
+    window.exclusions.setText("35-36, 50.5-51")
+    window.exclusions.editingFinished.emit()
+    assert window.sequence.strategy.excluded == ((35., 36.), (50.5, 51.))
+    for plot in (window.pattern_plot, window.residual_plot):
+        regions = [tuple(item.getRegion()) for item in plot.items() if isinstance(item, pg.LinearRegionItem)]
+        assert (35., 36.) in regions and (50.5, 51.) in regions
+    window.exclusions.setText("36-35")
+    assert not window.strategy_changed()
+    assert window.sequence.strategy.excluded == ((35., 36.), (50.5, 51.))
+    window.exclusions.setText("35-36, 50.5-51")
     serialized = module.serialize_state()["sequential_le_bail"]["sequences"][0]
     restored = Sequence.restore(serialized)
     assert restored.strategy.fit_range == (26.0, 64.0)
     limited, _ = configuration(datasets[2], phase, restored.strategy, restored.patterns[2], [], Event(), {})
     assert limited.fit_range == (26.0, 64.0)
+    assert limited.excluded_ranges == ((35., 36.), (50.5, 51.))
     window.fit_range.measured.setChecked(True)
     assert window.sequence.strategy.fit_range is None
 

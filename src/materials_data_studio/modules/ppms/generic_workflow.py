@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+from materials_data_studio.core.fit_datasets import is_saved_fit, save_fit_curve
+from materials_data_studio.core.fit_results import ResultRow
 from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle, source_sha256
 from materials_data_studio.core.source_io import ImportedSource
 from materials_data_studio.modules.mpms.formula import calculate_molar_mass
@@ -209,10 +211,15 @@ class GenericWorkflow:
             y_descriptor = self._descriptor_by_key(dataset, y_key)
             if x_descriptor is None or y_descriptor is None:
                 continue
+            if dataset.metadata.get("fit_model") and dataset is not active and active is not None:
+                active_keys = (str(self.x_axis.currentData()), str(self.y_axis.currentData()))
+                if tuple(dataset.metadata.get("fit_axes", (x_key, y_key))) != active_keys:
+                    continue
             try:
                 x = np.asarray(self._array(dataset, x_descriptor), dtype=float)
                 y = np.asarray(self._array(dataset, y_descriptor), dtype=float)
-                curves.append(CurveSpec(x, y, dataset.display_name, dataset.plot_style))
+                curves.append(CurveSpec(x, y, dataset.display_name, dataset.plot_style,
+                                        stack_group=str(dataset.metadata.get("fit_source", dataset.dataset_id))))
                 if dataset is active:
                     x_label = x_descriptor["name"]
                     y_label = y_descriptor["name"]
@@ -221,7 +228,7 @@ class GenericWorkflow:
                 continue
         if active is not None and active.visible and not active.metadata.get("measurement_container"):
             fit = active.analysis_results.get("generic_fit")
-            if isinstance(fit, dict):
+            if isinstance(fit, dict) and not is_saved_fit(active, "generic_fit"):
                 style = PlotStyle(
                     color=active.plot_style.color,
                     line_style="--",
@@ -239,7 +246,7 @@ class GenericWorkflow:
         return PlotSpec(
             x_label,
             y_label,
-            curves,
+            self.plot_stacking.apply(curves, logarithmic=self.log_y.isChecked()),
             legend_enabled=self.legend.isChecked(),
             y_log_scale=self.log_y.isChecked(),
             figure_width_cm=self.figure_width.value(),
@@ -250,7 +257,7 @@ class GenericWorkflow:
 
     def _run_fit(self: Any, *, on_error=None):
         dataset = self.dataset_list.current_dataset()
-        if dataset is None:
+        if dataset is None or dataset.metadata.get("fit_model"):
             return
         x_descriptor = self._descriptor_by_key(dataset, str(self.x_axis.currentData() or ""))
         y_descriptor = self._descriptor_by_key(dataset, str(self.y_axis.currentData() or ""))
@@ -312,6 +319,18 @@ class GenericWorkflow:
             "x_key": x_descriptor["key"],
             "y_key": y_descriptor["key"],
         }
+        x_key, y_key = x_descriptor["key"], y_descriptor["key"]
+        if x_key != y_key:
+            columns = [{**descriptor, "key": descriptor["key"], "source": "raw"}
+                       for descriptor in (x_descriptor, y_descriptor)]
+        else:
+            y_key = f"{y_key}_fit"
+            columns = [{**x_descriptor, "source": "raw"}, {**y_descriptor, "key": y_key, "source": "raw"}]
+        save_fit_curve(self.state, dataset, "generic_fit", "Curve fit", {x_key: fit.x, y_key: fit.y_fit},
+                       {"ppms_kind": self.kind, "generic_columns": columns,
+                        "generic_x": x_key, "generic_y": y_key,
+                        "fit_axes": [x_descriptor["key"], y_descriptor["key"]]})
+        self.dataset_list.refresh()
         from materials_data_studio.core.processing import record_operation
         record_operation(dataset, "expression_fit", {"x": x_descriptor["key"], "y": y_descriptor["key"], "expression": formula, "minimum_x": lower, "maximum_x": upper})
         self.state.modified = True
@@ -327,22 +346,23 @@ class GenericWorkflow:
         self._refresh_fit_result(dataset)
         self.refresh_plot()
 
-    def _refresh_fit_result(self: Any, dataset: Dataset) -> None:
-        result = dataset.analysis_results.get("generic_fit")
+    def _refresh_fit_result(self: Any, dataset: Dataset | None) -> None:
+        self._set_result_summary(dataset)
+        result = dataset.analysis_results.get("generic_fit") if dataset else None
         if not isinstance(result, dict):
-            self.fit_result.setText("No curve fit.")
+            self.fit_result.clear()
             return
-        names = result.get("parameter_names", [])
-        values = result.get("parameters", [])
         errors = result.get("standard_errors", [])
-        parameters = "; ".join(
-            f"{name} = {float(value):.8g} ± {float(error):.3g}"
-            for name, value, error in zip(names, values, errors, strict=False)
-        )
-        self.fit_result.setText(
-            f"{result.get('formula', '')}\n{parameters}\n"
-            f"R² = {float(result.get('r_squared', np.nan)):.8g}"
-        )
+        rows = [
+            ResultRow(name, value, errors[index] if index < len(errors) else None)
+            for index, (name, value) in enumerate(zip(result.get("parameter_names", []),
+                                                       result.get("parameters", []), strict=False))
+        ]
+        rows.extend((
+            ResultRow("R²", result.get("r_squared")),
+            ResultRow("Model expression", result.get("formula")),
+        ))
+        self.fit_result.set_rows(rows)
 
     def serialize_state(self: Any) -> dict[str, Any]:
         return {
@@ -358,6 +378,7 @@ class GenericWorkflow:
             "figure_dpi": self.figure_dpi.value(),
             "transparent": self.transparent.isChecked(),
             "splitter_sizes": self.splitter.session_sizes(),
+            "stacking": self.plot_stacking.serialize(),
         }
 
     def restore_state(self: Any, state: dict[str, Any]) -> None:
@@ -370,6 +391,7 @@ class GenericWorkflow:
         self.figure_height.setValue(float(state.get("figure_height", 11)))
         self.figure_dpi.setValue(int(state.get("figure_dpi", 300)))
         self.transparent.setChecked(bool(state.get("transparent", False)))
+        self.plot_stacking.restore(state.get("stacking", {}))
         self.splitter.restore_session_sizes(state.get("splitter_sizes"))
         self.refresh()
         for combo, key in (

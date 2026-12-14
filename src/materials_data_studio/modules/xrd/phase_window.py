@@ -1,19 +1,23 @@
 """Non-modal XRD phase-search workflow using existing cancellable task services."""
 from __future__ import annotations
 
+import copy
 import json
+import math
+from contextlib import suppress
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtGui import QAction, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QGroupBox,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -23,13 +27,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from materials_data_studio.core.exceptions import InvalidAxisConversionError
 from materials_data_studio.core.logging_config import user_data_directory
-from materials_data_studio.core.models import Dataset, ModuleType
+from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.modules.xrd.phase_forms import SearchForm, fill_peaks, fill_table, table
 from materials_data_studio.modules.xrd.phase_models import Candidate
 from materials_data_studio.modules.xrd.phase_overlays import (
+    above_peaks,
+    annotation_dataset,
+    peak_owners,
     phase_key,
+    phase_label,
+    prepare_annotation_parent,
+    reflections,
 )
 from materials_data_studio.modules.xrd.phase_plot import CandidateCheckFilter, StickScaleFilter
 from materials_data_studio.modules.xrd.phase_reference import (
@@ -37,12 +48,15 @@ from materials_data_studio.modules.xrd.phase_reference import (
 )
 from materials_data_studio.modules.xrd.phase_search import (
     PhaseSearchService,
+    experimental_data,
+    experimental_signature,
+    stick_segments,
 )
 from materials_data_studio.modules.xrd.phase_store import PhaseStore
 from materials_data_studio.modules.xrd.qualx_database import ReferenceDatabaseManager
 from materials_data_studio.modules.xrd.reference_dialog import ReferenceDatabaseDialog
 from materials_data_studio.modules.xrd.search_workflow import SearchWorkflow
-from materials_data_studio.plotting.plot_spec import PlotSpec
+from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
@@ -54,6 +68,7 @@ from materials_data_studio.ui.action_layout import (
     action_row,
     button_role,
     compact_action,
+    search_button,
 )
 from materials_data_studio.ui.dialogs import show_error
 from materials_data_studio.ui.file_dialogs import QFileDialog
@@ -70,13 +85,12 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
             value = freeze(value)
         super().__setattr__(name, value)
 
-    def __init__(self, state: ProjectState, parent: QWidget, *, saved_state: dict[str, Any] | None = None, store: PhaseStore | None = None, refresh_callback=lambda: None, selected_dataset_id: str | None = None, show_progress: bool = True):
+    def __init__(self, state: ProjectState, parent: QWidget, *, saved_state: dict[str, Any] | None = None, store: PhaseStore | None = None, refresh_callback=lambda: None, selected_dataset_id: str | None = None):
         super().__init__(parent)
         self.setWindowTitle("XRD Phase Search–Match")
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
         self.resize(1400, 900)
         self.state, self.refresh_callback = state, refresh_callback
-        self.show_progress = show_progress
         self.service = PhaseSearchService(store or PhaseStore(user_data_directory() / "phase_search"))
         self.engine = ReferenceSearchEngine(self.service)
         self.reference_manager = ReferenceDatabaseManager(self.service.store)
@@ -107,6 +121,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.tabs = QTabWidget()
         self.tabs.setProperty("flatTabs", True)
         self.tabs.setProperty("sidebarPanel", True)
+        self.tabs.setUsesScrollButtons(True)
         self.peak_table = table(["Use", "2θ (deg)", "Intensity", "Width (deg)", "Origin"])
         peak_page = QWidget()
         peak_layout = QVBoxLayout(peak_page)
@@ -118,7 +133,9 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         policy = self.detection_stop_button.sizePolicy()
         policy.setRetainSizeWhenHidden(True)
         self.detection_stop_button.setSizePolicy(policy)
-        peak_layout.addWidget(QLabel("Checked peaks are used for matching. Unchecked peaks remain visible."))
+        peak_note = QLabel("Checked peaks are used for matching. Unchecked peaks remain visible.")
+        peak_note.setWordWrap(True)
+        peak_layout.addWidget(peak_note)
         peak_layout.addWidget(self.form.observation)
         detect_row = ActionBar([[self.detect_button, self.detection_stop_button]])
         detect_row.setMinimumHeight(32)
@@ -132,12 +149,21 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.tabs.addTab(search_page, "Step 2 · Search settings")
         library_page = QWidget()
         library_layout = QVBoxLayout(library_page)
-        library_layout.addWidget(QLabel("Registered CIFs are local snapshots. Originals are never changed or uploaded."))
+        library_note = QLabel("Registered CIFs are local snapshots. Originals are never changed or uploaded.")
+        library_note.setWordWrap(True)
+        library_layout.addWidget(library_note)
+        self.library_search = QLineEdit()
+        self.library_search.setPlaceholderText("Filter local CIFs…")
+        self.library_search.setClearButtonEnabled(True)
+        self.library_search.textChanged.connect(self._filter_library)
         library_layout.addWidget(action_row([
             self._button("Register CIF files…", self.register_files),
             self._button("Register CIF folder…", self.register_folder),
+            search_button(self.library_search, "Search local library"),
         ]))
+        library_layout.addWidget(self.library_search)
         self.library_table = table(["Filename", "Formula", "Space group", "Identity"])
+        self.library_table.setMinimumWidth(124)
         library_layout.addWidget(self.library_table)
         remove = self._button("Remove selected registrations", self.remove_local)
         button_role(remove, "stop")
@@ -164,22 +190,26 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.candidate_table.itemChanged.connect(self._candidate_checked)
         self.candidate_check_filter = CandidateCheckFilter(self.candidate_table)
         self.candidate_table.viewport().installEventFilter(self.candidate_check_filter)
-        self.plot = create_plot_widget(cursor=False)
+        self.plot = create_plot_widget(analysis_legend=True)
         self.scale_filter = StickScaleFilter(self.plot)
         self.plot.viewport().installEventFilter(self.scale_filter)
         self.scale_filter.scaled.connect(self.scale_sticks)
         self.details = QPlainTextEdit(self)
         self.details.setReadOnly(True)
         self.details.hide()
-        from materials_data_studio.ui.analysis_canvas import ResultsDrawer
+        from materials_data_studio.ui.analysis_canvas import DiffractionPlotHeader, ResultsDrawer
 
         center = QWidget()
         center.setProperty("panelSurface", True)
         center_layout = QVBoxLayout(center)
-        title = QLabel("Diffraction pattern")
-        title.setProperty("inspectorHeader", True)
-        center_layout.addWidget(title)
+        center_layout.setContentsMargins(0, 0, 0, 0)
+        center_layout.setSpacing(0)
+        focus = QAction("Focus plot", self)
+        focus.setCheckable(True)
+        self.plot_header = DiffractionPlotHeader(self.plot, focus)
+        center_layout.addWidget(self.plot_header)
         previews = QSplitter(Qt.Orientation.Vertical)
+        previews.setProperty("diffractionResults", True)
         previews.setChildrenCollapsible(False)
         previews.addWidget(self.plot)
         self.candidate_drawer = ResultsDrawer(self.candidate_table, previews)
@@ -236,6 +266,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         review.setProperty("sidebarPanel", True)
         review.setMinimumWidth(208)
         split.addWidget(review)
+        focus.toggled.connect(lambda enabled: (left.setVisible(not enabled), review.setVisible(not enabled)))
         split.setSizes([300, 720, 282])
         split.setStretchFactor(1, 1)
         split.setChildrenCollapsible(False)
@@ -320,7 +351,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.dataset_combo.blockSignals(True)
         self.dataset_combo.clear()
         for dataset in self.state.datasets:
-            if dataset.module_type == ModuleType.XRD and not dataset.metadata.get("is_simulated_phase") and not dataset.metadata.get("phase_annotation"):
+            if dataset.module_type == ModuleType.XRD and not dataset.metadata.get("is_simulated_phase") and not dataset.metadata.get("phase_annotation") and not dataset.metadata.get("fit_model"):
                 self.dataset_combo.addItem(dataset.display_name, dataset.dataset_id)
         found = self.dataset_combo.findData(current)
         if found >= 0:
@@ -353,6 +384,23 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
             self.state.modified = True
         self._buttons()
 
+    def _measured_range(self, dataset: Dataset, wavelength: float) -> tuple[float, float]:
+        x, _y = experimental_data(dataset, wavelength, subtract_background=False)
+        finite = x[np.isfinite(x)]
+        if not finite.size:
+            raise ValueError(tr("No finite measured 2θ range is available."))
+        return float(finite.min()), float(finite.max())
+
+    def _editable_range(self, measured: tuple[float, float]) -> tuple[float, float]:
+        lower_field, upper_field = self.form.numeric["lower"], self.form.numeric["upper"]
+        lower_scale, upper_scale = 10 ** lower_field.decimals(), 10 ** upper_field.decimals()
+        # Round toward the inside so the spin boxes do not extend past the scan.
+        lower = max(lower_field.minimum(), math.ceil(measured[0] * lower_scale - 1e-9) / lower_scale)
+        upper = min(upper_field.maximum(), math.floor(measured[1] * upper_scale + 1e-9) / upper_scale)
+        if lower >= upper or lower > lower_field.maximum() or upper < upper_field.minimum():
+            raise ValueError(tr("No usable measured 2θ interval is available."))
+        return lower, upper
+
     def settings_changed(self) -> None:
         if not self._restoring:
             if self._step1_ready and not self.detection_current():
@@ -361,7 +409,6 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
             self.queue_preview()
 
     def _buttons(self, signature: str | None = None) -> None:
-        self._summarize_candidate(self.current_results(signature))
         result = self.selected_result()
         ready = self._step1_ready and not self._busy and self.current_results(signature) and bool(self.selected_results())
         self.add_button.setEnabled(ready)
@@ -425,7 +472,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         button_role(self.cancel_button, "stop")
         self._buttons()
         task = run_task(self, title, lambda: work(self.stop), accept, state=self.state, dataset=dataset, cancelled=self.stop,
-                        on_error=lambda message: self.status.setText(message), show_progress=self.show_progress)
+                        on_error=lambda message: self.status.setText(message))
         task.finished.connect(self._finished)
 
     def _finished(self) -> None:
@@ -456,6 +503,32 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         render_plot(self.plot, PlotSpec("2θ (deg)", tr("Relative intensity"), []))
         super().closeEvent(event)
 
+    def _peaks_ready(self, peaks) -> None:
+        self.peaks = peaks
+        self._step1_ready = any(p.get("included", True) for p in peaks)
+        fill_peaks(self.peak_table, peaks)
+        self.tabs.setCurrentIndex(0)
+        self.status.setText(f"{len(peaks)} fitted reflections after automatic background subtraction. Check peak selection, then go to Step 2 and Search candidates.")
+        self.queue_preview()
+        self.changed()
+
+    def use_fitted(self) -> None:
+        try:
+            parent = self.parentWidget()
+            saved = cast(Any, parent).peak_fitting_state()
+            if saved.get("selected_dataset_id") != self.dataset().dataset_id:
+                raise ValueError(tr("No saved fit for this experimental dataset. Use Detect peaks."))
+            groups = (saved.get("last_result") or {}).get("groups", [])
+            peaks = [{"position": float(g["fitted_two_theta_deg"]), "intensity": float(g["fitted_area"]),
+                      "width": float(g["fwhm_deg"]), "included": bool(g.get("enabled", True)), "origin": "fitted"}
+                     for g in groups if np.isfinite(g.get("fitted_two_theta_deg", np.nan)) and g.get("fitted_area", 0) > 0]
+            if not peaks:
+                raise ValueError(tr("No usable fitted groups. Use Detect peaks."))
+            self.analysis = {}
+            self._peaks_ready(peaks)
+        except Exception as exc:
+            self.status.setText(str(exc))
+
     def peak_changed(self, item) -> None:
         if item.column() == 0 and item.row() < len(self.peaks):
             self.peaks[item.row()]["included"] = item.checkState() == Qt.CheckState.Checked
@@ -477,14 +550,89 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
     def refresh_library(self) -> None:
         self.library = self.service.store.library()
         fill_table(self.library_table, [[Path(c.filename).name, c.formula, c.space_group, c.identity[:22]] for c in self.library])
+        self._filter_library(self.library_search.text())
+
+    def _filter_library(self, query: str) -> None:
+        terms = query.casefold().split()
+        for row, candidate in enumerate(self.library):
+            fields = " ".join((Path(candidate.filename).name, candidate.formula, candidate.space_group or "", candidate.identity)).casefold()
+            hidden = not all(term in fields for term in terms)
+            if hidden and self.library_table.selectionModel().isRowSelected(row, self.library_table.rootIndex()):
+                model = self.library_table.selectionModel()
+                model.select(self.library_table.model().index(row, 0),
+                             QItemSelectionModel.SelectionFlag.Deselect | QItemSelectionModel.SelectionFlag.Rows)
+            self.library_table.setRowHidden(row, hidden)
 
     def remove_local(self) -> None:
         indices = {index.row() for index in self.library_table.selectionModel().selectedRows()}
         self.service.store.remove({self.library[i].identity for i in indices})
         self.refresh_library()
 
+    def _request(self):
+        dataset, settings = self.dataset(), self.form.settings()
+        if not self._step1_ready:
+            raise ValueError("Complete Step 1 with Detect peaks or Use fitted peaks before searching.")
+        if not any(p.get("included", True) for p in self.peaks):
+            raise ValueError("Step 1: detect/select observed peaks before searching.")
+        if not self.detection_current():
+            raise ValueError("Radiation, input data or detection settings changed. Run Detect peaks again in Step 1.")
+        measured = self._measured_range(dataset, settings.wavelength)
+        measured_lower, measured_upper = self._editable_range(measured)
+        lower, upper = max(settings.lower, measured_lower), min(settings.upper, measured_upper)
+        # Accept endpoints rounded to the nearest digit by older sessions.
+        lower_tolerance = .5 * 10 ** -self.form.numeric["lower"].decimals() + 1e-9
+        upper_tolerance = .5 * 10 ** -self.form.numeric["upper"].decimals() + 1e-9
+        if lower >= upper or settings.lower < measured[0] - lower_tolerance or settings.upper > measured[1] + upper_tolerance:
+            raise ValueError(tr("Set the calculation range within the measured 2θ range ({lower:g}–{upper:g}°).").format(
+                lower=measured_lower, upper=measured_upper))
+        if (lower, upper) != (settings.lower, settings.upper):
+            self.form.numeric["lower"].setValue(lower)
+            self.form.numeric["upper"].setValue(upper)
+            settings = self.form.settings()
+        return dataset, settings
+
     def search_mp(self) -> None:
         self.search(materials_project=True)
+
+    def search(self, *, materials_project=False) -> None:
+        try:
+            dataset, settings = self._request()
+            query, source = self.form.query(), self.form.source.currentIndex()
+            peaks, conditions = copy.deepcopy(self.peaks), self.form.state()
+            signature = experimental_signature(dataset)
+            def work(stop):
+                return self.engine.search(
+                    peaks, query, settings,
+                    cod=not materials_project and source in {0, 1},
+                    user=not materials_project and source in {0, 3},
+                    mp=materials_project or source in {0, 2},
+                    mp_scale_limit=conditions["mp_scale_percent"] / 100,
+                    candidate_limit=int(conditions["limits"]["candidate_limit"]),
+                    result_limit=int(conditions["limits"]["result_limit"]),
+                    stop=stop, report=self.progress.emit)
+            self._job("Search, calculate and rank phases", work,
+                      lambda outcome: self._ranked(outcome, peaks, conditions, signature), dataset=dataset)
+        except Exception as exc:
+            self.status.setText(str(exc))
+
+    def calculate(self) -> None:
+        """Re-evaluate retained candidates without another metadata request."""
+        if any(r.get("database") and not r.get("cif") for r in self.results):
+            self.search()
+            return
+        try:
+            dataset, settings = self._request()
+            selected = copy.deepcopy(self.candidates)
+            peaks, conditions = copy.deepcopy(self.peaks), self.form.state()
+            signature = experimental_signature(dataset)
+            snapshots = {r["candidate"]["content_hash"]: r["cif"] for r in self.results}
+            def work(stop):
+                results, errors = self.service.calculate(selected, peaks, settings, stop, self.progress.emit, snapshots=snapshots)
+                return selected, results, errors
+            self._job("Recalculate retained phase matches", work,
+                      lambda outcome: self._ranked(outcome, peaks, conditions, signature), dataset=dataset)
+        except Exception as exc:
+            self.status.setText(str(exc))
 
     def refilter(self) -> None:
         checked = set(self._checked_phases)
@@ -599,9 +747,119 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
     def queue_preview(self) -> None:
         self._preview_timer.start(0)
 
+    def preview(self) -> None:
+        self._preview_timer.stop()
+        signature = None
+        try:
+            dataset = self.dataset()
+            signature = experimental_signature(dataset)
+            wavelength = self.form.settings().wavelength
+            main_background = bool(dataset.metadata.get("background_enabled") and "background" in dataset.processed_data)
+            analysis_current = bool(self.analysis and self.analysis.get("signature") == signature)
+            cache_key = (signature, wavelength, id(self.analysis), analysis_current)
+            if self._preview_cache is None or self._preview_cache[0] != cache_key:
+                x, y = experimental_data(dataset, wavelength)
+                raw = experimental_data(dataset, wavelength, subtract_background=False)[1] if main_background else y
+                if analysis_current:
+                    y = y - np.interp(x, self.analysis["baseline_x"], self.analysis["baseline"])
+                maximum = float(np.max(np.abs(y))) or 1.0
+                y = y * 100 / maximum
+                raw = raw * 100 / maximum if main_background or analysis_current else y
+                for values in (x, y, raw):
+                    values.setflags(write=False)
+                self._preview_cache = (cache_key, x, y, raw)
+            _, x, y, raw = self._preview_cache
+            spec = PlotSpec("2θ (deg)", tr("Relative intensity"), [])
+            if analysis_current or main_background:
+                spec.curves.append(CurveSpec(x, raw, tr("Before automatic background"), PlotStyle(color="#aab3c2", marker="none")))
+            spec.curves.append(CurveSpec(x, y, tr("Observed"), PlotStyle(color="#e2e8f0" if getattr(self, "_theme", "light") == "dark" else "#334155", marker="none")))
+            results = self.selected_results() if self.current_results(signature) else []
+            result = results[0] if results else None
+            owners = peak_owners(results)
+            markers = [("Matched" if len(results) == 1 else tr("Matched") + " · " + phase_label(item),
+                        self.result_color(item), [peak for peak, owner in owners.items() if owner == index])
+                       for index, item in enumerate(results)]
+            peak_conditions = tuple((peak["position"], peak.get("width", 0.)) for peak in self.peaks)
+            cached_heights = getattr(self, "_height_cache", None)
+            if cached_heights is None or cached_heights[0] is not x or cached_heights[1] is not y or cached_heights[2] != peak_conditions:
+                peak_heights = above_peaks(x, y, np.array([p[0] for p in peak_conditions]), percent=4., widths=[p[1] for p in peak_conditions], reference=prepare_annotation_parent(x, y))
+                self._height_cache = (x, y, peak_conditions, peak_heights)
+            else:
+                peak_heights = cached_heights[3]
+            for label, color, mask in [*markers,
+                                       ("Unexplained", "#dc2626", [i for i, p in enumerate(self.peaks) if p.get("included", True) and i not in owners]),
+                                       ("Excluded", "#94a3b8", [i for i, p in enumerate(self.peaks) if not p.get("included", True)])]:
+                if mask:
+                    px = np.array([self.peaks[i]["position"] for i in mask])
+                    py = peak_heights[mask]
+                    spec.curves.append(CurveSpec(px, py, tr(label), PlotStyle(color=color, line_style="none", marker="o", marker_fill_color=color, marker_edge_color=color)))
+            for item in results:
+                positions, intensities = reflections(item)
+                maximum = max(item["pattern"]["intensities"], default=0) or 1
+                px, py = stick_segments(positions, intensities * (100 / maximum) * self.stick_scale)
+                label = tr("Calculated sticks") + (" · " + phase_label(item) if len(results) > 1 else "")
+                spec.curves.append(CurveSpec(px, py, label, PlotStyle(color=self.result_color(item), marker="none")))
+            if result:
+                s = result["settings"]
+                m = result["match"]
+                if len(results) == 1 and m["missing"]:
+                    missing_x = np.array([m["groups"][i]["position"] for i in m["missing"]])
+                    spec.curves.append(CurveSpec(missing_x, np.full(len(missing_x), -4.), tr("Predicted not observed"), PlotStyle(color="#9333ea", line_style="none", marker="^")))
+                database = result.get("database", {})
+                provenance = f"Reference: {database.get('source', 'CIF calculation')}; version {database.get('snapshot', '')}; identity {database.get('content_hash', '')[:12]}\n"
+                self.details.setPlainText(tr("MDS Match Score {score}; matched {matched}; unexplained {unexplained}; predicted not observed {missing}; fixed shift {shift}°").format(score=f"{m['score']:.2f}", matched=len(m["assignments"]), unexplained=len(m["unmatched"]), missing=len(m["missing"]), shift=f"{s['zero_shift']:+.4f}") + "\n" + provenance + json.dumps(m["components"], indent=2) + "\n" + result["candidate"].get("title", ""))
+                if len(results) > 1:
+                    combined = tr("Selected phases: {count}; matched observed peaks: {matched}; unexplained: {unexplained}. Scores remain per phase.").format(count=len(results), matched=len(owners), unexplained=sum(p.get("included", True) and i not in owners for i, p in enumerate(self.peaks)))
+                    self.details.setPlainText(combined + "\n" + "\n".join(f"{phase_label(item)}: {item['match']['score']:.2f}" for item in results))
+            else:
+                c = self.selected_candidate()
+                self.details.setPlainText(json.dumps(c.to_dict(), ensure_ascii=False, indent=2) if c else tr("Detect peaks, then Search candidates to calculate and rank all retrieved phases. Only matches above Minimum match score are listed."))
+            if not update_rendered_plot_data(self.plot, spec):
+                render_plot(self.plot, spec)
+            for index, item in enumerate(getattr(self.plot, "_materials_curve_items", [])):
+                item.setZValue(index)
+        except (StopIteration, ValueError, KeyError, InvalidAxisConversionError) as exc:
+            self.details.setPlainText(str(exc))
+        self._summarize_candidate(self.current_results(signature))
+        self._buttons(signature)
+
+    def add_annotations(self, kind: str) -> None:
+        results = self.selected_results()
+        if not results or not self.current_results():
+            return
+        parent = self.dataset()
+        for index, result in enumerate(results):
+            assignments = result["match"]["assignments"]
+            maximum = max(result["pattern"]["intensities"], default=0) or 1
+            positions = [self.peaks[item["observed"]]["position"] for item in assignments]
+            strengths = [result["match"]["groups"][item["predicted"]]["intensity"] * 100 / maximum for item in assignments]
+            from materials_data_studio.modules.xrd.phase_labels import assigned_indices
+            child = annotation_dataset(parent, result, self.result_color(result), kind, positions=positions, strengths=strengths,
+                                       widths=[self.peaks[item["observed"]].get("width", 0.) for item in assignments], indices=assigned_indices(result), row=index)
+            child.display_name = phase_label(result) + " · " + tr("Matched" if kind == "matched" else "Phase ticks")
+            # Reapply without duplicating children or discarding custom styling.
+            existing = next((item for item in self.state.datasets if item.metadata.get("phase_parent") == parent.dataset_id
+                             and item.metadata.get("phase_annotation") == kind
+                             and item.metadata.get("phase_identity") == phase_key(result)), None)
+            if existing is None:
+                self.state.add_dataset(child)
+            else:
+                existing.raw_data = child.raw_data
+                for key in ("phase_indices", "phase_index_ordering", "phase_formula", "label_reference"):
+                    existing.metadata[key] = child.metadata[key]
+                existing.metadata.pop("phase_indices_resolved", None)
+                existing.visible = True
+        self.state.modified = True
+        self.refresh_callback()
+        self.status.setText("Phase annotations added below the measured dataset. Select each child to adjust its style and position.")
+        self.changed()
+
     def open_source(self) -> None:
-        if url := self.source_link():
-            QDesktopServices.openUrl(QUrl(url))
+        c = self.selected_candidate()
+        if c is not None and c.source == "COD" and c.identity.isdigit() and len(c.identity) == 7:
+            QDesktopServices.openUrl(QUrl(f"https://www.crystallography.net/cod/{c.identity}.html"))
+        elif c is not None and c.source == "Materials Project" and c.identity.startswith("mp-"):
+            QDesktopServices.openUrl(QUrl("https://materialsproject.org/materials/" + c.identity))
 
     def _show_cif(self, result) -> None:
         dialog = QDialog(self)
@@ -624,29 +882,33 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         layout.addWidget(text)
         dialog.exec()
 
-    _translate = staticmethod(tr)
-
-    def _show_peaks(self, peaks):
-        fill_peaks(self.peak_table, peaks)
-
-    def _show_observations(self):
-        self.tabs.setCurrentIndex(0)
-
-    def _begin_preview(self):
-        self._preview_timer.stop()
-
-    def _set_preview(self, spec):
-        if not update_rendered_plot_data(self.plot, spec):
-            render_plot(self.plot, spec)
-        for index, item in enumerate(getattr(self.plot, "_materials_curve_items", [])):
-            item.setZValue(index)
-
-    def _report_error(self, *args, **kwargs):
-        return show_error(self, *args, **kwargs)
-
-    def _report_progress(self, message):
-        self.progress.emit(message)
-
-    def _saved_fit(self):
-        from typing import cast
-        return cast(Any, self.parentWidget()).peak_fitting_state()
+    def restore(self, saved: dict[str, Any]) -> None:
+        try:
+            if saved.get("form"):
+                self.form.restore(saved["form"])
+            index = self.dataset_combo.findData(saved.get("dataset_id"))
+            if index >= 0:
+                self.dataset_combo.setCurrentIndex(index)
+            elif not saved:
+                with suppress(StopIteration):
+                    self.form.numeric["wavelength"].setValue(float(self.dataset().metadata.get("wavelength_a", 1.540598)))
+                    self.use_measured_range()
+            self.analysis = copy.deepcopy(saved.get("analysis", {}))
+            self.engine_metrics = copy.deepcopy(saved.get("engine_metrics", {}))
+            self.stick_scale = float(saved.get("stick_scale", .6))
+            self.peaks = copy.deepcopy(saved.get("peaks", []))
+            self.matched_peaks = copy.deepcopy(saved.get("matched_peaks", []))
+            self.matched_signature = saved.get("matched_signature", "")
+            self.candidates = [Candidate(**r) for r in saved.get("candidates", [])]
+            self.results = copy.deepcopy(saved.get("results", []))
+            self._checked_phases = set(saved.get("checked_phases", []))
+            self.search_conditions = copy.deepcopy(saved.get("search_conditions", {}))
+            fill_peaks(self.peak_table, self.peaks)
+            self.refilter()
+            self.queue_preview()
+            if any(r.get("database", {}).get("source", "").startswith("QualX COD") for r in self.results):
+                installed = self.reference_manager.configuration()
+                if not installed or not Path(installed["path"]).is_file():
+                    self.status.setText("Saved reference sticks/results are available. The reference database is unavailable; import it to search again. Complete Step 1 before Step 2.")
+        except Exception as exc:
+            show_error(self, "Restore phase search", str(exc))

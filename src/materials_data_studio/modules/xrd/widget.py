@@ -167,7 +167,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         self._cif_warmup_started = False
         self.current_spec = PlotSpec("2θ (deg)", "Intensity")
         self.dataset_list = XrdDatasetTree(state, ModuleType.XRD)
-        self.plot_widget = create_plot_widget()
+        self.plot_widget = create_plot_widget(analysis_legend=True)
         self._lattice_loading = False
         self._lattice_slider_active = False
         self._lattice_baseline: dict[str, float] = {}
@@ -663,7 +663,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         datasets_layout = self.dataset_list.layout()
         assert isinstance(datasets_layout, QVBoxLayout)
         datasets_layout.insertWidget(datasets_layout.indexOf(self.dataset_list.palette_panel),
-                                     sidebar_disclosure("Display and stacking", plot_card, "xrd-stacking"))
+                                     sidebar_disclosure("Display and stacking", plot_card, "xrd-stacking", "stacking"))
         canvas = splitter.widget(1)
         if isinstance(canvas, AnalysisCanvas):
             canvas.set_legend(self.legend_enabled)
@@ -1994,6 +1994,7 @@ class XrdWidget(QWidget, XrdWorkflow):
             if dataset.module_type is ModuleType.XRD
             and not dataset.metadata.get("is_simulated_phase")
             and not dataset.metadata.get("phase_annotation")
+            and not dataset.metadata.get("fit_model")
             and str(dataset.metadata.get("source_axis", "two_theta")) == AxisType.TWO_THETA.value
         ]
         enabled = bool(phases and experimental)
@@ -2035,7 +2036,6 @@ class XrdWidget(QWidget, XrdWorkflow):
             saved_state=self._peak_fitting_state,
             theme=theme,
             parent=self.window(),
-            show_progress=show_progress,
         )
         window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self._peak_fitting_window = window
@@ -2112,7 +2112,7 @@ class XrdWidget(QWidget, XrdWorkflow):
             preferred = selected_dataset_id
         if self._phase_search_window is None:
             saved = self._phase_search_state if not preferred or self._phase_search_state.get("dataset_id") == preferred else {}
-            self._phase_search_window = PhaseSearchWindow(self.state, self, saved_state=saved, refresh_callback=self.refresh, selected_dataset_id=preferred, show_progress=show_progress)
+            self._phase_search_window = PhaseSearchWindow(self.state, self, saved_state=saved, refresh_callback=self.refresh, selected_dataset_id=preferred)
         previous = self._phase_search_window.dataset_combo.currentData()
         self._phase_search_window._preferred_dataset = preferred
         self._phase_search_window.refresh_sources()

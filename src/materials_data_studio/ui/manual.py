@@ -81,8 +81,8 @@ class UserManualDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle({
             "user_manual.md": "ユーザーマニュアル",
-            "graph_viewer_manual.md": "Graph Viewer マニュアル",
-            "graph_viewer_manual_en.md": "Graph Viewer Manual",
+            "graph_viewer_manual.md": "Graph Editor マニュアル",
+            "graph_viewer_manual_en.md": "Graph Editor Manual",
         }.get(manual_path.name, "User Manual"))
         self.resize(1120, 820)
         self.search = QLineEdit()

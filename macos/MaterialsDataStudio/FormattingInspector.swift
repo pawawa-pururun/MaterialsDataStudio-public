@@ -109,6 +109,7 @@ private struct FormattingControl: View {
                     TextField(title, text: $value, axis: .vertical).lineLimit(1...5).labelsHidden()
                     if field.kind == "color" {
                         ColorPicker(title, selection: color, supportsOpacity: true).labelsHidden()
+                        if field.id == "marker_fill" { Button("No fill") { value = "none" } }
                     }
                 }
             }

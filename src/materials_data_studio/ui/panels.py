@@ -308,10 +308,8 @@ def dataset_context(root: QWidget, enabled) -> None:
     for card in root.findChildren(QGroupBox):
         if card.property("settingsPage") is not None:
             card.setEnabled(bool(enabled) or card.property("plotWide") is True)
-    from materials_data_studio.ui.analysis_canvas import ResultsDrawer
-    drawer = root.findChild(ResultsDrawer)
-    if drawer is not None:
-        drawer.summary.setText(tr("Results available") if dataset and dataset.analysis_results else tr("No fit result"))
+    from materials_data_studio.ui.analysis_canvas import set_result_summary
+    set_result_summary(root, dataset)
 
 
 def update_selection_scope(root: QWidget, count: int) -> None:

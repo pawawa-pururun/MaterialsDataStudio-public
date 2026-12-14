@@ -134,8 +134,10 @@ class ColorEdit(ColorButton):
     editingFinished = Signal()
     colorChosen = Signal()
 
-    def __init__(self, value: str = "", parent: QWidget | None = None, *, allow_none: bool = False) -> None:
+    def __init__(self, value: str = "", parent: QWidget | None = None, *, allow_none: bool = False,
+                 allow_automatic: bool = True) -> None:
         self._value = ""
+        self.allow_automatic = allow_automatic
         self._placeholder = ""
         self.allow_none = allow_none or value.casefold() == "none"
         super().__init__("", parent, choose=False)
@@ -173,7 +175,7 @@ class ColorEdit(ColorButton):
         self.setText(self._value)
 
     def choose(self) -> None:
-        alternatives = (("Automatic", ""),)
+        alternatives = (("Automatic", ""),) if self.allow_automatic else ()
         if self.allow_none:
             alternatives += (("No fill", "none"),)
         selected = choose_plot_color(qt_color(self.text()), self, alternatives=alternatives)

@@ -159,7 +159,7 @@ struct PeakFitEditor: View {
     private func results(_ fit: FitState) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let preview = model.fitPreview {
-                Image(nsImage: preview).resizable().scaledToFit()
+                AnalysisPreview(image: preview, info: model.fitPlotInfo)
                     .accessibilityLabel("Peak fitting preview")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(14)

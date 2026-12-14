@@ -72,6 +72,7 @@ class PeakWorkflow:
             for dataset in state.datasets
             if dataset.module_type is ModuleType.XRD
             and not dataset.metadata.get("is_simulated_phase")
+            and not dataset.metadata.get("fit_model")
             and not dataset.metadata.get("phase_annotation")
             and str(dataset.metadata.get("source_axis", "two_theta"))
             == AxisType.TWO_THETA.value
@@ -138,21 +139,9 @@ class PeakWorkflow:
         return x, y
 
     def _excluded_ranges(self: Any) -> tuple[tuple[float, float], ...]:
-        text = self.exclusions.text().strip()
-        if not text:
-            return ()
-        ranges = []
-        for part in text.split(","):
-            pieces = [value.strip() for value in part.split("-")]
-            if len(pieces) != 2:
-                raise ValueError(
-                    "Excluded ranges must use comma-separated minimum-maximum pairs."
-                )
-            lower, upper = (float(value) for value in pieces)
-            if lower >= upper:
-                raise ValueError("Excluded range minimum must be smaller than maximum.")
-            ranges.append((lower, upper))
-        return tuple(ranges)
+        from materials_data_studio.core.analysis_ranges import parse_excluded_ranges
+
+        return parse_excluded_ranges(self.exclusions.text())
 
     def _initial_parameters(self: Any) -> dict[str, FitParameter]:
         dataset, phase = self._dataset(), self._phase()

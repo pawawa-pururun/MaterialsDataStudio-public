@@ -274,7 +274,7 @@ def run_packaging_smoke_test(report_path: Path) -> bool:
                     window.show_graph_manual(language)
                     manual = window.graph_manual_dialogs[language]
                     if "Load General Text" not in manual.browser.toPlainText() or "section-13" not in manual._section_positions:
-                        raise RuntimeError("Frozen Graph Viewer manual missing or incomplete")
+                        raise RuntimeError("Frozen Graph Editor manual missing or incomplete")
                     manual.close()
                 window.python_help_action.trigger()
                 help_dialog = window.command_workspace.procedure_help
