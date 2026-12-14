@@ -18,6 +18,11 @@ struct WorkspaceView: View {
     @State private var showPeakFit = false
     @State private var showSequence = false
     @State private var showCif = false
+    @State private var showMeasurement = false
+    @State private var properties: WorkspaceItem?
+    @State private var removal: WorkspaceItem?
+    @State private var editedName = ""
+    @State private var editedTags = ""
     @State private var utility: UtilityKind?
     @State private var showWorkbench = false
     @State private var showRecovery = false
@@ -129,6 +134,12 @@ struct WorkspaceView: View {
             .sheet(isPresented: $showCif, onDismiss: model.continueImports) {
                 if let structure = state.cifStructure {
                     CifStructureEditor(structure: structure, model: model).interactiveDismissDisabled()
+                }
+            }
+            .sheet(isPresented: $showMeasurement) {
+                if let id = state.analysisSelected, let page = state.measurement {
+                    MeasurementEditor(model: model, dataset: id, page: page)
+                        .interactiveDismissDisabled()
                 }
             }
             .sheet(isPresented: $showCreateGraph) { GraphCreationEditor(model: model) }
@@ -342,8 +353,19 @@ struct WorkspaceView: View {
                             .tag(NavigatorSelection.graph(item.id))
                     } else {
                         datasetRow(item)
+                            .padding(.leading, item.parent == nil ? 0 : 16)
                             .tag(NavigatorSelection.dataset(item.id))
                             .contextMenu {
+                                Button("Name and Tags…") {
+                                    editedName = item.name
+                                    editedTags = item.tags ?? ""
+                                    properties = item
+                                }
+                                Button("Duplicate") {
+                                    model.run("dataset_edit", ["id": item.id, "operation": "duplicate"])
+                                }
+                                Button("Remove", role: .destructive) { removal = item }
+                                Divider()
                                 Button("Move Up") { model.run("move_dataset", ["id": item.id, "direction": -1]) }
                                     .disabled(items.first?.id == item.id)
                                 Button("Move Down") { model.run("move_dataset", ["id": item.id, "direction": 1]) }
@@ -362,6 +384,24 @@ struct WorkspaceView: View {
             }
         }
         .listStyle(.inset)
+        .alert("Name and Tags", isPresented: Binding(get: { properties != nil }, set: { if !$0 { properties = nil } }),
+               presenting: properties) { item in
+            TextField("Name", text: $editedName)
+            TextField("Tags separated by commas", text: $editedTags)
+            Button("Save") {
+                model.run("dataset_edit", ["id": item.id, "operation": "properties", "name": editedName, "tags": editedTags])
+            }.disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Remove from this session?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal
+        ) { item in
+            Button("Remove", role: .destructive) {
+                model.run("dataset_edit", ["id": item.id, "operation": "remove"])
+            }
+        } message: { item in
+            Text(item.name)
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
                 TextField(isGraph ? "Filter experiment" : "Filter datasets", text: $filter)
@@ -433,7 +473,7 @@ struct WorkspaceView: View {
 
     private func filtered(_ values: [WorkspaceItem]) -> [WorkspaceItem] {
         filter.isEmpty ? values : values.filter {
-            $0.name.localizedStandardContains(filter) || $0.id.localizedStandardContains(filter)
+            $0.name.localizedStandardContains(filter) || $0.id.localizedStandardContains(filter) || $0.tags?.localizedStandardContains(filter) == true
         }
     }
 
@@ -497,7 +537,13 @@ struct WorkspaceView: View {
     private var plotCanvas: some View {
             ZStack(alignment: .bottom) {
                 GeometryReader { geometry in
-                    if let image = model.preview {
+                    if !isGraph, let image = model.preview, let info = state.plotInfo {
+                        AnalysisPreview(model: model, image: image, info: info,
+                                        setRange: state.canSetRange == true ? { low, high in
+                            model.run("analysis_range", ["token": info.token, "bounds": [low, high]])
+                        } : nil)
+                            .padding(8)
+                    } else if let image = model.preview {
                         ScrollView([.horizontal, .vertical]) {
                             Image(nsImage: image)
                                 .resizable()
@@ -523,7 +569,7 @@ struct WorkspaceView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                if model.preview != nil {
+                if isGraph && model.preview != nil {
                     zoomBar.padding(.bottom, 16)
                 }
             }
@@ -603,6 +649,18 @@ struct WorkspaceView: View {
                             .id("\(option.id)-\(option.number ?? 0)")
                         }
                     }
+                    if let selected = state.analysisSelected, let fields = state.styleFields {
+                        DisclosureGroup("Dataset style") {
+                            ForEach(fields) { field in
+                                AnalysisOptionEditor(option: field) {
+                                    model.run("analysis_style", ["dataset": selected, "id": field.id, "value": $0])
+                                }
+                            }
+                            Button("Reset Style") {
+                                model.run("analysis_style", ["dataset": selected, "id": "reset"])
+                            }
+                        }
+                    }
                     if let feedback = state.analysisFeedback, !feedback.isEmpty {
                         Text(feedback).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }
@@ -636,15 +694,26 @@ struct WorkspaceView: View {
                             Text(dataset.name).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                                 .help(dataset.name)
                             if state.module == "xrd" {
+                                Button("Apply Normalization to All") {
+                                    model.run("xrd_all", ["id": "normalization"])
+                                }
+                                Button("Apply Wavelength to All") {
+                                    model.run("xrd_all", ["id": "wavelength"])
+                                }
                                 if items.first(where: { $0.id == dataset.id })?.canEditStructure == true {
                                     Button("Edit CIF Structure…") { model.run("cif_edit_open", ["id": dataset.id]) }
-                                } else {
-                                    Button("Apply arPLS Background") {
-                                        model.run("background", ["id": dataset.id])
+                                } else if state.options?.contains(where: { $0.id == "arpls_smoothness" }) == true {
+                                    Button("Estimate arPLS Background") {
+                                        model.run("estimate_background", ["id": dataset.id])
                                     }
                                     Button("Clear Background") {
                                         model.run("clear_background", ["id": dataset.id])
                                     }
+                                }
+                            }
+                            Button("Data and Branches…") {
+                                model.run("measurement", ["id": dataset.id, "includeBranches": true]) { success in
+                                    showMeasurement = success
                                 }
                             }
                             Button("Apply Analysis Recipe…") { model.applyRecipe(to: dataset) }

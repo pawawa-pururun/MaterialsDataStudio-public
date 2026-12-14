@@ -24,6 +24,41 @@ from materials_data_studio.plotting.styles import default_plot_style
 
 
 class GenericWorkflow:
+    def apply_duplicate_column(self: Any, dataset: Dataset, descriptor: dict[str, Any]) -> None:
+        key = f"calculated_{uuid.uuid4().hex}"
+        name = f"{descriptor.get('name', 'Column')} copy"
+        dataset.processed_data[key] = np.array(self._array(dataset, descriptor), copy=True)
+        self._descriptors(dataset).append(
+            {
+                "key": key,
+                "name": name,
+                "symbol": self._unique_symbol(dataset, name),
+                "kind": descriptor.get("kind", "numeric"),
+                "origin": "duplicate",
+            }
+        )
+        self.state.modified = True
+        self._load_selected(dataset)
+
+    def apply_delete_column(self: Any, dataset: Dataset, descriptor: dict[str, Any]) -> None:
+        self._descriptors(dataset).remove(descriptor)
+        dataset.processed_data.pop(descriptor["key"], None)
+        from materials_data_studio.core.processing import invalidate_results
+        invalidate_results(dataset, "Input column removed")
+        self.state.modified = True
+        self._load_selected(dataset)
+
+    def apply_edit_column(self: Any, dataset: Dataset, descriptor: dict[str, Any], edited) -> None:
+        dataset.processed_data[descriptor["key"]] = edited
+        from materials_data_studio.core.processing import invalidate_results
+        invalidate_results(dataset, "Input column edited")
+        if descriptor.get("origin") == "calculated":
+            descriptor["frozen"] = True
+            descriptor.pop("stale", None)
+        dataset.analysis_results.pop("generic_fit", None)
+        self.state.modified = True
+        self.refresh_plot()
+
     def _add_result(self: Any, path: Path, result: Any, source: ImportedSource | None = None) -> None:
         dataset = Dataset(
             path.stem,

@@ -395,17 +395,102 @@ class PeakWorkflow:
                 )
         self._fill_parameter_table(parameters)
 
-    def _fit_preview(self: Any, x, observed):
-        try:
-            calculated, background, groups = preview_pattern(
-                self._configuration()
-            )
-        except Exception:
-            if self._result is not None and np.array_equal(self._result.x, x):
-                calculated = self._result.calculated
-                background = self._result.background
-                groups = self._result.groups
-            else:
+    @staticmethod
+    def _reflection_values(group):
+        hkl = "; ".join(
+            " ".join(str(value) for value in member)
+            for reflection in group.reflections
+            for member in reflection.member_hkls
+        )
+        return (
+            str(group.group_id),
+            group.phase_name,
+            hkl,
+            f"{group.calculated_two_theta_deg:.7g}",
+            f"{group.fitted_two_theta_deg:.7g}",
+            f"{group.calculated_d_a:.7g}",
+            f"{group.fitted_d_a:.7g}",
+            f"{group.calculated_intensity:.7g}",
+            f"{group.fitted_area:.7g}",
+            f"{group.fwhm_deg:.7g}",
+            group.status,
+        )
+
+    @staticmethod
+    def _tick_positions(groups, observed):
+        low = float(np.nanmin(observed))
+        span = max(float(np.nanmax(observed)) - low, 1.0)
+        positions = [g.fitted_two_theta_deg if np.isfinite(g.fitted_two_theta_deg)
+                     else g.calculated_two_theta_deg for g in groups]
+        return positions, low - .08 * span, low - .02 * span
+
+    def _reset_fit_inputs(self: Any) -> None:
+        self._result = None
+        self._undo_fit_state = None
+        self._area_refine.clear()
+        self.exclusions.clear()
+        self.intensity_mode.setCurrentIndex(
+            self.intensity_mode.findData("independent")
+        )
+        self.grouping_factor.setValue(0.5)
+        self.weighting.setCurrentIndex(self.weighting.findData("uniform"))
+        self.loss.setCurrentIndex(self.loss.findData("linear"))
+        self._set_full_range(refresh=False)
+        self._rebuild_parameters({})
+        self.status.setPlainText("Restored original CIF and dataset starting values.")
+        self._refresh_plots()
+
+    def _reflection_at(self: Any, x: float, tolerance: float) -> tuple[float, str] | None:
+        groups = self._preview_groups
+        if not groups:
+            return None
+        positions = np.asarray(
+            [
+                group.fitted_two_theta_deg
+                if np.isfinite(group.fitted_two_theta_deg)
+                else group.calculated_two_theta_deg
+                for group in groups
+            ]
+        )
+        index = int(np.argmin(np.abs(positions - x)))
+        if abs(positions[index] - x) > tolerance:
+            return None
+        group = groups[index]
+        hkl = "; ".join(
+            " ".join(str(value) for value in member)
+            for reflection in group.reflections
+            for member in reflection.member_hkls
+        )
+        fitted_position = (
+            group.fitted_two_theta_deg
+            if np.isfinite(group.fitted_two_theta_deg)
+            else group.calculated_two_theta_deg
+        )
+        fitted_d = (
+            group.fitted_d_a
+            if np.isfinite(group.fitted_d_a)
+            else group.calculated_d_a
+        )
+        return float(positions[index]), (
+            f"{group.phase_name} — Group {group.group_id}\n"
+            f"hkl: {hkl}\n"
+            f"2θ calc/fit: {group.calculated_two_theta_deg:.7g} / "
+            f"{fitted_position:.7g} deg\n"
+            f"d calc/fit: {group.calculated_d_a:.7g} / {fitted_d:.7g} Å\n"
+            f"Icalc: {group.calculated_intensity:.7g}; "
+            f"area: {group.fitted_area:.7g}"
+        )
+
+    def _fit_preview(self: Any, x, observed, calculate=preview_pattern):
+        # Reuse the solved arrays. Re-evaluating a preview can change refined areas.
+        if self._result is not None:
+            result = self._result
+            x, observed = result.x, result.observed
+            calculated, background, groups = result.calculated, result.background, result.groups
+        else:
+            try:
+                calculated, background, groups = calculate(self._configuration())
+            except Exception:
                 calculated = np.zeros_like(observed)
                 background = np.zeros_like(observed)
                 groups = []
@@ -451,7 +536,10 @@ class PeakWorkflow:
             ],
             title="Observed, calculated, background, and CIF reflection ticks",
         )
-        return main_spec, calculated, background, groups
+        residual = CurveSpec(x, observed - calculated, "Residual",
+                             PlotStyle(color="#475569", line_width=0.9, marker="none"))
+        residual_spec = PlotSpec(main_spec.x_label, "Residual", [residual], legend_enabled=False)
+        return main_spec, residual_spec, groups
 
     def _describe_result(self: Any, result):
         statistics = result.statistics

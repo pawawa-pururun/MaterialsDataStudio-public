@@ -23,6 +23,8 @@ struct WorkspaceItem: Decodable, Identifiable {
     var visible: Bool?
     var detail: String?
     var canEditStructure: Bool?
+    var tags: String?
+    var parent: String?
 }
 
 struct FigureTemplate: Decodable, Identifiable {
@@ -235,9 +237,7 @@ struct FitParameter: Decodable, Identifiable {
 
 struct FitReflectionGroup: Decodable, Identifiable {
     let id: Int
-    let hkl: String
-    let position: Double
-    let area: Double?
+    let cells: [String]
 }
 
 struct FitState: Decodable {
@@ -246,12 +246,14 @@ struct FitState: Decodable {
     let canStop: Bool
     let hasResult: Bool
     let backgroundReady: Bool
+    let phaseEnabled: Bool
     let canUndo: Bool
     let warnings: [String]
     @DisplayText var backgroundStatus: String
     @DisplayText var status: String
     let progress: Int
     @DisplayText var progressLabel: String
+    @DisplayText var progressDetails: String
     let choices: [String: WorkspaceChoice]
     let background: [WorkspaceField]
     let settings: [WorkspaceField]
@@ -311,6 +313,7 @@ struct WorkbenchRow: Decodable, Identifiable {
 }
 
 struct WorkbenchState: Decodable {
+    let plotInfo: PlotInfo?
     let datasets: [WorkspaceItem]
     let selected: [String]
     let includeStale: Bool
@@ -350,7 +353,14 @@ struct RecoveryEntry: Decodable, Identifiable {
     let modified: Double
 }
 
+struct PlotReading: Decodable {
+    let hover: String?
+    let values, guides: [Double]
+    let label: String?
+}
+
 struct WorkspaceState: Decodable {
+    var cursor: PlotReading?
     var kind = "welcome"
     var recents: [String] = []
     var hasAnalysis = false
@@ -361,6 +371,7 @@ struct WorkspaceState: Decodable {
     var module: String?
     var previewUnchanged = false
     var preview: Data?
+    var plotInfo: PlotInfo?
     var phase: PhaseState?
     var fit: FitState?
     var sequence: RefinementState?
@@ -383,10 +394,12 @@ struct WorkspaceState: Decodable {
     var formatting: [FormattingTarget]?
     var commandOutput: [String]?
     var table: TablePage?
+    var measurement: MeasurementPage?
     var importPreview: ImportMapping?
     var cifStructure: CifStructure?
     var options: [AnalysisOption]?
     var analysisControls: [AnalysisControlSection]?
+    var styleFields: [AnalysisOption]?
     var exportOptions: AnalysisExportOptions?
     var graphExportSeries: [WorkspaceItem]?
     var graphImport: GraphTextMapping?
@@ -395,6 +408,7 @@ struct WorkspaceState: Decodable {
     var analysisSelected: String?
     var analysisView: String?
     var hasResidual: Bool?
+    var canSetRange: Bool?
     var traces: [GraphTrace]?
     var graphFitModels: [String]?
     var graphFitSummary: String?

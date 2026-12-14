@@ -77,6 +77,7 @@ def check_swiftui_worker(executable: Path, work: Path) -> None:
                             stdout=subprocess.PIPE, check=True, timeout=120)
     states = [json.loads(line).get("workspace", {}) for line in result.stdout.splitlines()]
     if ([state.get("kind") for state in states] != ["welcome", "analysis", "analysis", "graph"]
+            or states[2].get("plotInfo", {}).get("renderer") != "pyqtgraph"
             or any(not state.get("preview") for state in states[2:])):
         raise RuntimeError("The bundled SwiftUI scientific worker could not render both workspaces.")
 
@@ -174,8 +175,7 @@ def build(output: Path, work: Path, *, notary_profile: str = "", warm_user_cache
         from materials_data_studio.integrations.macos_release import build_update_repository
 
         repository = build_update_repository()
-    else:
-        check_qt_runtime()
+    check_qt_runtime()
     output, work = output.resolve(), work.resolve()
     output.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)

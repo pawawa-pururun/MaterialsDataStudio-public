@@ -245,6 +245,17 @@ def pattern_curves(fit, label):
     return curves, [residual]
 
 
+def preview_curves(fit, label):
+
+    curves, residual = pattern_curves(fit, label)
+    ticks = np.array([group.fitted_two_theta_deg for group in fit.groups if group.enabled and math.isfinite(group.fitted_two_theta_deg)])
+    if len(ticks):
+        floor = float(np.nanmin(fit.observed))
+        curves.append(CurveSpec(ticks, np.full_like(ticks, floor), label("Reflections"),
+                                PlotStyle(color="#357ACC", line_style="none", marker="|", marker_size=6)))
+    return curves, residual
+
+
 def pattern_snapshot(fit):
     from dataclasses import replace
 

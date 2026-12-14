@@ -123,6 +123,22 @@ class FitProgress:
     parameter_changes: dict[str, float]
     maximum_area_change: float
 
+    def display(self) -> tuple[int, str]:
+        percent = round(100 * self.cycle / self.total_cycles)
+        changes = ", ".join(
+            f"{name} {value:+.4g}"
+            for name, value in self.parameter_changes.items()
+        )
+        detail = (
+            f"Cycle {self.cycle}/{self.total_cycles} | "
+            f"Rwp {self.r_wp:.6g} | "
+            f"max parameter Δ {self.maximum_parameter_change:.4g} | "
+            f"max area Δ {self.maximum_area_change:.4g}"
+        )
+        if changes:
+            detail += f"\n  {changes}"
+        return percent, detail
+
 
 @dataclass(slots=True)
 class PeakFitResult:

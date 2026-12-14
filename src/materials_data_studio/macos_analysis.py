@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from materials_data_studio.core.measurement_branches import ensure_hierarchies
+from materials_data_studio.core.measurement_branches import branch_controls, ensure_hierarchies
 from materials_data_studio.core.models import Dataset, ModuleType
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.macos_fields import (
@@ -86,12 +86,47 @@ class Analysis:
         self.residual: PlotSpec | None = None
         self._state: dict[str, Any] = {}
         self.export_current_view = Flag(False)
+        self._branch_defaults: dict[str, Any] = {}
+
+    def branch_values(self) -> dict[str, Any]:
+        values = {}
+        for key, control in branch_controls(self, self.kind or self.module.value).items():
+            if isinstance(control, Choice):
+                values[key] = control.currentIndex()
+            elif isinstance(control, Flag):
+                values[key] = control.isChecked()
+            elif isinstance(control, Text):
+                values[key] = control.text()
+            else:
+                values[key] = control.value()
+        return values
+
+    def save_branch(self, key: str) -> None:
+        dataset = self.dataset_list.current_dataset()
+        if dataset is not None and dataset.metadata.get("measurement_parent") and key in self._branch_defaults:
+            dataset.metadata["branch_analysis_controls"] = self.branch_values()
+
+    def load_branch(self, dataset: Dataset) -> None:
+        if not dataset.metadata.get("measurement_parent"):
+            return
+        saved = dataset.metadata.get("branch_analysis_controls", {})
+        for key, control in branch_controls(self, self.kind or self.module.value).items():
+            value = saved.get(key, self._branch_defaults[key])
+            if isinstance(control, Choice):
+                control.setCurrentIndex(int(value))
+            elif isinstance(control, Flag):
+                control.setChecked(bool(value))
+            elif isinstance(control, Text):
+                control.setText(str(value))
+            else:
+                control.setValue(float(value))
 
     def refresh(self) -> None:
         if self.module != ModuleType.XRD:
             ensure_hierarchies(self.state, self.module, self.kind)
         dataset = self.dataset_list.current_dataset()
         if dataset:
+            self.load_branch(dataset)
             self._load_selected(dataset)
         self.refresh_plot()
 
@@ -129,9 +164,27 @@ class Diffraction(Analysis, XrdWorkflow, XrdModuleState):
         self.peak_settings: dict = {}
         self.search_settings: dict = {}
         self.compatibility_warning = Text()
-        self.arpls_smoothness = Scalar(1e5, 1, 1e12)
-        self.arpls_ratio = Scalar(0.01, 1e-6, 0.99, 6)
-        self.arpls_iterations = Integer(50, 1, 10000)
+        self.background_enabled = Flag(False)
+        self.particle_size = Scalar(0, 0, 100000, 2)
+        self.isotropic_strain = Scalar(0, 0, 20, 4)
+        self.orientation_enabled = Flag(False)
+        self.orientation_geometry = Choice([("Plates", "plates"), ("Needles", "needles")])
+        self.orientation_h, self.orientation_k, self.orientation_l = (Integer(i, -99, 99) for i in (0, 0, 1))
+        self.orientation_hkl = [self.orientation_h, self.orientation_k, self.orientation_l]
+        self.orientation_alignment = Scalar(1, 0.1, 1, 3)
+        self._phase_label_jobs = set()
+        self.phase_lift = Scalar(2, 0, 1000, 2)
+        self.phase_tick_offset = Scalar(6, -1000, 1000, 2)
+        self.phase_label_enabled = Flag(False)
+        self.phase_label_formula = Flag(False)
+        self.phase_label_all = Flag(False)
+        self.phase_label_size = Scalar(10, 3, 99, 2)
+        self.phase_label_angle = Scalar(90, -360, 360, 2)
+        self.phase_label_font = Text("Arial")
+        self.phase_label_color = Text("#334155")
+        self.arpls_smoothness = Scalar(1e5, 1, 1e15, 1)
+        self.arpls_ratio = Scalar(0.01, 1e-6, 0.5, 6)
+        self.arpls_iterations = Integer(50, 1, 1000)
         self.display_axis = Choice([('2θ (deg)', 'two_theta'), ('d (Å)', 'd_spacing'), ('1/d (Å⁻¹)', 'inverse_d'), ('TOF', 'tof')])
         self.figure_dpi = Integer(300, 50, 2400)
         self.figure_height = Scalar(10.0, 1.0, 100.0, 2)
@@ -145,13 +198,38 @@ class Diffraction(Analysis, XrdWorkflow, XrdModuleState):
         self.stacking_offset = Scalar(100.0, -1000000000000.0, 1000000000000.0, 2)
         self.transparent = Flag(False)
         self.wavelength = Scalar(1.540598, 0.01, 10.0, 6)
+        self.difa = Scalar(0, -1e12, 1e12, 6)
+        self.difc = Scalar(0, -1e12, 1e12, 6)
+        self.tzero = Scalar(0, -1e12, 1e12, 6)
         self.wavelength_preset = Choice(['Cu Kα1/2', 'Cu Kα1', 'Cu Kα average', 'Mo Kα1', 'Co Kα1', 'Fe Kα1', 'Cr Kα1', 'Ag Kα1', 'Custom'])
 
     def _load_selected(self, dataset: Dataset) -> None:
         meta = dataset.metadata
+        self.background_enabled.setChecked(bool(meta.get("background_enabled")))
+        self.arpls_smoothness.setValue(meta.get("arpls_smoothness", 1e5))
+        self.arpls_ratio.setValue(meta.get("arpls_convergence_ratio", .01))
+        self.arpls_iterations.setValue(meta.get("arpls_max_iterations", 50))
+        self.particle_size.setValue(meta.get("particle_size_nm", 0))
+        self.isotropic_strain.setValue(meta.get("isotropic_strain_percent", 0))
+        self.orientation_enabled.setChecked(bool(meta.get("preferred_orientation")))
+        self.orientation_geometry.setCurrentIndex(int(meta.get("orientation_geometry") == "needles"))
+        for control, value in zip(self.orientation_hkl, meta.get("orientation_hkl", (0, 0, 1)), strict=True):
+            control.setValue(value)
+        self.orientation_alignment.setValue(meta.get("orientation_alignment", 1))
+        self.phase_lift.setValue(meta.get("marker_lift_percent", 2))
+        self.phase_tick_offset.setValue(meta.get("tick_offset_percent", 6))
+        for key in ("phase_label_enabled", "phase_label_formula", "phase_label_all"):
+            getattr(self, key).setChecked(bool(meta.get(key)))
+        self.phase_label_font.setText(meta.get("phase_label_font") or "Arial")
+        self.phase_label_color.setText(meta.get("phase_label_color", "#334155"))
+        self.phase_label_size.setValue(meta.get("phase_label_size", 10))
+        self.phase_label_angle.setValue(meta.get("phase_label_angle", 90))
         self.scale.setValue(meta.get("scale", 1.0))
         self.offset.setValue(meta.get("offset", 0.0))
         self.normalization.setCurrentIndex(self.normalization.findData(meta.get("normalization", "none")))
+        calibration = meta.get("tof_calibration")
+        for name in ("difa", "difc", "tzero"):
+            getattr(self, name).setValue(calibration.get(name, 0.) if isinstance(calibration, dict) else 0.)
         self.wavelength.setValue(meta.get("wavelength_a", 1.540598))
         self.wavelength_preset.setCurrentText(meta.get("radiation", "Custom"))
 
@@ -160,20 +238,76 @@ class Diffraction(Analysis, XrdWorkflow, XrdModuleState):
 
     def changed(self, name: str) -> None:
         dataset = self.dataset_list.current_dataset()
+        if dataset and name == "background_enabled":
+            self._toggle_background(dataset, self.background_enabled.isChecked())
+            return
+        if dataset and (name.startswith("orientation_") or name in {"particle_size", "isotropic_strain"}):
+            self._update_profile(dataset)
+            return
+        if dataset and name.startswith("phase_"):
+            control = getattr(self, name)
+            key = {"phase_lift": "marker_lift_percent", "phase_tick_offset": "tick_offset_percent"}.get(name, name)
+            dataset.metadata[key] = (control.isChecked() if isinstance(control, Flag) else
+                                     control.text() if isinstance(control, Text) else control.value())
+            self.state.modified = True
         if name == "log_y_axis":
             log = self.log_y_axis.isChecked()
             self.stacking.items[1:3] = [("Constant multiplier" if log else "Constant offset", "constant"),
                                         ("Automatic multiplier" if log else "Automatic offset", "automatic")]
             self.stacking_offset.low = 1.0 if log else -1e12
             self.stacking_offset.setValue(self.stacking_offset.value())
-        if dataset is not None and name in {"wavelength", "normalization", "scale", "offset"}:
+        if dataset is not None and name in {"difa", "difc", "tzero"}:
+            dataset.metadata["tof_calibration"] = {key: getattr(self, key).value() for key in ("difa", "difc", "tzero")}
+        if name == "wavelength_preset":
+            from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
+
+            value = WAVELENGTH_PRESETS_A[self.wavelength_preset.currentText()]
+            if value is not None:
+                self.wavelength.setValue(value)
+        if dataset is not None and name in {"wavelength", "wavelength_preset", "normalization", "scale", "offset"}:
             if name == "wavelength":
                 self.wavelength_preset.setCurrentText("Custom")
             dataset.metadata.update(wavelength_a=self.wavelength.value(), radiation=self.wavelength_preset.currentText(),
                                     normalization=self.normalization.currentData(), scale=self.scale.value(), offset=self.offset.value())
-            if name == "wavelength" and dataset.metadata.get("is_simulated_phase"):
+            if name in {"wavelength", "wavelength_preset"} and dataset.metadata.get("is_simulated_phase"):
                 self._recalculate_cif_dataset(dataset, show_progress=False)
         self.refresh_plot()
+
+    def _profile_cell(self):
+        from dataclasses import astuple
+
+        from materials_data_studio.modules.xrd.cif_backend import CifDocument, extract_cif_tables
+
+        dataset = self.dataset_list.current_dataset()
+        if not dataset or not self.orientation_enabled.isChecked():
+            return ()
+        text = dataset.metadata["edited_cif"]
+        return astuple(extract_cif_tables(CifDocument(Path(dataset.source_filename), text, text))[0])
+
+    def _refresh_live_plot_data(self):
+        self.refresh_plot()
+
+    def experimental(self):
+        dataset = self.dataset_list.current_dataset()
+        return bool(dataset and not dataset.metadata.get("is_simulated_phase") and not dataset.metadata.get("phase_annotation"))
+
+    def estimate_background(self, dataset, on_error):
+        from threading import Event
+
+        from materials_data_studio.modules.xrd.background import arpls_background
+
+        values = dataset.array("intensity")
+        options: dict[str, Any] = dict(smoothness=self.arpls_smoothness.value(), convergence_ratio=self.arpls_ratio.value(),
+                       max_iterations=self.arpls_iterations.value())
+        stop = Event()
+
+        def accept(background):
+            self.background_enabled.setChecked(False)
+            self._store_background(dataset, background, options)
+
+        return run_task(self, "Estimate arPLS background",
+                        lambda: arpls_background(values, **options, cancel_event=stop),
+                        accept, cancelled=stop, on_error=on_error)
 
     def _queue_cif(self, path: Path, document, settings, **kwargs):
         from materials_data_studio.modules.xrd.simulation import simulate_cif
@@ -223,15 +357,17 @@ class Magnetization(Analysis, MpmsWorkflow, MpmsModuleState):
         self.legend_enabled = Flag(True)
         self.magnetization_unit = Choice([('emu', 'emu'), ('emu/g', 'emu/g'), ('emu/mol', 'emu/mol'), ('mu_B/f.u.', 'mu_B/f.u.')])
         self.molar_mass = Scalar(1.0, 1e-06, 10000000.0, 6)
-        self.mt_mode = Choice([('χ⁻¹–T', 'chi_inverse'), ('χ–T', 'chi'), ('χT–T', 'chi_t'), ('Raw M–T', 'moment')])
+        self.mt_mode = Choice([('M–T', 'moment'), ('χ–T', 'chi'), ('χT–T', 'chi_t'), ('χ⁻¹–T', 'chi_inverse')], index=3)
         self.mu_eff = Scalar(4.9, 0.0, 1000.0, 6)
         self.sample_weight = Scalar(1e-06, 1e-06, 1000000000.0, 6)
         self.transparent = Flag(False)
+        self._branch_defaults = self.branch_values()
 
     def _load_selected(self, dataset: Dataset) -> None:
         self.sample_weight.setValue(dataset.metadata.get("sample_weight_mg", 1.0))
         self.formula.setText(dataset.metadata.get("formula", ""))
         self.molar_mass.setValue(dataset.metadata.get("molar_mass_g_mol", 1.0))
+        self.fit_branch.setEnabled(not bool(dataset.metadata.get("measurement_parent")))
         self._restore_fit(dataset)
 
     def _selected_segments(self):
@@ -281,8 +417,8 @@ class Heat(Analysis, HeatWorkflow):
         self.low_weighted = Flag(False)
         self.mass = Scalar(1.0, 0.0, 1000000000.0, 6)
         self.molar_mass = Scalar(1.0, 0.0, 1000000000.0, 6)
-        self.plot_mode = Choice([('Cp vs T', 'cp_t'), ('C/T vs T²', 'cp_over_t')])
-        self.plot_tabs = Choice(['Cp–T', 'C/T–T²'])
+        self.plot_mode = Choice([('Cp vs T', 'cp_t'), ('C/T vs T²', 'cp_over_t'), ('C/T vs T', 'cp_over_t_linear')])
+        self.plot_tabs = Choice(['Cp–T', 'Cp/T–T²', 'Cp/T–T'])
         self.show_de_residual = Flag(True)
         self.show_low_residual = Flag(False)
         self.theta_d = Scalar(250.0, 0.001, 100000.0, 4)
@@ -293,6 +429,7 @@ class Heat(Analysis, HeatWorkflow):
         self.weight_d = Scalar(1.0, 0.0, 100000.0, 4)
         self.weight_e1 = Scalar(1.0, 0.0, 100000.0, 4)
         self.weight_e2 = Scalar(1.0, 0.0, 100000.0, 4)
+        self._branch_defaults = self.branch_values()
 
     def _clear_low_fit(self) -> None:
         self._clear_fit("low_temperature", "low_t_fit")
@@ -340,6 +477,7 @@ class Transport(Analysis, TransportWorkflow):
         self.transparent = Flag(False)
         self.vertical_unit = Choice([('Raw resistance (ohm)', 'raw'), ('Resistivity (ohm·cm)', 'resistivity')])
         self.vrh_dimension = Choice([('Mott VRH, d = 1', 1), ('Mott VRH, d = 2', 2), ('Mott VRH, d = 3', 3)])
+        self._branch_defaults = self.branch_values()
 
     def _load_selected(self, dataset: Dataset) -> None:
         self.bridge.clear()
@@ -347,7 +485,9 @@ class Transport(Analysis, TransportWorkflow):
             available = dataset.metadata.get("bridges", {}).get(str(index), {}).get("available")
             self.bridge.addItem(f"Bridge {index}" + ("" if available else " — No valid data"), index)
         branch = dataset.metadata.get("measurement_branch", {})
-        self.bridge.setCurrentIndex(self.bridge.findData(branch.get("bridge")))
+        bridge = dataset.metadata.get("fit_bridge", branch.get("bridge"))
+        self.bridge.setCurrentIndex(self.bridge.findData(bridge))
+        self.bridge.setEnabled(bridge is None)
         self.plot_tabs.setCurrentIndex(self.plot_type.findData(branch.get("mode", dataset.metadata.get("plot_type", "rho_t"))))
         self._load_bridge(dataset)
         self._refresh_result(dataset)
@@ -368,6 +508,8 @@ class Transport(Analysis, TransportWorkflow):
             self._load_bridge(dataset)
         elif name == "source":
             self._source_changed()
+        if name in {"display_mode", "bridge", "source"}:
+            self._refresh_result(self.dataset_list.current_dataset())
         self.refresh_plot()
 
     def refresh_plot(self) -> None:
@@ -398,6 +540,7 @@ class CustomPlot(Analysis, GenericWorkflow):
         self.transparent = Flag(False)
         self.x_axis = Choice()
         self.y_axis = Choice()
+        self._branch_defaults = self.branch_values()
 
     def _load_selected(self, dataset: Dataset) -> None:
         self.sample_weight.setValue(dataset.metadata.get("sample_weight_mg", 0))
@@ -409,6 +552,8 @@ class CustomPlot(Analysis, GenericWorkflow):
             for column in descriptors:
                 combo.addItem(column.get("name", ""), column.get("key"))
             combo.setCurrentIndex(combo.findData(dataset.metadata.get(key)))
+        if self.y_axis.count() > 1 and not dataset.metadata.get("generic_y"):
+            self.y_axis.setCurrentIndex(1)
         self.variables_label.setText("\n".join([*(item.get("symbol", "") for item in descriptors), "sample_weight_mg", "sample_moles"]))
         self._refresh_fit_result(dataset)
         self.refresh_plot()

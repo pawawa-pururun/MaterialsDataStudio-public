@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import math
-from contextlib import suppress
 from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Any, cast
@@ -32,7 +30,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from materials_data_studio.core.exceptions import InvalidAxisConversionError
 from materials_data_studio.core.export import export_numeric
 from materials_data_studio.core.models import (
     AxisType,
@@ -59,12 +56,10 @@ from materials_data_studio.modules.xrd.cif_profile import apply_cif_profile
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.dataset_tree import XrdDatasetTree
 from materials_data_studio.modules.xrd.display_cache import DisplayDataCache
-from materials_data_studio.modules.xrd.models import TofCalibration
 from materials_data_studio.modules.xrd.parser import (
     parse_xrd_rasx,
     parse_xrd_text,
 )
-from materials_data_studio.modules.xrd.radiation import CU_ALPHA1, CU_ALPHA2, CU_BETA
 from materials_data_studio.modules.xrd.simulation import (
     OccupancyPreviewModel,
     SimulatedPattern,
@@ -75,10 +70,6 @@ from materials_data_studio.modules.xrd.simulation import (
     simulate_cif,
     store_occupancy_preview_model,
     warm_cif_simulator,
-)
-from materials_data_studio.modules.xrd.transforms import (
-    convert_x_axis,
-    tof_to_d,
 )
 from materials_data_studio.modules.xrd.xrd_workflow import XrdWorkflow
 from materials_data_studio.plotting.colors import color_code, qt_color
@@ -976,37 +967,6 @@ class XrdWidget(QWidget, XrdWorkflow):
             self.wavelength.setValue(value)
         self._apply_selected_settings()
 
-    def _cursor_readout(self, x: float, radiation: bool) -> tuple[str, list[tuple[str, float]]]:
-        axis = AxisType(str(self.display_axis.currentData()))
-        wavelength = CU_ALPHA1 if radiation and axis == AxisType.TWO_THETA else self.wavelength.value()
-        angle = math.nan
-        spacing = math.nan
-        if axis == AxisType.TWO_THETA:
-            angle = x
-            if 0 < angle <= 180:
-                spacing = wavelength / (2 * math.sin(math.radians(angle / 2)))
-        else:
-            if axis == AxisType.D_SPACING:
-                spacing = x
-            elif axis == AxisType.INV_D and x > 0:
-                spacing = 1 / x
-            elif axis == AxisType.TOF:
-                with suppress(InvalidAxisConversionError):
-                    spacing = float(tof_to_d(x, TofCalibration(
-                        self.difa.value(), self.difc.value(), self.tzero.value()
-                    )).item())
-            if spacing >= wavelength / 2:
-                angle = math.degrees(2 * math.asin(wavelength / (2 * spacing)))
-        guides = []
-        if radiation and axis == AxisType.TWO_THETA and math.isfinite(spacing):
-            for label, wave in (("Cu Kα2", CU_ALPHA2), ("Cu Kβ", CU_BETA)):
-                if spacing >= wave / 2:
-                    guides.append((label, math.degrees(2 * math.asin(wave / (2 * spacing)))))
-        angle_text = f"{angle:.6g}°" if math.isfinite(angle) else "—"
-        spacing_text = f"{spacing:.6g} Å" if math.isfinite(spacing) and spacing > 0 else "—"
-        other = "" if axis in (AxisType.TWO_THETA, AxisType.D_SPACING) else f"{AXIS_LABELS[axis]} = {x:.6g} · "
-        return f"{other}2θ = {angle_text} · d = {spacing_text}", guides
-
     def _build_cif_profile_controls(self) -> None:
         size_form = self._size_strain_form
         self.particle_size = QDoubleSpinBox()
@@ -1079,16 +1039,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         dataset = self.dataset_list.current_dataset()
         if dataset is None or not dataset.metadata.get("is_simulated_phase") or dataset.metadata.get("is_reference_pattern"):
             return
-        dataset.metadata.update(
-            particle_size_nm=self.particle_size.value(),
-            isotropic_strain_percent=self.isotropic_strain.value(),
-            preferred_orientation=enabled,
-            orientation_geometry=self.orientation_geometry.currentData(),
-            orientation_hkl=[field.value() for field in self.orientation_hkl],
-            orientation_alignment=self.orientation_alignment.value(),
-        )
-        self.state.modified = True
-        self._apply_current_cif_profile(dataset)
+        self._update_profile(dataset)
 
     def _load_cif_profile(self, dataset: Dataset) -> None:
         if not self._cif_profile_controls_ready:
@@ -1477,29 +1428,8 @@ class XrdWidget(QWidget, XrdWorkflow):
             self._apply_current_cif_profile(dataset)
         self.state.modified = True
 
-    def _apply_current_cif_profile(self, dataset: Dataset) -> None:
-        positions = np.asarray(dataset.metadata.get("stick_two_theta_deg", []), dtype=float)
-        intensities = np.asarray(dataset.metadata.get("stick_intensity", []), dtype=float)
-        if len(positions) == 0 or len(positions) != len(intensities):
-            return
-        d_spacing_values = np.asarray(dataset.metadata.get("stick_d_spacing_a", []), dtype=float)
-        sticks = self._live_cif_previews.get(dataset.dataset_id) or SimulatedPattern(
-            positions,
-            intensities,
-            hkl_labels=list(dataset.metadata.get("stick_hkl_labels", [])),
-            d_spacing_a=(d_spacing_values if len(d_spacing_values) == len(positions) else None),
-        )
-        self._write_cif_profile(dataset, sticks)
-        self._refresh_live_plot_data()
-
     def _profile_cell(self) -> tuple[float, ...]:
         return tuple(self.lattice_fields[name].value() for name in ("a", "b", "c", "alpha", "beta", "gamma"))
-
-    def _write_cif_profile(self, dataset: Dataset, sticks: SimulatedPattern) -> None:
-        pattern = apply_cif_profile(sticks, dataset.metadata, cell=self._profile_cell())
-        px, py = display_pattern_data(pattern, dataset.metadata.get("radiation", "Custom"))
-        dataset.processed_data["x"] = px
-        dataset.processed_data["intensity"] = py
 
     def _occupancy_mapping(self) -> dict[str, float]:
         return {
@@ -1673,34 +1603,11 @@ class XrdWidget(QWidget, XrdWorkflow):
         elif dataset.metadata.get("is_simulated_phase") and previous_radiation != dataset.metadata.get("radiation"):
             self._apply_current_cif_profile(dataset)
 
-    def _apply_normalization_to_all(self) -> None:
-        mode = str(self.normalization.currentData())
-        datasets = [
-            dataset for dataset in self.state.datasets if dataset.module_type is ModuleType.XRD
-        ]
-        for dataset in datasets:
-            dataset.metadata["normalization"] = mode
-        if datasets:
-            self.state.modified = True
-            self.refresh_plot()
-
     def _apply_wavelength_to_all(self) -> None:
-        wavelength = self.wavelength.value()
         self._lattice_update_timer.stop()
-        datasets = [
-            dataset for dataset in self.state.datasets if dataset.module_type is ModuleType.XRD
-        ]
-        for dataset in datasets:
-            dataset.metadata["wavelength_a"] = wavelength
-            dataset.metadata["radiation"] = self.wavelength_preset.currentText()
-            if dataset.metadata.get("is_simulated_phase"):
-                self._recalculate_cif_dataset(dataset)
-        if datasets:
-            self.state.modified = True
-            if self.dataset_list.density.currentIndex() == 1:
-                self.dataset_list.refresh_diagnostics()
-            self.refresh_plot()
-
+        super()._apply_wavelength_to_all()
+        if self.dataset_list.density.currentIndex() == 1:
+            self.dataset_list.refresh_diagnostics()
 
     def _choose_style_color(self) -> None:
         dataset = self.dataset_list.current_dataset()
@@ -1762,31 +1669,7 @@ class XrdWidget(QWidget, XrdWorkflow):
                                 phase_label_color=self.phase_label_color.text(), phase_label_angle=self.phase_label_angle.value())
         self.state.modified = True
         self.refresh_plot()
-        needs_indices = not any(dataset.metadata.get("phase_indices", [])) or not dataset.metadata.get("phase_index_ordering")
-        if dataset.metadata["phase_label_enabled"] and needs_indices and (not dataset.metadata.get("phase_indices_resolved") or not dataset.metadata.get("phase_index_ordering")) and dataset.metadata.get("label_reference") and dataset.dataset_id not in self._phase_label_jobs:
-            from materials_data_studio.core.logging_config import user_data_directory
-            from materials_data_studio.modules.xrd.phase_labels import resolve_indices
-            from materials_data_studio.modules.xrd.phase_search import PhaseSearchService
-            from materials_data_studio.modules.xrd.phase_store import PhaseStore
-            reference = dict(dataset.metadata["label_reference"])
-            positions = dataset.array("x").copy()
-            stop = Event()
-            self._phase_label_jobs.add(dataset.dataset_id)
-            def work():
-                service = PhaseSearchService(PhaseStore(user_data_directory() / "phase_search"))
-                return resolve_indices(reference, positions, service, stop)
-            def accept(labels):
-                if not any(item is dataset for item in self.state.datasets) or dataset.metadata.get("label_reference") != reference or not np.array_equal(dataset.array("x"), positions):
-                    return
-                dataset.metadata["phase_indices"] = labels
-                dataset.metadata["phase_index_ordering"] = 1
-                dataset.metadata["phase_indices_resolved"] = True
-                self.state.modified = True
-                self.refresh_plot()
-            def fail(message):
-                show_error(self, "Reflection labels", message)
-            task = run_task(self, "Read reflection indices", work, accept, state=self.state, cancelled=stop, on_error=fail)
-            task.finished.connect(lambda: self._phase_label_jobs.discard(dataset.dataset_id))
+        self._resolve_labels(dataset, run_task, lambda message: show_error(self, "Reflection labels", message))
 
     def _reset_style(self) -> None:
         dataset = self.dataset_list.current_dataset()
@@ -1827,15 +1710,7 @@ class XrdWidget(QWidget, XrdWorkflow):
     ) -> None:
         self.background_result.setText(tr("Background estimated. Enable subtraction to apply it."))
         reveal_results(self)
-        dataset.processed_data["background"] = background
-        dataset.metadata["background_method"] = "arpls"
-        dataset.metadata["arpls_smoothness"] = options["smoothness"]
-        dataset.metadata["arpls_convergence_ratio"] = options["convergence_ratio"]
-        dataset.metadata["arpls_max_iterations"] = options["max_iterations"]
-        dataset.metadata["background_enabled"] = False
-        dataset.metadata["background_preview"] = True
-        self.state.modified = True
-        self.refresh_plot()
+        self._store_background(dataset, background, options)
 
     def _set_background_enabled(self, enabled: bool) -> None:
         dataset = self.dataset_list.current_dataset()
@@ -1844,25 +1719,13 @@ class XrdWidget(QWidget, XrdWorkflow):
         if "background" not in dataset.processed_data:
             show_warning(self, "Background", "Estimate a background before applying it.")
             return
-        dataset.metadata["background_enabled"] = enabled
-        dataset.metadata["background_preview"] = not enabled
-        from materials_data_studio.core.processing import record_operation
-        if enabled:
-            record_operation(dataset, "background", {"smoothness": dataset.metadata.get("arpls_smoothness", 1e5), "convergence_ratio": dataset.metadata.get("arpls_convergence_ratio", .01), "max_iterations": dataset.metadata.get("arpls_max_iterations", 50)})
-        self.state.modified = True
-        self.refresh_plot()
+        self._toggle_background(dataset, enabled)
 
     def _clear_background(self) -> None:
         dataset = self.dataset_list.current_dataset()
         if dataset is None:
             return
-        dataset.processed_data.pop("background", None)
-        from materials_data_studio.core.processing import record_operation
-        record_operation(dataset, "clear_background", {})
-        dataset.metadata["background_enabled"] = False
-        dataset.metadata["background_preview"] = False
-        self.state.modified = True
-        self.refresh_plot()
+        self._remove_background(dataset)
 
     def refresh_plot(self) -> None:
         needed = self.display_axis.currentData() == AxisType.TOF.value or any(d.metadata.get("source_axis") == AxisType.TOF.value for d in self.dataset_list.datasets())
@@ -1888,69 +1751,12 @@ class XrdWidget(QWidget, XrdWorkflow):
         ):
             self._peak_label.hide()
             return
-        preview = self._live_cif_previews.get(dataset.dataset_id)
-        positions = np.asarray(
-            preview.two_theta_deg
-            if preview is not None
-            else dataset.metadata.get("stick_two_theta_deg", []),
-            dtype=float,
-        )
-        theta = np.deg2rad(positions / 2.0)
-        positions = (
-            positions
-            + float(dataset.metadata.get("simulation_zero_shift_deg", 0.0))
-            + float(dataset.metadata.get("simulation_displacement_coefficient_deg", 0.0))
-            * np.cos(theta)
-        )
-        d_spacing = np.asarray(
-            preview.d_spacing_a
-            if preview is not None and preview.d_spacing_a is not None
-            else dataset.metadata.get("stick_d_spacing_a", []),
-            dtype=float,
-        )
-        hkl_labels = (
-            preview.hkl_labels
-            if preview is not None
-            else dataset.metadata.get("stick_hkl_labels", [])
-        )
-        if (
-            not isinstance(hkl_labels, list)
-            or len(positions) == 0
-            or len(d_spacing) != len(positions)
-            or len(hkl_labels) != len(positions)
-        ):
-            self._peak_label.hide()
-            return
-        try:
-            display_positions = convert_x_axis(
-                positions,
-                AxisType.TWO_THETA,
-                AxisType(str(self.display_axis.currentData())),
-                wavelength_a=float(dataset.metadata.get("wavelength_a", 1.540598)),
-            )
-        except Exception:
-            self._peak_label.hide()
-            return
         view_box = plot_item.getViewBox()
-        cursor = view_box.mapSceneToView(position)
-        peak_index = int(np.argmin(np.abs(display_positions - cursor.x())))
-        peak_x = float(display_positions[peak_index])
-        curve = next(
-            (
-                candidate
-                for candidate in self.current_spec.curves
-                if candidate.label == dataset.display_name
-            ),
-            None,
-        )
-        if curve is None or len(curve.x) == 0:
+        peak = self._cif_peak_at(dataset, view_box.mapSceneToView(position).x())
+        if peak is None:
             self._peak_label.hide()
             return
-        plotted_index = int(np.argmin(np.abs(curve.x - peak_x)))
-        peak_y = float(curve.y[plotted_index])
-        peak_y_view = (
-            float(np.log10(peak_y)) if self.log_y_axis.isChecked() and peak_y > 0 else peak_y
-        )
+        peak_x, peak_y_view, text = peak
         peak_scene = view_box.mapViewToScene(QPointF(peak_x, peak_y_view))
         distance = float(
             np.hypot(
@@ -1964,7 +1770,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         self._peak_label.setColor(
             "#E5E7EB" if str(self.plot_widget.property("materialsTheme")) == "dark" else "#172033"
         )
-        self._peak_label.setText(f"{hkl_labels[peak_index]}\nd = {d_spacing[peak_index]:.7g} Å")
+        self._peak_label.setText(text)
         self._peak_label.setPos(peak_x, peak_y_view)
         self._peak_label.show()
 

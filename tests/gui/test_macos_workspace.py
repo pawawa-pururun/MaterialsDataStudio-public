@@ -29,7 +29,6 @@ from materials_data_studio.modules.xrd.phase_search import experimental_data
 from materials_data_studio.modules.xrd.simulation import display_pattern_data, simulate_cif
 from materials_data_studio.plotting.appearance import load_plot_appearance
 from materials_data_studio.plotting.figure_export import (
-    analysis_view_range,
     export_plot_curves,
     figure_export_spec,
 )
@@ -143,7 +142,7 @@ def test_native_preferences_and_export_reuse_shared_appearance(tmp_path, monkeyp
     spec = workspace.analysis_plot()
     assert spec is not None
     expected = tmp_path / "expected.png"
-    view_range = analysis_view_range(spec)
+    view_range = workspace.plots["main"].widgets[0].getViewBox().viewRange()
     export_figure(expected, figure_export_spec(spec, 10.0, 8.0, 200, False, view_range=view_range),
                   appearance=load_plot_appearance(), theme="dark")
     assert_same_pixels(expected, output_after)
@@ -189,7 +188,7 @@ def test_analysis_workspace_saves_and_exports_same_figure(tmp_path, monkeypatch)
     assert spec is not None and spec.curves
     expected = tmp_path / "qt.png"
     actual = tmp_path / "swift.png"
-    view_range = analysis_view_range(spec)
+    view_range = workspace.plots["main"].widgets[0].getViewBox().viewRange()
     export_figure(expected, figure_export_spec(spec, spec.figure_width_cm, spec.figure_height_cm,
                                               spec.dpi, spec.transparent, view_range=view_range),
                   appearance=load_plot_appearance())
@@ -219,6 +218,9 @@ def test_native_phase_search_reuses_detection_and_persists_peaks(tmp_path, monke
     window = adapter.window
     assert window.plot is not None and window.plot.curves
 
+    original_scale = window.stick_scale
+    workspace.dispatch({"command": "phase_scale", "factor": 1.5})
+    assert window.stick_scale == pytest.approx(1.5 * original_scale)
     workspace.dispatch({"command": "phase_detect"})
     wait_until(lambda: not workspace.dispatch({"command": "phase_poll"})["phase"]["busy"], timeout=30_000)
     phase = workspace.dispatch({"command": "phase_poll"})["phase"]
@@ -314,10 +316,15 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(tmp_path, monkey
         "minimum": 6, "maximum": 95, "wavelength": 1.540598, "radiation": "Custom", "broadened": True, "width": 0.12,
     }})
     initial = workspace.dispatch({"command": "peak_fit_open"})["fit"]
-    assert initial["plotInfo"]["axes"] and initial["preview"]
+    assert len(initial["plotInfo"]["axes"]) == 2 and initial["preview"]
+    assert initial["plotInfo"]["home"][0][:2] == initial["plotInfo"]["home"][1][:2]
     assert initial["choices"]["phase"]["items"] and initial["parameters"]
     adapter = workspace.fit
     assert adapter is not None and adapter.window.main_plot is not None
+    group = adapter.window._preview_groups[0]
+    hover = workspace.dispatch({"command": "plot_cursor", "token": initial["plotInfo"]["token"],
+                                "axis": 0, "x": group.calculated_two_theta_deg, "y": 0., "tolerance": .1})
+    assert initial["plotInfo"]["hover"] and "hkl:" in hover["cursor"]["hover"]
     workspace.dispatch({"command": "peak_fit_background"})
     wait_until(lambda: not workspace.dispatch({"command": "peak_fit_poll"})["fit"]["busy"], timeout=30_000)
     assert workspace.dispatch({"command": "peak_fit_poll"})["fit"]["backgroundReady"]
@@ -329,6 +336,9 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(tmp_path, monkey
     wait_until(lambda: not workspace.dispatch({"command": "peak_fit_poll"})["fit"]["busy"], timeout=45_000)
     snapshot = workspace.dispatch({"command": "peak_fit_poll"})["fit"]
     assert snapshot["hasResult"]
+    assert "max parameter Δ" in snapshot["progressDetails"]
+    assert "max area Δ" in snapshot["progressDetails"]
+    assert snapshot["progressDetails"].count("Cycle ") == expected.statistics.cycles
     json.dumps(snapshot, allow_nan=False)
     fit = adapter.window._result
     assert fit is not None and fit.statistics == expected.statistics
@@ -407,6 +417,21 @@ def test_native_heat_capacity_fit_reuses_numerics_and_updates_the_plot(tmp_path,
     result = workspace.dispatch({"command": "analysis_run", "id": "_run_low_fit"})
     assert not result["analysisJobBusy"] and result["preview"]
     np.testing.assert_array_equal(dataset.processed_data["low_t_fit"][indices], expected.fitted_values)
+    # Fixed synthetic reference for Windows and Apple Silicon runners, independent of
+    # the local solver comparison above. Allow small floating-point library differences.
+    assert (widget.low_min.value(), widget.low_max.value()) == (3.4345, 9.1724)
+    np.testing.assert_allclose(dataset.processed_data["low_t_fit"][[0, 2, -1]],
+                               [.00654317645390223, .007139313551900036, 1.961432309450608], rtol=1e-10)
+    linked = workspace.dispatch({"command": "analysis_setting", "id": "show_low_residual", "value": True})
+    assert len(linked["plotInfo"]["axes"]) == 2
+    squared = workspace.dispatch({"command": "tab", "group": "plot", "index": 1})
+    import pyqtgraph as pg
+
+    items = workspace.plots["main"].widgets[1].getPlotItem().items
+    regions = [item.getRegion() for item in items if isinstance(item, pg.LinearRegionItem)]
+    assert regions == [(widget.entropy_min.value() ** 2, widget.entropy_max.value() ** 2)]
+    workspace.dispatch({"command": "analysis_range", "token": squared["plotInfo"]["token"], "bounds": [4, 81]})
+    assert (widget.low_min.value(), widget.low_max.value()) == (2, 9)
 
 
 def test_native_mpms_worker_returns_curie_weiss_result(tmp_path, monkeypatch):
@@ -434,7 +459,7 @@ def test_native_mpms_worker_returns_curie_weiss_result(tmp_path, monkeypatch):
         assert snapshot["preview"]
     assert widget.plot_stacking.serialize() == {"mode": "constant", "offset": 1.5}
     assert "χT" in widget.current_spec.y_label and not snapshot["hasResidual"]
-    workspace.dispatch({"command": "analysis_setting", "id": "mt_mode", "value": 0})
+    workspace.dispatch({"command": "analysis_setting", "id": "mt_mode", "value": widget.mt_mode.findData("chi_inverse")})
     residual = workspace.dispatch({"command": "analysis_view", "value": "residual"})
     assert residual["hasResidual"] and residual["analysisView"] == "residual"
     assert workspace.analysis_plot() is widget.residual
@@ -679,3 +704,211 @@ def test_shared_graph_formatting_inspector(tmp_path, monkeypatch):
     moved = workspace.dispatch({"command": "graph_trace", "trace": second.name, "field": "move", "value": -1})
     assert moved["series"] == [second.name, graph.traces[0].name]
     assert workspace.dispatch({"command": "undo"})["series"] == [graph.traces[0].name, second.name]
+
+
+def test_interactive_plot_redraw_and_export(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    state = workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    info = state["plotInfo"]
+    assert info["hasLegend"] and len(info["axes"][0]) == 8
+    reading = workspace.dispatch({"command": "plot_cursor", "token": info["token"], "axis": 0,
+                                  "x": 30., "y": 10., "tolerance": .1, "radiation": True})["cursor"]
+    assert "2θ = 30°" in reading["label"] and len(reading["guides"]) == 2
+    assert len(reading["values"]) == 1
+    ranges = [[25., 45., *info["home"][0][2:]]]
+    request = dict(command="plot_redraw", token=info["token"], ranges=ranges, grid=[True, False], legend=False)
+    zoom = workspace.dispatch(request)
+    assert zoom["preview"] != state["preview"]
+    assert zoom["plotInfo"]["axes"][0][4:] == ranges[0]
+    assert zoom["plotInfo"]["home"] == info["home"]
+    assert zoom["plotInfo"]["grid"] == [True, False]
+    assert not workspace.plots["main"].legends[0].isVisible()
+    with pytest.raises(ValueError):
+        workspace.dispatch({**request, "ranges": [[0, 0, 1, 2]]})
+    assert workspace.plots["main"].limits() == ranges
+    actual, expected = tmp_path / "zoom.png", tmp_path / "expected.png"
+    workspace.dispatch({"command": "export", "path": str(actual)})
+    spec = workspace.analysis_plot()
+    assert spec is not None
+    export_figure(expected, figure_export_spec(spec, spec.figure_width_cm, spec.figure_height_cm,
+                                              spec.dpi, spec.transparent, view_range=[ranges[0][:2], ranges[0][2:]]),
+                  appearance=load_plot_appearance())
+    assert_same_pixels(actual, expected)
+    reset = workspace.dispatch({**request, "ranges": info["home"], "grid": info["grid"], "legend": True})
+    assert reset["preview"] == state["preview"]
+    log = workspace.dispatch({"command": "xrd_option", "id": "log_y_axis", "value": True})
+    assert log["plotInfo"]["logs"] == [[False, True]]
+    with pytest.raises(ValueError, match="changed"):
+        workspace.dispatch(request)
+    log_zoom = workspace.dispatch({**request, "token": log["plotInfo"]["token"], "ranges": [[25., 45., 1., 3.]]})
+    assert log_zoom["plotInfo"]["axes"][0][4:] == [25., 45., 1., 3.]
+    assert workspace.plots["main"].widgets[0].getViewBox().viewRange()[1] == [1, 3]
+
+
+def test_xrd_radiation_and_arpls_controls(tmp_path, monkeypatch):
+    from materials_data_studio.modules.xrd.background import arpls_background
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    state = workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    controls = {opt["id"]: opt for opt in state["options"]}
+    index = controls["wavelength_preset"]["choices"].index("Mo Kα1")
+    for key, value in [("wavelength_preset", index), ("arpls_smoothness", 3333),
+                       ("arpls_ratio", .003), ("arpls_iterations", 3)]:
+        workspace.dispatch({"command": "xrd_option", "id": key, "value": value})
+    workspace.dispatch({"command": "background", "id": state["items"][0]["id"]})
+    assert workspace.analysis is not None
+    dataset = workspace.analysis.state.datasets[0]
+    assert dataset.metadata["wavelength_a"] == pytest.approx(.709317)
+    expected = arpls_background(dataset.raw_data["intensity"], smoothness=3333,
+                                convergence_ratio=.003, max_iterations=3)
+    np.testing.assert_array_equal(dataset.processed_data["background"], expected)
+
+
+def test_dataset_style_controls_are_scoped_and_undoable(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    state = workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    request = {"command": "analysis_style", "dataset": state["analysisSelected"], "id": "color", "value": "#34ab5f"}
+    updated = workspace.dispatch(request)
+    assert updated["preview"] != state["preview"]
+    assert next(f for f in updated["styleFields"] if f["id"] == "color")["text"] == "#34ab5f"
+    with pytest.raises(ValueError):
+        workspace.dispatch({**request, "dataset": "stale selection"})
+    assert workspace.dispatch({"command": "undo"})["preview"] == state["preview"]
+
+
+@pytest.fixture
+def measurement_worker(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    worker = Workspace()
+    worker.dispatch({"command": "analysis"})
+    return worker
+
+
+def test_branch_rows_settings_and_undo(measurement_worker):
+    worker = measurement_worker
+    worker.dispatch({"command": "module", "value": "mpms"})
+    state = worker.dispatch({"command": "import", "path": str(DEMO / "mpms_mt_demo.dc.dat")})
+    first, second = state["items"][:2]
+    worker.dispatch({"command": "dataset", "id": first["id"]})
+    worker.dispatch({"command": "analysis_setting", "id": "fit_t_min", "value": 73})
+    assert worker.analysis is not None
+    view = worker.analysis.active_analysis()
+    worker.dispatch({"command": "dataset", "id": second["id"]})
+    assert view.fit_t_min.value() != 73
+    worker.dispatch({"command": "dataset", "id": first["id"]})
+    assert view.fit_t_min.value() == 73
+    request = {"command": "measurement", "id": first["id"], "includeBranches": True, "source": "original"}
+    page = worker.dispatch(request)["measurement"]
+    assert len(page["rows"]) == min(100, page["count"])
+    rows = page["branches"]
+    rows[0]["name"] = "Adjusted"
+    rows[0]["start"] += 1
+    result = worker.dispatch({**request, "operation": "apply", "branches": rows})
+    assert result["items"][0]["name"] == "Adjusted"
+    restored = worker.dispatch({"command": "undo"})
+    assert restored["items"][0]["name"] == first["name"]
+    with pytest.raises(ValueError, match="bounds"):
+        worker.dispatch({**request, "operation": "apply", "branches": [{**rows[0], "start": -1}]})
+
+
+def test_custom_columns_and_immutable_raw_rows(measurement_worker):
+    worker = measurement_worker
+    worker.dispatch({"command": "module", "value": "ppms"})
+    state = worker.dispatch({"command": "import", "path": str(DEMO / "ppms_custom_demo.dat")})
+    request = {"command": "measurement", "id": state["analysisSelected"], "source": "columns"}
+    page = worker.dispatch(request)["measurement"]
+    key = page["columns"][1]["id"]
+    copied = worker.dispatch({**request, "column": key, "operation": "duplicate"})["measurement"]
+    assert copied["rows"][0][-1] == page["rows"][0][1]
+    edited = worker.dispatch({**request, "column": key, "operation": "edit", "changes": {"0": "123.45"}})
+    assert float(edited["measurement"]["rows"][0][1]) == pytest.approx(123.45)
+    raw = worker.dispatch({**request, "source": "raw"})["measurement"]
+    index = next(i for i, col in enumerate(raw["columns"]) if col["id"] == key)
+    assert raw["rows"][0][index] == page["rows"][0][1]
+    removed = worker.dispatch({**request, "operation": "delete", "column": copied["columns"][-1]["id"]})
+    assert removed["measurement"]["columns"] == page["columns"]
+
+
+def test_background_preview_toggle_clear(measurement_worker):
+    worker = measurement_worker
+    initial = worker.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    key = initial["analysisSelected"]
+    worker.dispatch({"command": "estimate_background", "id": key})
+    wait_until(lambda: not worker.dispatch({"command": "analysis_poll"})["analysisJobBusy"], timeout=10000)
+    assert worker.analysis is not None
+    view = worker.analysis.active_analysis()
+    data = view.dataset_list.current_dataset()
+    assert data.metadata["background_preview"] and not data.metadata["background_enabled"]
+    assert len(view.current_spec.curves) == 2
+    worker.dispatch({"command": "xrd_option", "id": "background_enabled", "value": True})
+    np.testing.assert_array_equal(view.current_spec.curves[0].y,
+                                  data.array("intensity") - data.processed_data["background"])
+    worker.dispatch({"command": "clear_background", "id": key})
+    assert "background" not in data.processed_data
+    np.testing.assert_array_equal(view.current_spec.curves[0].y, data.array("intensity"))
+
+
+def test_cif_profile_controls(measurement_worker):
+    worker = measurement_worker
+    state = worker.dispatch({"command": "import", "path": str(DEMO / "demo_phase.cif"), "options": {
+        "minimum": 6, "maximum": 95, "wavelength": 1.540598, "radiation": "Custom", "broadened": True, "width": 0.12,
+    }})
+    assert "particle_size" in {field["id"] for field in state["options"]}
+    assert worker.analysis is not None
+    view = worker.analysis.active_analysis()
+    dataset = view.dataset_list.current_dataset()
+    original = dataset.array("intensity").copy()
+    for name, value in [("particle_size", 75), ("isotropic_strain", .1), ("orientation_enabled", True),
+                        ("orientation_alignment", .75)]:
+        worker.dispatch({"command": "xrd_option", "id": name, "value": value})
+    corrected = dataset.array("intensity").copy()
+    assert not np.array_equal(original, corrected)
+    view._recalculate_cif_dataset(dataset, show_progress=False)
+    np.testing.assert_allclose(dataset.array("intensity"), corrected, atol=1e-12)
+
+
+@pytest.mark.parametrize(("module", "file"), [("mpms", "mpms_mt_demo.dc.dat"), ("xrd", "xrd_observed.xy")])
+def test_dataset_actions_and_tags(measurement_worker, module, file):
+    worker = measurement_worker
+    worker.dispatch({"command": "module", "value": module})
+    state = worker.dispatch({"command": "import", "path": str(DEMO / file)})
+    original = state["analysisSelected"]
+    copy = worker.dispatch({"command": "dataset_edit", "operation": "duplicate", "id": original})
+    assert len(copy["items"]) == len(state["items"]) + 1
+    key = next(item["id"] for item in copy["items"] if item["name"].endswith(" copy"))
+    renamed = worker.dispatch({"command": "dataset_edit", "operation": "properties", "id": key,
+                               "name": "Comparison", "tags": "one,two"})
+    assert any(item["name"] == "Comparison" and item["tags"] == "one, two" for item in renamed["items"])
+    if module == "xrd":
+        worker.dispatch({"command": "xrd_option", "id": "normalization", "value": 1})
+        worker.dispatch({"command": "xrd_all", "id": "normalization"})
+        assert worker.analysis is not None
+        assert all(d.metadata["normalization"] == "max_1" for d in worker.analysis.state.datasets)
+    result = worker.dispatch({"command": "dataset_edit", "operation": "remove", "id": key})
+    assert [item["id"] for item in result["items"]] == [item["id"] for item in state["items"]]
+
+
+def test_heat_branch_preview_and_linear_axis(measurement_worker):
+    worker = measurement_worker
+    worker.dispatch({"command": "module", "value": "ppms"})
+    state = worker.dispatch({"command": "import", "path": str(DEMO / "ppms_heat_capacity_demo.dat")})
+    request = {"command": "measurement", "id": state["analysisSelected"], "includeBranches": True}
+    page = worker.dispatch(request)["measurement"]
+    preview = worker.dispatch({**request, "operation": "preview", "branch": page["branches"][0],
+                               "signal": "cp_raw_uj_k"})["measurement"]
+    assert base64.b64decode(preview["plot"]).startswith(b"\x89PNG")
+    plot = worker.dispatch({"command": "tab", "group": "plot", "index": 2})
+    worker.dispatch({"command": "analysis_range", "token": plot["plotInfo"]["token"], "bounds": [4, 81]})
+    assert worker.analysis is not None
+    view = worker.analysis.active_analysis()
+    assert (view.low_min.value(), view.low_max.value()) == (4, 81)

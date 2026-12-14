@@ -20,10 +20,11 @@ uv run --no-sync python scripts/build_desktop.py
 
 The build compiles and bundles the Rust shared library for the target OS. Source
 installs can use the Python implementations without a compiled library.
-Linux uses Qt 6.11.2 or newer. macOS uses SwiftUI and AppKit with a separate
-Python worker for shared analysis and rendering. Normal Mac builds and updates
-do not download PySide6, shiboken6 or pyqtgraph. Only cross-platform Qt GUI tests
-on Mac need the optional `--extra qt-tests` dependencies.
+All platforms use Qt 6.11.2 or newer. On macOS, SwiftUI and AppKit handle
+interaction. The bundled Python worker uses the same PyQtGraph plots as
+Windows and renders them offscreen. Normal builds include PySide6, shiboken6
+and pyqtgraph. Graph Editor and figure export share Matplotlib on both systems.
+If an older version rejects updates containing Qt, install from the new DMG manually.
 
 The build verifies the upstream sources and gathers license notices. The Mac
 build checks the mounted DMG for Qt components and renders both workspaces
@@ -66,6 +67,12 @@ workspaces keep the source list on the left, the figure or data table in the
 center, and editing controls in the Inspector. Filter the source list using its
 search field. Drag the pane boundaries to resize them. Use the toolbar or
 the View menu to show and hide the sidebar and Inspector.
+
+On an analysis plot, left-drag to pan, right-drag to zoom into a rectangle, or use the wheel
+or a pinch gesture. Right-click to enter **Axis limits** or choose **View All** to reset.
+Use **Dataset style** to edit the selected curve’s line, markers and legend text.
+Residuals with the same horizontal coordinate appear below the main plot and zoom with it.
+In XRD Peak Fitting, **Fit log** reports Rwp and changes for each Le Bail cycle.
 
 Import synthetic or measured XRD, MPMS and PPMS data in Materials Analysis.
 Use the toolbar to save an MDSS session, export the figure, or transfer the
@@ -112,6 +119,17 @@ analysis routines and figure exports. Apple Silicon with macOS 15 or later is
 the build target. The zoom controls use Liquid Glass from macOS 26 onward.
 
 ### Comparing datasets and refining XRD series on Mac
+
+On Mac, Control-click a dataset to duplicate it, remove it, or edit its name and tags.
+Open **Data and Branches…** in the Inspector to inspect raw and processed values.
+For MPMS and PPMS branches, row numbers refer to the full measurement, start at zero and include both endpoints.
+Choose a signal and click **Preview** before **Apply branches**. Applying an automatic split replaces existing branches.
+Refit branches after changing their range or mode. In Custom Plot, choose **Edit columns** to duplicate or delete columns.
+Click **Save edits** before moving to another page. The original measurement values remain available.
+
+For XRD, click **Estimate arPLS Background** to preview the curve, then enable **Subtract background**.
+For a simulated CIF phase, adjust particle size, isotropic strain and preferred orientation.
+Check the active session before applying wavelength or normalization to all patterns.
 
 In Materials Analysis, use the menu beside XRD, MPMS and PPMS to show or hide
 all datasets in the current measurement view or apply a color palette. Control-click

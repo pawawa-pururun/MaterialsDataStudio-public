@@ -1,11 +1,10 @@
 """Local stdio adapter for the native Mac workspace.
 
-Shared workflows own analysis, documents and rendering without a UI toolkit.
+Shared workflows own analysis, documents and offscreen rendering.
 """
 
 from __future__ import annotations
 
-import base64
 import json
 import math
 import os
@@ -13,7 +12,6 @@ import re
 import sys
 import tempfile
 from dataclasses import replace
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -32,21 +30,34 @@ from materials_data_studio.core.recovery import (
 from materials_data_studio.core.session import load_session, save_session
 from materials_data_studio.core.settings import create_settings
 from materials_data_studio.core.startup_routing import LAST_SETTING, WORKSPACES, workspace_for
-from materials_data_studio.macos_analysis import CustomPlot, Diffraction, Heat, Magnetization
+from materials_data_studio.macos_analysis import (
+    Diffraction,
+    Heat,
+    Magnetization,
+    Transport,
+)
 from materials_data_studio.macos_analysis_controls import (
     REPORT_ERRORS,
     describe,
+    fit_fields,
     option,
     sections,
     set_field,
+    set_fit_range,
     set_option,
+    set_style,
+    style_fields,
 )
 from materials_data_studio.macos_cif_workspace import CifWorkspace
-from materials_data_studio.macos_fields import Task
+from materials_data_studio.macos_fields import Task, run_task
 from materials_data_studio.macos_fit_workspace import FitWorkspace
 from materials_data_studio.macos_graph_format import NativeProperties
 from materials_data_studio.macos_graph_io import GraphTextImport, export_graph
 from materials_data_studio.macos_phase_workspace import PhaseWorkspace
+from materials_data_studio.macos_plot import (
+    InteractivePlot,
+    render_preview,
+)
 from materials_data_studio.macos_preferences import (
     read_preferences,
     reset_preferences,
@@ -57,15 +68,13 @@ from materials_data_studio.macos_session import AnalysisSession
 from materials_data_studio.macos_utilities import run_utility
 from materials_data_studio.macos_workbench import Workbench
 from materials_data_studio.macos_workspace_updates import WorkspaceUpdates
-from materials_data_studio.modules.xrd.peak_fitting.export import build_fit_figure
 from materials_data_studio.modules.xrd.peak_fitting.models import PeakFitResult
 from materials_data_studio.plotting.appearance import (
     active_plot_appearance,
     load_plot_appearance,
     set_active_plot_appearance,
 )
-from materials_data_studio.plotting.figure_export import analysis_view_range
-from materials_data_studio.plotting.matplotlib_backend import build_figure, export_figure
+from materials_data_studio.plotting.matplotlib_backend import export_figure
 from materials_data_studio.plotting.palettes import PALETTE_STOPS, apply_palette
 from materials_data_studio.plotting.plot_spec import PlotSpec
 from materials_data_studio.tools.command_engine import CommandEngine, execute_document_command
@@ -81,31 +90,10 @@ from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
 PREVIOUS_NATIVE_DOCUMENT = "workspaces/macos_previous_document"
 
 
-def render_preview(figure: Figure) -> str:
-    buffer = BytesIO()
-    figure.savefig(buffer, format="png", dpi=figure.dpi)
-    return base64.b64encode(buffer.getvalue()).decode("ascii")
-
-
-def analysis_preview(figure: Figure) -> dict[str, Any]:
-    """Return the visible plot and its normalized axes for native cursor readout."""
-    image = render_preview(figure)
-    axes = []
-    for axis in figure.axes:
-        if axis.get_xscale() == axis.get_yscale() == "linear":
-            axes.append([*axis.get_position().bounds, *axis.get_xlim(), *axis.get_ylim()])
-    legends = [*figure.legends, *(axis.get_legend() for axis in figure.axes)]
-    visible = [legend for legend in legends if legend is not None and legend.get_visible()]
-    alternate = None
-    if visible:
-        for legend in visible:
-            legend.set_visible(False)
-        alternate = render_preview(figure)
-    return {"preview": image, "plotInfo": {"axes": axes, "withoutLegend": alternate}}
-
-
 class Workspace:
     def __init__(self) -> None:
+        self.plots: dict[str, InteractivePlot] = {}
+        self.reset_view: str | None = None
         self.analysis: AnalysisSession | None = None
         self.editor: GraphController | None = None
         self.selection = ""
@@ -170,7 +158,6 @@ class Workspace:
             self.start_graph()
 
     def phase_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
-        from matplotlib.backends.backend_agg import FigureCanvasAgg
 
         assert self.analysis is not None
         if action == "open":
@@ -189,6 +176,9 @@ class Workspace:
             return self.snapshot()
         if action != "open":
             self.phase.act(action, request)
+        if self.phase.window._theme != self.analysis_plot_theme:
+            self.phase.window._theme = self.analysis_plot_theme
+            self.phase.window.queue_preview()
         phase = self.phase.snapshot()
         if self.phase.pending_checkpoint and not phase["busy"]:
             self.phase.save()
@@ -199,14 +189,10 @@ class Workspace:
         if spec is not self.phase_plot:
             self.phase_plot = spec
             if spec and spec.curves:
-                figure = build_figure(spec)
-                figure.set_dpi(145)
-                FigureCanvasAgg(figure)
-                phase.update(analysis_preview(figure))
+                phase.update(self.register_plot("phase", spec))
         return {**self.snapshot(include_preview=False), "phase": phase}
 
     def fit_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
-        from matplotlib.backends.backend_agg import FigureCanvasAgg
 
         assert self.analysis is not None
         if action == "open":
@@ -266,14 +252,13 @@ class Workspace:
             self.fit.pending_checkpoint = False
         window = self.fit.window
         plot = window._result or window.main_plot
+        if "fit" in self.plots and self.plots["fit"].theme != self.analysis_plot_theme:
+            self.fit_plot = None
         fit["previewUnchanged"] = plot is self.fit_plot
         if plot is not self.fit_plot:
             self.fit_plot = plot
-            if isinstance(plot, PeakFitResult) or (plot is not None and plot.curves):
-                figure = build_fit_figure(plot) if isinstance(plot, PeakFitResult) else build_figure(plot)
-                figure.set_dpi(145)
-                FigureCanvasAgg(figure)
-                fit.update(analysis_preview(figure))
+            if window.main_plot is not None and window.main_plot.curves and window.residual_plot is not None:
+                fit.update(self.register_plot("fit", window.main_plot, window.residual_plot, fit=window))
         return {**self.snapshot(include_preview=False), "fit": fit}
 
     def start_analysis(self, path: Path | None = None) -> None:
@@ -423,11 +408,6 @@ class Workspace:
         else:
             raise ValueError("Unknown CIF structure action.")
 
-    def analysis_range(self, spec: PlotSpec) -> list[list[float]]:
-        assert self.analysis is not None
-        panel = self.analysis.active_analysis()
-        return analysis_view_range(spec, custom_plot=isinstance(panel, CustomPlot), heat_capacity=isinstance(panel, Heat))
-
     def analysis_plot(self) -> PlotSpec | None:
         assert self.analysis is not None
         active = self.analysis.active_analysis()
@@ -437,14 +417,10 @@ class Workspace:
 
     @staticmethod
     def residual_plot(active: Any) -> PlotSpec | None:
-        if isinstance(active, Magnetization) and (active.tabs.currentIndex() or active.mt_mode.currentData() != "chi_inverse"):
+        if isinstance(active, Magnetization) and (active.tabs.currentIndex() or active.mt_mode.currentData() == "chi_t"):
             return None
         if not active.residual or not active.residual.curves:
             return None
-        main = active.current_spec
-        if main and main.curves and main.x_label == active.residual.x_label and not main.x_log_scale:
-            limits = analysis_view_range(main, heat_capacity=isinstance(active, Heat))[0]
-            active.residual.x_range = (limits[0], limits[1])
         return active.residual
 
     def analysis_fields(self) -> dict[str, Any]:
@@ -491,10 +467,19 @@ class Workspace:
                     dataset.visible = request["visible"] is True
             elif action == "palette":
                 apply_palette(datasets, PALETTE_STOPS[request["name"]])
+                active = window.active_analysis()
+                if isinstance(active, Transport):
+                    for item in datasets:
+                        bridge = item.metadata.get("measurement_branch", {}).get("bridge")
+                        if bridge:
+                            active._bridge_setting(item, bridge)["style"] = item.plot_style.to_dict()
             else:
                 direction = request["direction"]
                 if direction not in (-1, 1):
                     raise ValueError("Invalid move direction.")
+                if isinstance(window.active_analysis(), Diffraction):
+                    parent = next(d.metadata.get("phase_parent") for d in datasets if d.dataset_id == request["id"])
+                    datasets = [d for d in datasets if d.metadata.get("phase_parent") == parent]
                 if not window.state.move_in_subset([d.dataset_id for d in datasets], request["id"], direction):
                     return
             window.state.modified = True
@@ -504,23 +489,91 @@ class Workspace:
             dataset.visible = request["visible"] is True
             window.state.modified = True
             window.refresh_analysis_modules()
+        elif action == "dataset_edit":
+            from materials_data_studio.core.measurement_branches import (
+                duplicate_measurements,
+                remove_measurements,
+                rename_measurement,
+                root_dataset,
+            )
+
+            active = window.active_analysis()
+            dataset = next(d for d in active.dataset_list.datasets() if d.dataset_id == request["id"])
+            root = root_dataset(window.state, dataset)
+            operation = request["operation"]
+            if isinstance(active, Diffraction) and operation in {"duplicate", "remove"}:
+                from materials_data_studio.modules.xrd.phase_overlays import (
+                    duplicate_patterns,
+                    remove_patterns,
+                )
+
+                selected = [dataset, *(d for d in active.dataset_list.datasets()
+                                       if d.metadata.get("phase_parent") == dataset.dataset_id)]
+                if operation == "duplicate":
+                    duplicate_patterns(window.state, selected)
+                else:
+                    remove_patterns(window.state, selected)
+            elif operation == "duplicate":
+                if root is dataset:
+                    window.state.add_dataset(dataset.duplicate())
+                else:
+                    duplicate_measurements(window.state, [dataset])
+            elif operation == "remove":
+                if root is not dataset and len(root.metadata["branch_definitions"]) == 1:
+                    dataset = root
+                remove_measurements(window.state, [dataset])
+            elif operation == "properties":
+                rename_measurement(window.state, dataset, request["name"])
+                dataset.metadata["tags"] = [tag.strip() for tag in request["tags"].split(",") if tag.strip()]
+            else:
+                raise ValueError("Unsupported dataset operation.")
+            active.refresh()
+            self.analysis_view = "main"
         elif action == "dataset":
             workspace = window.active_analysis()
             workspace.dataset_list.select(request["id"])
             workspace.refresh()
             self.analysis_view = "main"
             return
+        elif action == "xrd_all":
+            widget = window.active_analysis()
+            if not isinstance(widget, Diffraction) or not widget.dataset_list.current_dataset():
+                raise ValueError("Select an XRD pattern.")
+            if request["id"] == "normalization":
+                widget._apply_normalization_to_all()
+            elif request["id"] == "wavelength":
+                widget._apply_wavelength_to_all()
+            else:
+                raise ValueError("Unsupported bulk change.")
         elif action == "xrd_option":
             if window.state.active_module != ModuleType.XRD:
                 raise ValueError("Switch to XRD to edit a diffraction setting.")
             widget = window.active_widget()
             name = request["id"]
-            supported = {"legend_enabled", "display_axis", "log_y_axis", "normalization", "stacking",
-                         "stacking_offset", "scale", "offset", "wavelength"}
-            if name not in supported:
+            if name not in {field["id"] for field in self.xrd_options()}:
                 raise ValueError("Unknown diffraction setting.")
+            if name == "phase_label_color" and not re.fullmatch("#[a-fA-F0-9]{6}", request["value"]):
+                raise ValueError("Use #RRGGBB.")
             set_field(widget, name, request["value"])
-        elif action in {"recipe", "background", "clear_background"}:
+            dataset = widget.dataset_list.current_dataset()
+            if name.startswith("phase_label_") and dataset:
+                task = widget._resolve_labels(dataset, run_task, self.set_analysis_feedback)
+                if task:
+                    self.analysis_job = task
+                    task.finished.connect(self.finish_analysis_job)
+        elif action in {"estimate_background", "clear_background"}:
+            widget = window.active_analysis()
+            dataset = widget.dataset_list.current_dataset()
+            if not isinstance(widget, Diffraction) or not dataset or dataset.dataset_id != request["id"] or not widget.experimental():
+                raise ValueError("Select an experimental XRD pattern.")
+            self.analysis_feedback = ""
+            if action == "estimate_background":
+                self.analysis_job = widget.estimate_background(dataset, self.set_analysis_feedback)
+                self.analysis_job.finished.connect(self.finish_analysis_job)
+                return
+            widget._remove_background(dataset)
+            widget.background_enabled.setChecked(False)
+        elif action in {"recipe", "background"}:
             from materials_data_studio.core.analysis_workflows import read_recipe, run_recipe
 
             dataset = next(d for d in window.state.datasets if d.dataset_id == request["id"])
@@ -528,6 +581,15 @@ class Workspace:
                 "format": "mds-analysis-recipe", "version": 1, "module": dataset.module_type.value,
                 "name": "XRD Background", "steps": [{"operation": action}],
             }
+            if action == "background":
+                widget = window.active_analysis()
+                if not isinstance(widget, Diffraction):
+                    raise ValueError("Select XRD first.")
+                recipe["steps"][0]["parameters"] = {
+                    "smoothness": widget.arpls_smoothness.value(),
+                    "convergence_ratio": widget.arpls_ratio.value(),
+                    "max_iterations": widget.arpls_iterations.value(),
+                }
             result = run_recipe(dataset, recipe)
             window.accept_recipe(dataset, result)
         else:
@@ -557,6 +619,14 @@ class Workspace:
                 task.finished.connect(self.finish_analysis_job)
             else:
                 window.checkpoint()
+        elif action == "analysis_style":
+            set_style(widget, request)
+            window.checkpoint()
+        elif action == "analysis_range":
+            if self.analysis_view != "main" or self.plots["main"].token != request["token"]:
+                raise ValueError("The active plot has changed.")
+            set_fit_range(widget, request["bounds"])
+            window.checkpoint()
         elif action == "analysis_setting":
             set_option(widget, request["id"], request["value"])
             window.checkpoint()
@@ -581,13 +651,38 @@ class Workspace:
             return []
         widget = self.analysis.active_widget()
         result = []
+        dataset = widget.dataset_list.current_dataset()
+        meta = dataset.metadata if dataset else {}
         for name, label in (
             ("display_axis", "Display axis"), ("log_y_axis", "Logarithmic intensity"),
             ("legend_enabled", "Show Legend"), ("stacking", "Stacking"), ("stacking_offset", "Stack offset"),
             ("normalization", "Normalization"), ("scale", "Scale"),
-            ("offset", "Offset"), ("wavelength", "Wavelength (Å)"),
+            ("offset", "Offset"), ("wavelength_preset", "Radiation"), ("wavelength", "Wavelength (Å)"),
+            ("arpls_smoothness", "Background smoothness"), ("arpls_ratio", "Convergence ratio"),
+            ("arpls_iterations", "Maximum iterations"),
+            ("background_enabled", "Subtract background"),
+            ("particle_size", "Particle size (nm)"), ("isotropic_strain", "Isotropic strain (%)"),
+            ("orientation_enabled", "Preferred orientation"), ("orientation_geometry", "Geometry"),
+            ("orientation_h", "h"), ("orientation_k", "k"), ("orientation_l", "l"),
+            ("orientation_alignment", "Alignment"),
+            ("phase_lift", "Above peak (%)"), ("phase_tick_offset", "Below pattern (%)"),
+            ("phase_label_enabled", "Reflection labels"), ("phase_label_formula", "Show formula"),
+            ("phase_label_all", "Label all peaks"), ("phase_label_font", "Label font"),
+            ("phase_label_color", "Label color"), ("phase_label_size", "Label size"),
+            ("phase_label_angle", "Label angle"),
+            ("difa", "TOF DIFA"), ("difc", "TOF DIFC"), ("tzero", "TOF TZERO"),
         ):
-            if name in {"scale", "offset", "normalization", "wavelength"} and widget.dataset_list.current_dataset() is None:
+            if name.startswith("arpls_") and not widget.experimental():
+                continue
+            if name == "background_enabled" and (not dataset or "background" not in dataset.processed_data):
+                continue
+            if (name.startswith("orientation_") or name in {"particle_size", "isotropic_strain"}) and (
+                not meta.get("is_simulated_phase") or not meta.get("edited_cif") or meta.get("is_reference_pattern")
+            ):
+                continue
+            if name.startswith("phase_") and meta.get("phase_annotation") != ("ticks" if name == "phase_tick_offset" else "matched"):
+                continue
+            if name in {"scale", "offset", "normalization", "wavelength", "wavelength_preset"} and widget.dataset_list.current_dataset() is None:
                 continue
             if field := option(widget, name, label):
                 result.append(field)
@@ -718,7 +813,7 @@ class Workspace:
         if spec is not self.workbench_preview:
             self.workbench_preview = spec
             if spec is not None:
-                workbench["preview"] = render_preview(build_figure(spec))
+                workbench.update(self.register_plot("workbench", spec))
         return {**self.snapshot(include_preview=False), "workbench": workbench}
 
     def graph_template(self, request: dict[str, Any]) -> None:
@@ -957,8 +1052,11 @@ class Workspace:
             transparent = bool(options.get("transparent", spec.transparent)) and suffix not in {".jpg", ".jpeg"}
             if not (2.0 <= width <= 100.0 and 2.0 <= height <= 100.0 and 50 <= dpi <= 2400):
                 raise ValueError("Choose dimensions from 2 to 100 cm and a resolution from 50 to 2400 DPI.")
-            figure = figure_export_spec(spec, width, height, dpi, transparent,
-                                        view_range=self.analysis_range(spec))
+            view = None
+            if plot := self.plots.get("main"):
+                limits = plot.limits()[0]
+                view = [limits[:2], limits[2:]]
+            figure = figure_export_spec(spec, width, height, dpi, transparent, view_range=view)
             export_figure(path, figure, appearance=active_plot_appearance(), theme=self.analysis_plot_theme)
 
     def send_to_igor(self) -> None:
@@ -990,19 +1088,57 @@ class Workspace:
         except IgorLaunchError as error:
             raise ValueError(f"{error}\n\nThe generated experiment was retained at:\n{error.experiment_path}") from error
 
-    def preview(self) -> str | None:
+    def register_plot(self, name: str, spec: PlotSpec, residual: PlotSpec | None = None, *,
+                      fit=None, annotate=None) -> dict[str, Any]:
+        plot = InteractivePlot(spec, self.analysis_plot_theme, residual, fit=fit, analysis=name == "main",
+                               annotate=annotate)
+        if name == "fit" and fit is not None:
+            plot.hover = bool(fit._preview_groups)
+        elif name == "main" and self.analysis is not None:
+            panel = self.analysis.active_analysis()
+            if isinstance(panel, Diffraction):
+                dataset = panel.dataset_list.current_dataset()
+                plot.hover = bool(dataset and dataset.metadata.get("is_simulated_phase"))
+        previous = self.plots.get(name) if name != self.reset_view else None
+        if (previous is not None and previous.logs == plot.logs and previous.labels == plot.labels
+                and name in {"main", "phase", "fit"}):
+            settings = previous.settings_for(plot)
+            if settings is not None:
+                try:
+                    result = plot.redraw(settings)
+                except ValueError:
+                    result = plot.snapshot()
+                self.plots[name] = plot
+                return result
+        result = plot.snapshot()
+        self.plots[name] = plot
+        return result
+
+    def preview(self) -> dict[str, Any]:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
 
         if self.kind == "analysis":
-            from materials_data_studio.plotting.figure_export import figure_export_spec
-
             spec = self.analysis_plot()
             if spec is None or not spec.curves:
-                return None
-            visible = figure_export_spec(spec, spec.figure_width_cm, spec.figure_height_cm, 145, False,
-                                         view_range=self.analysis_range(spec))
-            figure = build_figure(visible, appearance=active_plot_appearance(), theme=self.analysis_plot_theme)
-            FigureCanvasAgg(figure)
+                return {"preview": None}
+            assert self.analysis is not None
+            residual = self.residual_plot(self.analysis.active_analysis())
+            if residual is spec or (residual is not None and residual.x_label != spec.x_label):
+                residual = None
+            panel = self.analysis.active_analysis()
+
+            def annotate(main, lower=None):
+                from materials_data_studio.plotting.analysis_overlays import (
+                    mark_branch_split,
+                    mark_entropy_range,
+                )
+
+                if isinstance(panel, Magnetization) and not panel.tabs.currentIndex() and spec is not panel.residual:
+                    mark_branch_split(panel, main)
+                if isinstance(panel, Heat) and (lower is not None or spec is panel.residual):
+                    mark_entropy_range(panel, lower if lower is not None else main)
+
+            return self.register_plot("main", spec, residual, annotate=annotate)
         elif self.kind == "graph" and self.selection:
             assert self.editor is not None
             document = self.editor.document
@@ -1013,8 +1149,8 @@ class Workspace:
             FigureCanvasAgg(figure)
             IgorMatplotlibRenderer().render(figure, document, self.selection)
         else:
-            return None
-        return render_preview(figure)
+            return {"preview": None}
+        return {"preview": render_preview(figure)}
 
     def snapshot(self, *, include_preview: bool = True) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -1030,8 +1166,15 @@ class Workspace:
             "appearance": self.theme,
             "density": self.density,
             "previewUnchanged": not include_preview,
-            "preview": self.preview() if include_preview and not (self.kind == "graph" and self.table_name) else None,
+            "preview": None,
         }
+        for name in ("phase", "fit", "sequence", "workbench"):
+            if getattr(self, name) is None:
+                self.plots.pop(name, None)
+        if include_preview and not (self.kind == "graph" and self.table_name):
+            result.update(self.preview())
+            if "plotInfo" not in result:
+                self.plots.pop("main", None)
         if self.kind == "analysis":
             assert self.analysis is not None
             window = self.analysis
@@ -1042,18 +1185,34 @@ class Workspace:
             visible_datasets = navigator.datasets() if navigator is not None else state.datasets
             selected_dataset = navigator.current_dataset() if navigator is not None else None
             residual = self.residual_plot(active)
+            if isinstance(active, Diffraction):
+                children: dict[str, list] = {}
+                for item in visible_datasets:
+                    if parent := item.metadata.get("phase_parent"):
+                        children.setdefault(parent, []).append(item)
+                ids = {item.dataset_id for item in visible_datasets}
+                visible_datasets = [entry for item in visible_datasets if item.metadata.get("phase_parent") not in ids
+                                    for entry in (item, *children.get(item.dataset_id, []))]
             result.update(
                 path=str(state.path) if state.path else None,
                 module=state.active_module.value, dirty=state.modified,
                 canUndo=window.history.canUndo(), canRedo=window.history.canRedo(),
                 palettes=list(PALETTE_STOPS), tabs=self.analysis_fields(), options=self.xrd_options(),
+                styleFields=style_fields(selected_dataset) if selected_dataset else [],
                 analysisControls=describe(active), analysisJobBusy=self.analysis_job is not None,
-                analysisFeedback=self.analysis_feedback,
+                analysisFeedback="\n".join(dict.fromkeys(filter(None, (
+                    self.analysis_feedback, active.compatibility_warning.text() if isinstance(active, Diffraction) else "",
+                    *(selected_dataset.warnings if selected_dataset else []),
+                    *(f"{item.display_name}: {item.plot_warning}" for item in visible_datasets
+                      if item.visible and item.plot_warning))))),
+                canSetRange=self.analysis_view == "main" and fit_fields(active) is not None,
                 analysisSelected=selected_dataset.dataset_id if selected_dataset else None,
                 analysisView="residual" if residual is not None and self.analysis_view == "residual" else "main",
                 hasResidual=residual is not None,
                 items=[{"id": d.dataset_id, "name": d.display_name, "visible": d.visible,
                         "canEditStructure": bool(d.metadata.get("is_simulated_phase") and d.metadata.get("edited_cif")),
+                        "parent": d.metadata.get("phase_parent"),
+                        "tags": ", ".join(d.metadata.get("tags", [])),
                         "detail": str(d.metadata.get("sample_name", ""))}
                        for d in visible_datasets if d.module_type == state.active_module
                        and not d.metadata.get("measurement_container")],
@@ -1109,6 +1268,42 @@ class Workspace:
 
     def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request["command"]
+        if action in {"plot_redraw", "plot_cursor"}:
+            for plot in self.plots.values():
+                if plot.token == request["token"]:
+                    if action == "plot_cursor":
+                        cursor = plot.cursor(request)
+                        if plot is self.plots.get("main") and self.analysis is not None:
+                            panel = self.analysis.active_analysis()
+                            if isinstance(panel, Diffraction):
+                                label, guides = panel._cursor_readout(request["x"], request.get("radiation") is True)
+                                cursor.update(label=label, guides=[v for _, v in guides])
+                        if plot.hover and request["axis"] == 0:
+                            x, tolerance = request["x"], request["tolerance"]
+                            if plot is self.plots.get("fit") and self.fit is not None:
+                                peak = self.fit.window._reflection_at(x, 3 * tolerance)
+                                if peak is not None:
+                                    cursor["hover"] = peak[1]
+                            elif self.analysis is not None and tolerance > 0:
+                                panel = self.analysis.active_analysis()
+                                dataset = panel.dataset_list.current_dataset()
+                                if isinstance(panel, Diffraction) and dataset is not None:
+                                    hit = panel._cif_peak_at(dataset, x)
+                                    sx, sy = plot.widgets[0].getViewBox().viewPixelSize()
+                                    if hit and sy and math.hypot(hit[0] - x, (hit[1] - request["y"]) * sx / sy) <= 4 * tolerance:
+                                        cursor["hover"] = hit[2]
+                        payload = {"cursor": cursor}
+                    else:
+                        payload = plot.redraw(request)
+                    return {"kind": "plot", "recents": [], "hasAnalysis": False, "hasGraph": False,
+                            "hasUnsaved": False, "previewUnchanged": False, **payload}
+            raise ValueError("The plot has changed.")
+        # Keep the displayed plot usable when a new import or selection fails.
+        self.reset_view = None
+        if action in {"analysis", "open", "module", "tab", "dataset", "analysis_view", "import", "undo", "redo"}:
+            self.reset_view = "main"
+        if action in {"phase_dataset", "peak_fit_choose"} and request.get("key", "dataset") == "dataset":
+            self.reset_view = "fit" if action.startswith("peak_fit") else "phase"
         system_theme = request.get("systemTheme")
         if system_theme in ("light", "dark"):
             self.system_theme = system_theme
@@ -1127,7 +1322,16 @@ class Workspace:
             raise ValueError("Wait for the analysis or stop it before editing the workspace.")
         if self.graph_import is not None and not action.startswith("graph_import_"):
             raise ValueError("Finish or cancel the active wave import first.")
-        if action in {"analysis_setting", "analysis_run", "analysis_poll", "analysis_stop"} and self.kind == "analysis":
+        if action == "measurement" and self.kind == "analysis":
+            from materials_data_studio.macos_measurements import measurement
+
+            data = measurement(self.analysis, request, self.analysis_plot_theme)
+            changed = request.get("operation") in {"apply", "duplicate", "edit", "delete"}
+            result = self.snapshot(include_preview=changed)
+            if data:
+                result["measurement"] = data
+            return result
+        if action in {"analysis_setting", "analysis_style", "analysis_range", "analysis_run", "analysis_poll", "analysis_stop"} and self.kind == "analysis":
             return self.analysis_control_action(action, request)
         if action.startswith("utility_"):
             return {**self.snapshot(include_preview=False), "utility": run_utility(action, request)}
@@ -1174,18 +1378,24 @@ class Workspace:
                 self.sequence = None
                 return self.snapshot()
             if action == "sequence_preview" and self.sequence is not None:
-                from matplotlib.backends.backend_agg import FigureCanvasAgg
 
                 from materials_data_studio.modules.xrd.sequential import read_fit
 
                 result = read_fit(self.sequence.sequence.results.get(request["id"]))
                 if result is None:
                     raise ValueError("No fit available.")
-                figure = build_fit_figure(result)
-                figure.set_dpi(120)
-                FigureCanvasAgg(figure)
+                from functools import partial
+
+                from materials_data_studio.modules.xrd.sequential_results import preview_curves
+                from materials_data_studio.plotting.analysis_overlays import mark_sequence
+
+                curves, residuals = preview_curves(result, str)
+                annotate = partial(mark_sequence, self.sequence, self.sequence.datasets.get(request["id"]),
+                                   show_residual=bool(residuals))
                 payload = self.sequence.snapshot()
-                payload.update(analysis_preview(figure))
+                payload.update(self.register_plot("sequence", PlotSpec("2θ (deg)", "Intensity", curves),
+                                                  PlotSpec("2θ (deg)", "Residual", residuals, legend_enabled=False),
+                                                  annotate=annotate))
                 return {**self.snapshot(include_preview=False), "sequence": payload}
             if action == "sequence_open" and self.sequence is None:
                 self.sequence = SequenceWorkspace(widget)
@@ -1233,7 +1443,7 @@ class Workspace:
             self.cif_action(action.removeprefix("cif_edit_"), request)
             if self.cif_structure is not None:
                 return self.snapshot(include_preview=False)
-        elif action in {"module", "tab", "analysis_view", "visibility", "visibility_all", "palette", "move_dataset", "recipe", "dataset", "xrd_option", "background", "clear_background"} and self.kind == "analysis":
+        elif action in {"module", "tab", "analysis_view", "visibility", "visibility_all", "palette", "move_dataset", "recipe", "dataset", "dataset_edit", "xrd_all", "xrd_option", "estimate_background", "background", "clear_background"} and self.kind == "analysis":
             self.analysis_action(action, request)
         elif action == "select" and self.kind == "graph" and self.editor is not None:
             self.editor.document.graph(request["value"])
@@ -1268,6 +1478,8 @@ class Workspace:
             self.save(Path(request["path"]))
         elif action == "export":
             self.export(Path(request["path"]), request.get("options", {}))
+            if self.kind == "analysis":
+                return self.snapshot(include_preview=False)
         elif action == "send_to_igor":
             self.send_to_igor()
             return self.snapshot(include_preview=False)

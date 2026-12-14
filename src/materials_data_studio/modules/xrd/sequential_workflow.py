@@ -22,6 +22,18 @@ from materials_data_studio.modules.xrd.sequential import (
 
 
 class SequentialWorkflow:
+    def _measured_range(self, dataset: Dataset | None) -> tuple[float, float] | None:
+        import numpy as np
+
+        if dataset is None:
+            return None
+        x = np.asarray(dataset.raw_data["x"], dtype=float)
+        finite = x[np.isfinite(x)]
+        if finite.size < 2:
+            return None
+        lower, upper = float(np.min(finite)), float(np.max(finite))
+        return (lower, upper) if lower < upper else None
+
     @property
     def datasets(self: Any) -> dict[str, Dataset]:
         return {ds.dataset_id: ds for ds in self.state.datasets if is_pattern(ds)}

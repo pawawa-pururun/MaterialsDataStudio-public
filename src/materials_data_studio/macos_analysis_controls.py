@@ -28,7 +28,7 @@ SECTIONS = {
         Section("Sample", {"sample_weight": "Sample weight (mg)", **SAMPLE},
                 (("_calculate_mass", "Calculate Molar Mass"), ("_apply_sample_information", "Apply Sample Information"))),
         Section("Display", {"legend_enabled": "Show Legend"}),
-        Section("M–T / Curie–Weiss", {"mt_mode": "Plot Mode", "fit_t_min": "Minimum T (K)", "fit_t_max": "Maximum T (K)",
+        Section("M–T / Curie–Weiss", {"mt_mode": "Plot Mode", "fit_branch": "Fit branch", "fit_t_min": "Minimum T (K)", "fit_t_max": "Maximum T (K)",
                                       "mu_eff": "Initial μ_eff", "chi0": "Initial χ₀", "fix_c": "Fix C", "fix_chi0": "Fix χ₀"},
                 (("_run_fit", "Run Curie–Weiss Fit"), ("_clear_fit", "Clear Fit")), ("fit_result",)),
         Section("M–H", {"field_unit": "Field unit", "magnetization_unit": "Vertical unit", "center_zero": "Center field around zero"}),
@@ -40,10 +40,12 @@ SECTIONS = {
                  ("_reset_header", "Reset to Header Values"))),
         Section("Plot", {"unit": "Heat-capacity unit", "log_y": "Logarithmic vertical axis", "legend": "Show Legend"}),
         Section("Low-Temperature Fit", {"low_min": "Minimum T (K)", "low_max": "Maximum T (K)",
+                                        "show_low_residual": "Show low-temperature residuals",
                                         "low_weighted": "Weight by uncertainty", "fix_low_gamma": "Fix γ at zero"},
                 (("_run_low_fit", "Run Low-Temperature Fit"), ("_clear_low_fit", "Clear Fit")), ("low_result",)),
         Section("Debye–Einstein Fit", {"de_min": "Minimum T (K)", "de_max": "Maximum T (K)",
                                      "excluded_ranges": "Excluded ranges", "einstein_terms": "Einstein terms",
+                                     "show_de_residual": "Show Debye–Einstein residuals",
                                      "de_weighted": "Weight by uncertainty", "constrain_atoms": "Constrain total atom count",
                                      "gamma": "γ", "theta_d": "Debye temperature (K)", "weight_d": "Debye weight",
                                      "theta_e1": "First Einstein temperature (K)", "weight_e1": "First Einstein weight",
@@ -108,12 +110,19 @@ def describe(widget: Any) -> list[dict[str, Any]]:
     for section in sections(widget):
         results = []
         for key in section.results:
-            results.extend(getattr(widget, key).rows)
+            results.extend(getattr(getattr(widget, key), "rows", []))
         view.append({"id": section.label, "options": [field for key, label in section.fields.items()
                          if (field := option(widget, key, label)) is not None],
                      "buttons": [{"id": key, "name": label} for key, label in section.buttons if has_dataset],
                      "results": [getattr(widget, key).toPlainText() for key in section.results
-                                 if getattr(widget, key).rows], "rows": results})
+                                 if getattr(widget, key).toPlainText()], "rows": results})
+    dataset = widget.dataset_list.current_dataset()
+    if dataset is not None and isinstance(widget, Heat):
+        view[0]["results"] = [f"{label}: {dataset.metadata[key]}" for label, key in (
+            ("Sample mass", "mass_source"), ("Molar mass", "molar_mass_source"), ("Atom count", "atoms_source")
+        ) if dataset.metadata.get(key)]
+    if dataset is not None and isinstance(widget, Transport):
+        view[0]["results"].insert(0, widget.bridge.currentText())
     return view
 
 
@@ -121,6 +130,7 @@ def set_option(widget: Any, name: str, value: Any) -> None:
     if not any(name in section.fields for section in sections(widget)):
         raise ValueError("This analysis setting is unavailable.")
     set_field(widget, name, value)
+    widget.save_branch(name)
 
 
 def set_field(widget: Any, name: str, value: Any) -> None:
@@ -139,3 +149,111 @@ def set_field(widget: Any, name: str, value: Any) -> None:
     else:
         raise ValueError("Enter a value within the supported range.")
     widget.changed(name)
+
+
+def fit_fields(widget: Any) -> tuple[str, str] | None:
+    """Choose the fit controlled by the current horizontal coordinate."""
+    if isinstance(widget, Magnetization) and widget.tabs.currentIndex() == 0:
+        return "fit_t_min", "fit_t_max"
+    if isinstance(widget, Heat):
+        return ("low_min", "low_max") if widget.plot_tabs.currentIndex() else ("de_min", "de_max")
+    if isinstance(widget, CustomPlot) or (isinstance(widget, Transport) and widget.plot_tabs.currentIndex() == 0):
+        return "fit_min", "fit_max"
+    return None
+
+
+def set_fit_range(widget: Any, bounds: list[float]) -> None:
+    import math
+
+    fields = fit_fields(widget)
+    if fields is None or len(bounds) != 2 or not all(math.isfinite(x) for x in bounds):
+        raise ValueError("Choose a valid fit interval.")
+    if isinstance(widget, Heat) and widget.plot_tabs.currentIndex() == 1:
+        bounds = [math.sqrt(max(0, x)) for x in bounds]
+    if isinstance(widget, Transport):
+        mode = widget.display_mode.currentData()
+        if mode in ("arrhenius", "vrh") and min(bounds) <= 0:
+            raise ValueError("Select a positive interval.")
+        if mode == "arrhenius":
+            scale = 1000 if widget.arrhenius_x.currentData() == "thousand" else 1
+            bounds = [scale / x for x in bounds]
+        if mode == "vrh":
+            bounds = [x ** -(int(widget.vrh_dimension.currentData()) + 1) for x in bounds]
+    low, high = sorted(bounds)
+    first, last = (getattr(widget, name) for name in fields)
+    if (not first.minimum() <= low <= first.maximum() or not last.minimum() <= high <= last.maximum()
+            or round(low, first.decimals()) >= round(high, last.decimals())):
+        raise ValueError("Choose a distinct lower and upper bound within the fit limits.")
+    first.setValue(low)
+    last.setValue(high)
+    widget.save_branch(fields[0])
+    widget.refresh_plot()
+
+
+_STYLE_CHOICES = {
+    "line_style": ["-", "--", ":", "-.", "none"],
+    "marker": ["none", "o", "s", "^", "v", "d", "x", "+", "|", "dagger"],
+}
+_STYLE_LIMITS = {"line_width": (0, 20), "marker_size": (0, 50), "marker_edge_width": (.1, 10)}
+_STYLE_LABELS = {
+    "legend_text": "Legend text", "color": "Line color", "line_style": "Line style",
+    "line_width": "Line width", "marker": "Marker", "marker_size": "Marker size",
+    "marker_edge_width": "Marker edge width", "marker_edge_color": "Marker edge color",
+    "marker_fill_color": "Marker fill color",
+}
+
+
+def style_fields(dataset) -> list[dict[str, Any]]:
+    fields = []
+    for name, label in _STYLE_LABELS.items():
+        value = getattr(dataset.plot_style, name)
+        field: dict[str, Any] = {"id": name, "label": label}
+        if name in _STYLE_CHOICES:
+            choices = _STYLE_CHOICES[name]
+            field.update(choices=choices, index=choices.index(value) if value in choices else -1)
+        elif name in _STYLE_LIMITS:
+            low, high = _STYLE_LIMITS[name]
+            field.update(number=value, minimum=low, maximum=high)
+        else:
+            field.update(text=value or "")
+        fields.append(field)
+    return fields
+
+
+def set_style(widget, request):
+    from matplotlib.colors import is_color_like, to_hex
+
+    from materials_data_studio.plotting.styles import default_plot_style
+
+    dataset = widget.dataset_list.current_dataset()
+    if dataset is None or dataset.dataset_id != request["dataset"]:
+        raise ValueError("Select a dataset first.")
+    key = request["id"]
+    if key == "reset":
+        dataset.plot_style = default_plot_style(dataset.plot_order, dataset.display_name)
+    else:
+        value = request["value"]
+        if key in _STYLE_CHOICES and type(value) is int and 0 <= value < len(_STYLE_CHOICES[key]):
+            value = _STYLE_CHOICES[key][value]
+        elif key in _STYLE_LIMITS and type(value) in (float, int):
+            low, high = _STYLE_LIMITS[key]
+            if not low <= value <= high:
+                raise ValueError("Style value outside supported range.")
+        elif key in _STYLE_LABELS and key.endswith("color") and isinstance(value, str):
+            if key != "color" and value.strip().lower() in ("", "none"):
+                value = None
+            elif is_color_like(value) and value.lower() != "none":
+                value = to_hex(value, keep_alpha=len(value) == 9)
+            else:
+                raise ValueError("Use a color name or #RRGGBB.")
+        elif key != "legend_text" or not isinstance(value, str):
+            raise ValueError("Invalid plot style.")
+        if key == "color" and dataset.metadata.get("phase_annotation"):
+            if dataset.plot_style.marker_fill_color == dataset.plot_style.color:
+                dataset.plot_style.marker_fill_color = value
+            dataset.plot_style.marker_edge_color = value
+        setattr(dataset.plot_style, key, value)
+    if isinstance(widget, Transport):
+        bridge = dataset.metadata.get("measurement_branch", {}).get("bridge", widget.bridge.currentData())
+        widget._bridge_setting(dataset, bridge)["style"] = dataset.plot_style.to_dict()
+    widget.refresh_plot()

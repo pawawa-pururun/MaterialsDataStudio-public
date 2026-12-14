@@ -7,7 +7,6 @@ import logging
 from pathlib import Path
 
 import numpy as np
-import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -29,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.export import export_numeric
-from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle
+from materials_data_studio.core.measurement_branches import branch_controls
+from materials_data_studio.core.models import Dataset, ModuleType
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.core.source_io import import_source
 from materials_data_studio.core.units import (
@@ -42,9 +42,6 @@ from materials_data_studio.modules.mpms.curie_weiss import (
 )
 from materials_data_studio.modules.mpms.models import FitResult, SweepSegment
 from materials_data_studio.modules.mpms.mpms_workflow import MpmsWorkflow
-from materials_data_studio.modules.mpms.mt_analysis import (
-    split_branches,
-)
 from materials_data_studio.modules.mpms.parser import parse_mpms_dc
 from materials_data_studio.plotting.colors import color_code, qt_color
 from materials_data_studio.plotting.matplotlib_backend import (
@@ -52,7 +49,7 @@ from materials_data_studio.plotting.matplotlib_backend import (
     export_figure,
     resolve_figure_export_path,
 )
-from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
+from materials_data_studio.plotting.plot_spec import PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
@@ -141,7 +138,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         ]
         self.legend_enabled.toggled.connect(self._sync_legend_context_actions)
         from materials_data_studio.ui.branch_controls import BranchControls
-        self.branch_controls = BranchControls(self.state, {"fit_t_min": self.fit_t_min, "fit_t_max": self.fit_t_max, "mu_eff": self.mu_eff, "chi0": self.chi0, "fix_c": self.fix_c, "fix_chi0": self.fix_chi0})
+        self.branch_controls = BranchControls(self.state, branch_controls(self, "mpms"))
         self._build_layout()
         from materials_data_studio.ui.analysis_ranges import install_fit_range
         install_fit_range(self.mt_plot, self.fit_t_min, self.fit_t_max)
@@ -429,25 +426,9 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.manual_split.setValue(-1 if manual is None else int(manual))
         for control in controls:
             control.blockSignals(False)
-        fit_data = dataset.analysis_results.get("curie_weiss_fit")
-        self._show_curie_result(FitResult(**fit_data) if isinstance(fit_data, dict) else None)
+        self._restore_fit(dataset)
         self._load_segments(dataset)
         self._load_branch_style()
-        residual_curves = []
-        if isinstance(fit_data, dict):
-            result = FitResult(**fit_data)
-            temperature = np.asarray(dataset.raw_data["temperature_k"], dtype=float)
-            _, inverse = self._cached_susceptibility(dataset.raw_data["moment_emu"], dataset.raw_data["field_oe"],
-                sample_weight_mg=float(dataset.metadata["sample_weight_mg"]), molar_mass_g_mol=float(dataset.metadata["molar_mass_g_mol"]))
-            if not dataset.metadata.get("measurement_parent"):
-                position = 1 if result.branch == "FC" else 0
-                split = self._split_for(dataset)
-                temperature = np.asarray(split_branches(temperature, split)[position], dtype=float)
-                inverse = np.asarray(split_branches(inverse, split)[position], dtype=float)
-            mask = (temperature >= result.t_min) & (temperature <= result.t_max)
-            residual_curves = [CurveSpec(temperature[mask], inverse[mask] - curie_weiss_inverse(temperature[mask], result.c, result.theta, result.chi0), "Residual", PlotStyle(color="#475569", marker="o", line_style="none"))]
-        render_plot(self.residual_plot, PlotSpec("Temperature (K)", "Residual", residual_curves, legend_enabled=False))
-        set_residual_available(self.residual_plot, bool(residual_curves))
         self.refresh_plot()
 
     def _apply_manual_split(self, value: int) -> None:
@@ -560,19 +541,9 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         if self.tabs.currentIndex() == 0:
             self.current_spec = self._mt_spec()
             render_plot(self.mt_plot, self.current_spec)
-            dataset = self.dataset_list.current_dataset()
-            if dataset is not None and not any(dataset.metadata.get(key) for key in ("fit_model", "measurement_container", "measurement_parent")):
-                split = self._split_for(dataset)
-                temperature = dataset.raw_data["temperature_k"]
-                if len(temperature):
-                    self.mt_plot.addItem(
-                        pg.InfiniteLine(
-                            pos=float(temperature[split.active_index]),
-                            angle=90,
-                            pen=pg.mkPen("#94A3B8", style=Qt.PenStyle.DotLine),
-                            label="ZFC/FC split",
-                        )
-                    )
+            from materials_data_studio.plotting.analysis_overlays import mark_branch_split
+
+            mark_branch_split(self, self.mt_plot)
         else:
             self.current_spec = self._mh_spec()
             render_plot(self.mh_plot, self.current_spec)

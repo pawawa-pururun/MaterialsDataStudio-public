@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.export import export_numeric
+from materials_data_studio.core.measurement_branches import branch_controls
 from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.core.source_io import import_source
@@ -126,7 +127,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         self.residual_widget = create_plot_widget()
         self._build_controls()
         from materials_data_studio.ui.branch_controls import BranchControls
-        self.branch_controls = BranchControls(self.state, {"fit_min": self.fit_min, "fit_max": self.fit_max, "vrh_dimension": self.vrh_dimension, "fit_weighted": self.fit_weighted})
+        self.branch_controls = BranchControls(self.state, branch_controls(self, "resistivity"))
         self._build_layout()
         self._display_mode_changed()
         from materials_data_studio.ui.analysis_ranges import install_fit_range

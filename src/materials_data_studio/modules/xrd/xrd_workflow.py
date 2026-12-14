@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import logging
+import math
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,7 @@ from materials_data_studio.modules.xrd.parser import (
     XrdParseResult,
 )
 from materials_data_studio.modules.xrd.peak_fitting.models import PeakFitResult
+from materials_data_studio.modules.xrd.radiation import CU_ALPHA1, CU_ALPHA2, CU_BETA
 from materials_data_studio.modules.xrd.simulation import (
     SimulatedPattern,
     display_pattern_data,
@@ -42,6 +45,7 @@ from materials_data_studio.modules.xrd.simulation import (
 from materials_data_studio.modules.xrd.transforms import (
     convert_x_axis,
     normalization_factor,
+    tof_to_d,
 )
 from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.styles import default_plot_style
@@ -57,6 +61,121 @@ AXIS_LABELS = {
 
 
 class XrdWorkflow:
+    def _apply_normalization_to_all(self: Any) -> None:
+        mode = str(self.normalization.currentData())
+        datasets = [
+            dataset for dataset in self.state.datasets if dataset.module_type is ModuleType.XRD
+        ]
+        for dataset in datasets:
+            dataset.metadata["normalization"] = mode
+        if datasets:
+            self.state.modified = True
+            self.refresh_plot()
+
+    def _apply_wavelength_to_all(self: Any) -> None:
+        wavelength = self.wavelength.value()
+        datasets = [
+            dataset for dataset in self.state.datasets if dataset.module_type is ModuleType.XRD
+        ]
+        for dataset in datasets:
+            dataset.metadata["wavelength_a"] = wavelength
+            dataset.metadata["radiation"] = self.wavelength_preset.currentText()
+            if dataset.metadata.get("is_simulated_phase"):
+                self._recalculate_cif_dataset(dataset)
+        if datasets:
+            self.state.modified = True
+            self.refresh_plot()
+
+
+    def _apply_current_cif_profile(self: Any, dataset: Dataset) -> None:
+        positions = np.asarray(dataset.metadata.get("stick_two_theta_deg", []), dtype=float)
+        intensities = np.asarray(dataset.metadata.get("stick_intensity", []), dtype=float)
+        if len(positions) == 0 or len(positions) != len(intensities):
+            return
+        d_spacing_values = np.asarray(dataset.metadata.get("stick_d_spacing_a", []), dtype=float)
+        sticks = self._live_cif_previews.get(dataset.dataset_id) or SimulatedPattern(
+            positions,
+            intensities,
+            hkl_labels=list(dataset.metadata.get("stick_hkl_labels", [])),
+            d_spacing_a=(d_spacing_values if len(d_spacing_values) == len(positions) else None),
+        )
+        self._write_cif_profile(dataset, sticks)
+        self._refresh_live_plot_data()
+
+    def _write_cif_profile(self: Any, dataset: Dataset, sticks: SimulatedPattern) -> None:
+        pattern = apply_cif_profile(sticks, dataset.metadata, cell=self._profile_cell())
+        px, py = display_pattern_data(pattern, dataset.metadata.get("radiation", "Custom"))
+        dataset.processed_data["x"] = px
+        dataset.processed_data["intensity"] = py
+
+    def _store_background(self: Any, dataset: Dataset, background: np.ndarray, options: dict[str, Any]) -> None:
+        dataset.processed_data["background"] = background
+        dataset.metadata["background_method"] = "arpls"
+        dataset.metadata["arpls_smoothness"] = options["smoothness"]
+        dataset.metadata["arpls_convergence_ratio"] = options["convergence_ratio"]
+        dataset.metadata["arpls_max_iterations"] = options["max_iterations"]
+        dataset.metadata["background_enabled"] = False
+        dataset.metadata["background_preview"] = True
+        self.state.modified = True
+        self.refresh_plot()
+
+    def _toggle_background(self: Any, dataset: Dataset, enabled: bool) -> None:
+        dataset.metadata["background_enabled"] = enabled
+        dataset.metadata["background_preview"] = not enabled
+        from materials_data_studio.core.processing import record_operation
+        if enabled:
+            record_operation(dataset, "background", {"smoothness": dataset.metadata.get("arpls_smoothness", 1e5), "convergence_ratio": dataset.metadata.get("arpls_convergence_ratio", .01), "max_iterations": dataset.metadata.get("arpls_max_iterations", 50)})
+        self.state.modified = True
+        self.refresh_plot()
+
+    def _remove_background(self: Any, dataset: Dataset) -> None:
+        dataset.processed_data.pop("background", None)
+        from materials_data_studio.core.processing import record_operation
+        record_operation(dataset, "clear_background", {})
+        dataset.metadata["background_enabled"] = False
+        dataset.metadata["background_preview"] = False
+        self.state.modified = True
+        self.refresh_plot()
+
+    def _update_profile(self: Any, dataset: Dataset) -> None:
+        dataset.metadata.update(
+            particle_size_nm=self.particle_size.value(),
+            isotropic_strain_percent=self.isotropic_strain.value(),
+            preferred_orientation=self.orientation_enabled.isChecked(),
+            orientation_geometry=self.orientation_geometry.currentData(),
+            orientation_hkl=[field.value() for field in self.orientation_hkl],
+            orientation_alignment=self.orientation_alignment.value(),
+        )
+        self.state.modified = True
+        self._apply_current_cif_profile(dataset)
+
+    def _resolve_labels(self: Any, dataset: Dataset, run_task, on_error):
+        from threading import Event
+        needs_indices = not any(dataset.metadata.get("phase_indices", [])) or not dataset.metadata.get("phase_index_ordering")
+        if dataset.metadata.get("phase_label_enabled") and needs_indices and (not dataset.metadata.get("phase_indices_resolved") or not dataset.metadata.get("phase_index_ordering")) and dataset.metadata.get("label_reference") and dataset.dataset_id not in self._phase_label_jobs:
+            from materials_data_studio.core.logging_config import user_data_directory
+            from materials_data_studio.modules.xrd.phase_labels import resolve_indices
+            from materials_data_studio.modules.xrd.phase_search import PhaseSearchService
+            from materials_data_studio.modules.xrd.phase_store import PhaseStore
+            reference = dict(dataset.metadata["label_reference"])
+            positions = dataset.array("x").copy()
+            stop = Event()
+            self._phase_label_jobs.add(dataset.dataset_id)
+            def work():
+                service = PhaseSearchService(PhaseStore(user_data_directory() / "phase_search"))
+                return resolve_indices(reference, positions, service, stop)
+            def accept(labels):
+                if not any(item is dataset for item in self.state.datasets) or dataset.metadata.get("label_reference") != reference or not np.array_equal(dataset.array("x"), positions):
+                    return
+                dataset.metadata["phase_indices"] = labels
+                dataset.metadata["phase_index_ordering"] = 1
+                dataset.metadata["phase_indices_resolved"] = True
+                self.state.modified = True
+                self.refresh_plot()
+            task = run_task(self, "Read reflection indices", work, accept, state=self.state, cancelled=stop, on_error=on_error)
+            task.finished.connect(lambda: self._phase_label_jobs.discard(dataset.dataset_id))
+            return task
+
     def _finish_text_import(self: Any, path: Path, result: object, *, mapped: tuple[XrdParseResult, dict[str, Any]] | None = None) -> None:
         """Complete an XRD import on the GUI thread after background parsing."""
         imported = result if isinstance(result, ImportedSource) else None
@@ -218,6 +337,98 @@ class XrdWorkflow:
             pattern.occupancy_model, dataset.processed_data, dataset.metadata
         )
         self.refresh()
+
+    def _cif_peak_at(self: Any, dataset: Dataset, x: float) -> tuple[float, float, str] | None:
+        preview = self._live_cif_previews.get(dataset.dataset_id)
+        positions = np.asarray(
+            preview.two_theta_deg
+            if preview is not None
+            else dataset.metadata.get("stick_two_theta_deg", []),
+            dtype=float,
+        )
+        theta = np.deg2rad(positions / 2.0)
+        positions = (
+            positions
+            + float(dataset.metadata.get("simulation_zero_shift_deg", 0.0))
+            + float(dataset.metadata.get("simulation_displacement_coefficient_deg", 0.0))
+            * np.cos(theta)
+        )
+        d_spacing = np.asarray(
+            preview.d_spacing_a
+            if preview is not None and preview.d_spacing_a is not None
+            else dataset.metadata.get("stick_d_spacing_a", []),
+            dtype=float,
+        )
+        hkl_labels = (
+            preview.hkl_labels
+            if preview is not None
+            else dataset.metadata.get("stick_hkl_labels", [])
+        )
+        if (
+            not isinstance(hkl_labels, list)
+            or len(positions) == 0
+            or len(d_spacing) != len(positions)
+            or len(hkl_labels) != len(positions)
+        ):
+            return None
+        try:
+            display_positions = convert_x_axis(
+                positions,
+                AxisType.TWO_THETA,
+                AxisType(str(self.display_axis.currentData())),
+                wavelength_a=float(dataset.metadata.get("wavelength_a", 1.540598)),
+            )
+        except Exception:
+            return None
+        peak_index = int(np.argmin(np.abs(display_positions - x)))
+        peak_x = float(display_positions[peak_index])
+        curve = next(
+            (
+                candidate
+                for candidate in self.current_spec.curves
+                if candidate.label == dataset.display_name
+            ),
+            None,
+        )
+        if curve is None or len(curve.x) == 0:
+            return None
+        plotted_index = int(np.argmin(np.abs(curve.x - peak_x)))
+        peak_y = float(curve.y[plotted_index])
+        peak_y_view = (
+            float(np.log10(peak_y)) if self.log_y_axis.isChecked() and peak_y > 0 else peak_y
+        )
+        return peak_x, peak_y_view, f"{hkl_labels[peak_index]}\nd = {d_spacing[peak_index]:.7g} Å"
+
+    def _cursor_readout(self: Any, x: float, radiation: bool) -> tuple[str, list[tuple[str, float]]]:
+        axis = AxisType(str(self.display_axis.currentData()))
+        wavelength = CU_ALPHA1 if radiation and axis == AxisType.TWO_THETA else self.wavelength.value()
+        angle = math.nan
+        spacing = math.nan
+        if axis == AxisType.TWO_THETA:
+            angle = x
+            if 0 < angle <= 180:
+                spacing = wavelength / (2 * math.sin(math.radians(angle / 2)))
+        else:
+            if axis == AxisType.D_SPACING:
+                spacing = x
+            elif axis == AxisType.INV_D and x > 0:
+                spacing = 1 / x
+            elif axis == AxisType.TOF:
+                with suppress(InvalidAxisConversionError):
+                    spacing = float(tof_to_d(x, TofCalibration(
+                        self.difa.value(), self.difc.value(), self.tzero.value()
+                    )).item())
+            if spacing >= wavelength / 2:
+                angle = math.degrees(2 * math.asin(wavelength / (2 * spacing)))
+        guides = []
+        if radiation and axis == AxisType.TWO_THETA and math.isfinite(spacing):
+            for label, wave in (("Cu Kα2", CU_ALPHA2), ("Cu Kβ", CU_BETA)):
+                if spacing >= wave / 2:
+                    guides.append((label, math.degrees(2 * math.asin(wave / (2 * spacing)))))
+        angle_text = f"{angle:.6g}°" if math.isfinite(angle) else "—"
+        spacing_text = f"{spacing:.6g} Å" if math.isfinite(spacing) and spacing > 0 else "—"
+        other = "" if axis in (AxisType.TWO_THETA, AxisType.D_SPACING) else f"{AXIS_LABELS[axis]} = {x:.6g} · "
+        return f"{other}2θ = {angle_text} · d = {spacing_text}", guides
 
     def build_plot_spec(self: Any) -> PlotSpec:
         """Build one PlotSpec using each dataset's wavelength and processing state."""

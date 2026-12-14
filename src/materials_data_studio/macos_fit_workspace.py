@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import asdict
 from pathlib import Path
+from queue import SimpleQueue
 from threading import Event
 from typing import Any
 
@@ -43,6 +44,8 @@ class PeakAnalysis(PeakWorkflow):
         self.apply_callback = lambda identity, result, options: xrd._apply_peak_fit_result(identity, result, options, show_progress=False)
         self.splitter = SavedLayout()
         self.status, self.background_status, self.progress_label = Text(), Text(), Text()
+        self.cycles: SimpleQueue[tuple[int, str]] = SimpleQueue()
+        self.log: list[str] = []
         self.progress_bar = Integer(0, 0, 100)
         self._result: Any = None
         self.main_plot = None
@@ -75,6 +78,9 @@ class PeakAnalysis(PeakWorkflow):
         self.restore(xrd.peak_settings)
 
     def restore(self, saved):
+        self.log.clear()
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("Not fitted")
         self._result = None
         for key, choice in (("selected_dataset_id", self.dataset_combo), ("selected_phase_id", self.phase_combo),
                             ("intensity_mode", self.intensity_mode), ("weighting", self.weighting), ("loss", self.loss)):
@@ -89,11 +95,16 @@ class PeakAnalysis(PeakWorkflow):
         self.grouping_factor.setValue(saved.get("grouping_factor", 0.5))
         self.le_bail_cycles.setValue(saved.get("le_bail_cycles", 20))
         self.alpha2_ratio.setValue(saved.get("alpha2_ratio", 0.5))
-        self.radiation.setCurrentText(saved.get("radiation", "Cu Kα1/2"))
+        dataset = self._dataset()
+        radiation = dataset.metadata.get("radiation", "Cu Kα1") if dataset else "Cu Kα1"
+        self.radiation.setCurrentText(saved.get("radiation", radiation))
         if isinstance(saved.get("last_result"), dict):
             self._result = result_from_state(saved["last_result"])
             self._describe_result(self._result)
-        self._rebuild_parameters({key: FitParameter(**params) for key, params in saved.get("parameters", {}).items()})
+        self._area_refine.clear()
+        parameters = (self._result.parameters if self._result is not None else
+                      {key: FitParameter(**params) for key, params in saved.get("parameters", {}).items()})
+        self._rebuild_parameters(parameters)
         self._refresh_plots()
 
     def _current_table_parameters(self):
@@ -101,6 +112,8 @@ class PeakAnalysis(PeakWorkflow):
 
     def _fill_parameter_table(self, parameters):
         self._parameter_rows = parameters
+        self._area_refine.update({int(key[5:]): param.refine for key, param in parameters.items()
+                                  if key.startswith("area_")})
 
     def _parameters_modified(self):
         self._result = None
@@ -110,7 +123,7 @@ class PeakAnalysis(PeakWorkflow):
         dataset = self._dataset()
         if dataset is not None:
             x, observed = self._experimental_arrays(dataset)
-            self.main_plot = self._fit_preview(x, observed)[0]
+            self.main_plot, self.residual_plot, _ = self._fit_preview(x, observed)
 
     def _apply_arpls(self):
         from materials_data_studio.modules.xrd.background import arpls_background
@@ -151,20 +164,30 @@ class PeakAnalysis(PeakWorkflow):
         stop = Event()
         self.progress_bar.setValue(0)
 
-        def progress(info):
-            self.progress_bar.setValue(round(100 * info.cycle / info.total_cycles))
-            self.progress_label.setText(f"Cycle {info.cycle}/{info.total_cycles} · Rwp {info.r_wp:.6g}")
+        self.log.clear()
+        self.progress_label.setText(f"Starting 0/{config.le_bail_cycles} cycles")
+        self.status.setText("Le Bail fitting in a background worker…")
+
+        def failure(message):
+            self.progress_label.setText("Fit failed")
+            self.status.setText(message)
 
         def accept(result):
             self._undo_fit_state = previous
             self._result = result
             self._rebuild_parameters(result.parameters)
             self._describe_result(result)
+            self._refresh_plots()
             self.progress_bar.setValue(100)
+            stats = result.statistics
+            self.progress_label.setText(f"Completed {stats.cycles} Le Bail cycles" if stats.success
+                                        else "Fit finished without convergence")
             self.state.modified = True
 
-        self.job = Task(lambda: fit_pattern(config, progress_callback=progress, cancel_event=stop),
-                        accept, cancelled=stop, on_error=self.status.setText)
+        def run():
+            return fit_pattern(config, progress_callback=lambda info: self.cycles.put(info.display()), cancel_event=stop)
+
+        self.job = Task(run, accept, cancelled=stop, on_error=failure)
 
     def _undo_last_fit(self):
         if self._undo_fit_state is not None:
@@ -172,11 +195,10 @@ class PeakAnalysis(PeakWorkflow):
             self._undo_fit_state = None
 
     def _reset_initial(self):
-        self.intensity_mode.setCurrentIndex(0)
-        self.weighting.setCurrentIndex(0)
-        self.loss.setCurrentIndex(0)
-        self._undo_fit_state = None
-        self.restore({})
+        self.log.clear()
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("Not fitted")
+        self._reset_fit_inputs()
 
 
 BACKGROUND = {"arpls_smoothness": "Background smoothness", "arpls_ratio": "Convergence ratio",
@@ -246,6 +268,8 @@ class FitWorkspace:
             controls.append((control, int(value) if isinstance(control, Integer) else value))
         for control, value in controls:
             control.setValue(value)
+        if "phaseEnabled" in request:
+            self.window.phase_enabled.setChecked(request["phaseEnabled"] is True)
         if "exclusions" in request:
             self.window.exclusions.setText(str(request["exclusions"]))
 
@@ -256,6 +280,8 @@ class FitWorkspace:
         field = request["field"]
         if field == "refine":
             parameter.refine = bool(request["value"])
+            if parameter.name.startswith("area_"):
+                window._area_refine[int(parameter.name[5:])] = parameter.refine
         elif field in {"value", "lower", "upper"}:
             value = float(request["value"])
             if not math.isfinite(value):
@@ -270,7 +296,16 @@ class FitWorkspace:
         window = self.window
         if action == "poll":
             if window.job:
-                window.job.poll()
+                # Once the future is done all cycle messages have been published.
+                done = window.job.future.done()
+                while not window.cycles.empty():
+                    percent, detail = window.cycles.get_nowait()
+                    if not window.job.cancelled.is_set():
+                        window.progress_bar.setValue(percent)
+                        window.progress_label.setText(detail.splitlines()[0])
+                        window.log.append(detail)
+                if done:
+                    window.job.poll()
                 if window.job.delivered:
                     window.job = None
             return
@@ -278,6 +313,9 @@ class FitWorkspace:
             if window.job:
                 window.job.cancelled.set()
                 window.status.setText("Stopped by user")
+                window.progress_label.setText("Stopped by user")
+                if not window._background_ready:
+                    window.background_status.setText("Stopped by user")
             return
         if self.busy:
             raise ValueError("Wait for peak fitting or stop it before editing.")
@@ -293,14 +331,19 @@ class FitWorkspace:
                 raise ValueError("Confirm clearing the current result before switching the fitting input.")
             self.set_fields(request)
             box.setCurrentIndex(index)
+            previous_radiation = window.radiation.currentData()
             if request["key"] == "dataset":
+                dataset = window._dataset()
+                if dataset is not None:
+                    window.radiation.setCurrentText(dataset.metadata.get("radiation", "Cu Kα1"))
                 window._background_ready = False
                 window._set_full_range(refresh=False)
-            if request["key"] == "radiation" and "wavelength" in window._parameter_rows:
-                wavelength = WAVELENGTH_PRESETS_A.get(box.currentData())
+            if ("wavelength" in window._parameter_rows
+                    and (request["key"] == "radiation" or previous_radiation != window.radiation.currentData())):
+                wavelength = WAVELENGTH_PRESETS_A.get(window.radiation.currentData())
                 if wavelength is not None:
                     window._parameter_rows["wavelength"].value = wavelength
-            window._rebuild_parameters({} if request["key"] in {"dataset", "phase"} else None)
+            window._rebuild_parameters()
             window._parameters_modified()
         elif action == "parameter":
             self.set_fields(request)
@@ -333,7 +376,9 @@ class FitWorkspace:
             if action not in handlers:
                 raise ValueError("Unknown peak fitting action.")
             self.set_fields(request)
-            if action == "settings":
+            if action == "full_range":
+                window._set_full_range(refresh=False)
+            if action in {"settings", "full_range"}:
                 window._rebuild_parameters()
                 window._parameters_modified()
             else:
@@ -348,17 +393,16 @@ class FitWorkspace:
             parameters.append({**asdict(value), "label": _PARAMETER_LABELS.get(key, key)})
         return {
             "sequenceFit": window.sequence_apply is not None, "busy": self.busy, "canStop": True, "hasResult": window._result is not None,
+            "phaseEnabled": window.phase_enabled.isChecked(),
             "backgroundReady": window._background_ready, "canUndo": window._undo_fit_state is not None,
             "warnings": self.warnings, "backgroundStatus": window.background_status.text(),
             "status": window.status.toPlainText(), "progress": window.progress_bar.value(),
-            "progressLabel": window.progress_label.text(),
+            "progressLabel": window.progress_label.text(), "progressDetails": "\n".join(window.log),
             "choices": {name: {"items": [{"id": str(box.itemData(index)), "name": box.itemText(index)}
                                         for index in range(box.count())], "selected": str(box.currentData() or "")}
                         for name, box in self.selectors.items()},
             "background": self.fields(BACKGROUND), "settings": self.fields(FIT_OPTIONS),
             "parameters": parameters,
-            "groups": [{"id": group.group_id, "hkl": ", ".join(str(reflection.hkl) for reflection in group.reflections),
-                        "position": group.fitted_two_theta_deg if math.isfinite(group.fitted_two_theta_deg) else group.calculated_two_theta_deg,
-                        "area": group.fitted_area if math.isfinite(group.fitted_area) else None}
+            "groups": [{"id": group.group_id, "cells": window._reflection_values(group)}
                        for group in groups],
         }

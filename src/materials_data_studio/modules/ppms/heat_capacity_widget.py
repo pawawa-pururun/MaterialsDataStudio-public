@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -24,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.export import export_numeric
+from materials_data_studio.core.measurement_branches import branch_controls
 from materials_data_studio.core.models import Dataset, ModuleType
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.core.source_io import import_source
@@ -114,7 +114,7 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.residual_widget = create_plot_widget()
         self._build_controls()
         from materials_data_studio.ui.branch_controls import BranchControls
-        self.branch_controls = BranchControls(self.state, {"low_min": self.low_min, "low_max": self.low_max, "low_weighted": self.low_weighted, "fix_low_gamma": self.fix_low_gamma, "de_min": self.de_min, "de_max": self.de_max, "excluded_ranges": self.excluded_ranges, "entropy_min": self.entropy_min, "entropy_max": self.entropy_max, "einstein_terms": self.einstein_terms, "theta_d": self.theta_d, "theta_e1": self.theta_e1, "theta_e2": self.theta_e2, "weight_d": self.weight_d, "weight_e1": self.weight_e1, "weight_e2": self.weight_e2, "gamma": self.gamma, "fix_gamma": self.fix_gamma, "fix_theta_d": self.fix_theta_d, "fix_theta_e1": self.fix_theta_e1, "fix_theta_e2": self.fix_theta_e2, "fix_weight_d": self.fix_weight_d, "fix_weight_e1": self.fix_weight_e1, "fix_weight_e2": self.fix_weight_e2, "constrain_atoms": self.constrain_atoms, "de_weighted": self.de_weighted})
+        self.branch_controls = BranchControls(self.state, branch_controls(self, "heat_capacity"))
         self._build_layout()
         from materials_data_studio.ui.analysis_ranges import install_fit_range
         install_fit_range(self.cp_plot, self.de_min, self.de_max, exclusions=self.excluded_ranges)
@@ -538,17 +538,9 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         residual = self._residual_spec()
         render_plot(self.residual_widget, residual)
         if residual.curves:
-            self.residual_widget.addItem(pg.InfiniteLine(
-                pos=0, angle=0, pen=pg.mkPen("#64748B", style=Qt.PenStyle.DashLine),
-            ))
-            bounds = (self.entropy_min.value(), self.entropy_max.value())
-            region = pg.LinearRegionItem(
-                values=tuple(t * t for t in bounds) if index == 1 else bounds,
-                movable=False, brush=pg.mkBrush(37, 99, 235, 35), pen=pg.mkPen(None),
-            )
-            residual_item = self.residual_widget.getPlotItem()
-            assert residual_item is not None
-            residual_item.addItem(region, ignoreBounds=True)
+            from materials_data_studio.plotting.analysis_overlays import mark_entropy_range
+
+            mark_entropy_range(self, self.residual_widget)
             link_residual_plot(plot, self.residual_widget)
         set_residual_available(self.residual_widget, bool(residual.curves))
         self.dataset_list.refresh_diagnostics()

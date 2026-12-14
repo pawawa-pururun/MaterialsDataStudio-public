@@ -98,10 +98,10 @@ for license_file in igor2_distribution.files or ():
 
 native_mac = sys.platform == "darwin"
 mac_exclusions = [
-    "PySide6", "shiboken6", "PySide2", "PyQt5", "PyQt6", "pyqtgraph",
-    "materials_data_studio.app", "materials_data_studio.bootstrap", "materials_data_studio.ui",
+    "PySide2", "PyQt5", "PyQt6",
+    "materials_data_studio.app", "materials_data_studio.bootstrap", "materials_data_studio.ui.main_window",
     "materials_data_studio.tools.launcher", "materials_data_studio.tools.graph_history", "materials_data_studio.tools.graph_drawing",
-    "materials_data_studio.tools.graph_anova_power", "materials_data_studio.tools.graph_export", "materials_data_studio.plotting.interactive_export",
+    "materials_data_studio.tools.graph_anova_power", "materials_data_studio.tools.graph_export",
     "materials_data_studio.modules.xrd.widget", "materials_data_studio.modules.xrd.phase_window",
     "materials_data_studio.modules.xrd.peak_fitting.fitting_window",
     "materials_data_studio.modules.mpms.widget", "materials_data_studio.modules.ppms.widget",
