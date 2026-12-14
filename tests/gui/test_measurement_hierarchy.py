@@ -270,6 +270,9 @@ def test_manual_add_delete_and_duplicate_preserve_originals(qtbot: Any, kind: st
     tree.list_widget.setCurrentItem(tree._items[copied.dataset_id])
     tree._move(-1)
     assert state.datasets[0] is copied
+    assert tree.current_dataset() is copied
+    assert all(item is copied or item.metadata.get("measurement_parent") == copied.dataset_id
+               for item in tree.selected_datasets())
     tree._remove()
     assert len(state.datasets) == original_count and state.datasets[0] is root
 

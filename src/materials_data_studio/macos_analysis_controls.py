@@ -30,7 +30,7 @@ SECTIONS = {
         Section("Display", {"legend_enabled": "Show Legend"}),
         Section("M–T / Curie–Weiss", {"mt_mode": "Plot Mode", "fit_t_min": "Minimum T (K)", "fit_t_max": "Maximum T (K)",
                                       "mu_eff": "Initial μ_eff", "chi0": "Initial χ₀", "fix_c": "Fix C", "fix_chi0": "Fix χ₀"},
-                (("_run_fit", "Run Curie–Weiss Fit"),), ("fit_result",)),
+                (("_run_fit", "Run Curie–Weiss Fit"), ("_clear_fit", "Clear Fit")), ("fit_result",)),
         Section("M–H", {"field_unit": "Field unit", "magnetization_unit": "Vertical unit", "center_zero": "Center field around zero"}),
         EXPORT,
     ),
@@ -41,7 +41,7 @@ SECTIONS = {
         Section("Plot", {"unit": "Heat-capacity unit", "log_y": "Logarithmic vertical axis", "legend": "Show Legend"}),
         Section("Low-Temperature Fit", {"low_min": "Minimum T (K)", "low_max": "Maximum T (K)",
                                         "low_weighted": "Weight by uncertainty", "fix_low_gamma": "Fix γ at zero"},
-                (("_run_low_fit", "Run Low-Temperature Fit"),), ("low_result",)),
+                (("_run_low_fit", "Run Low-Temperature Fit"), ("_clear_low_fit", "Clear Fit")), ("low_result",)),
         Section("Debye–Einstein Fit", {"de_min": "Minimum T (K)", "de_max": "Maximum T (K)",
                                      "excluded_ranges": "Excluded ranges", "einstein_terms": "Einstein terms",
                                      "de_weighted": "Weight by uncertainty", "constrain_atoms": "Constrain total atom count",
@@ -51,7 +51,7 @@ SECTIONS = {
                                      "fix_gamma": "Fix γ at zero", "fix_theta_d": "Fix Debye temperature", "fix_weight_d": "Fix Debye weight",
                                      "fix_theta_e1": "Fix first Einstein temperature", "fix_weight_e1": "Fix first Einstein weight",
                                      "fix_theta_e2": "Fix second Einstein temperature", "fix_weight_e2": "Fix second Einstein weight"},
-                (("_run_debye_fit", "Run Debye–Einstein Fit"),), ("de_result",)),
+                (("_run_debye_fit", "Run Debye–Einstein Fit"), ("_clear_debye_fit", "Clear Fit")), ("de_result",)),
         Section("Residual Entropy", {"entropy_min": "Minimum T (K)", "entropy_max": "Maximum T (K)"},
                 (("_run_entropy", "Integrate Residual Entropy"),), ("entropy_result",)),
         EXPORT,
@@ -80,7 +80,10 @@ SECTIONS = {
 
 
 def sections(widget: Any) -> tuple[Section, ...]:
-    return SECTIONS.get(type(widget), ())
+    groups = SECTIONS.get(type(widget), ())
+    if not groups:
+        return ()
+    return (*groups, Section("Stacking", {"stack_mode": "Stacking", "stack_step": "Stack offset"}))
 
 
 def option(widget: Any, name: str, label: str) -> dict[str, Any] | None:
@@ -105,11 +108,12 @@ def describe(widget: Any) -> list[dict[str, Any]]:
     for section in sections(widget):
         results = []
         for key in section.results:
-            results.append(getattr(widget, key).text())
+            results.extend(getattr(widget, key).rows)
         view.append({"id": section.label, "options": [field for key, label in section.fields.items()
                          if (field := option(widget, key, label)) is not None],
                      "buttons": [{"id": key, "name": label} for key, label in section.buttons if has_dataset],
-                     "results": [text for text in results if text]})
+                     "results": [getattr(widget, key).toPlainText() for key in section.results
+                                 if getattr(widget, key).rows], "rows": results})
     return view
 
 

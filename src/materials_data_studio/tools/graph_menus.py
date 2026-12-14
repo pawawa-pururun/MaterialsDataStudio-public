@@ -98,6 +98,8 @@ def graph_context_menu(window: GraphEditorWindow, event: Any) -> QMenu:
     graph, editor = window.graph(), window.editor
     if graph is None or editor is None:
         return menu
+    from materials_data_studio.tools.graph_handles import axis_hit
+
     target: tuple[str, str] | None = None
     renderer = window.canvas.get_renderer()
     priority = {"drawing": 0, "annotation": 0, "legend": 0, "label": 1, "trace": 2, "axis": 3, "colorbar": 4, "image": 5}
@@ -105,7 +107,12 @@ def graph_context_menu(window: GraphEditorWindow, event: Any) -> QMenu:
         if not artist.get_visible():
             continue
         try:
-            hit = artist.get_window_extent(renderer).contains(event.x, event.y) if candidate[0] in {"annotation", "legend", "label", "colorbar"} else artist.contains(event)[0]
+            if candidate[0] == "axis":
+                hit = axis_hit(artist, event, renderer, window.canvas.device_pixel_ratio)
+            elif candidate[0] in {"annotation", "legend", "label", "colorbar"}:
+                hit = artist.get_window_extent(renderer).contains(event.x, event.y)
+            else:
+                hit = artist.contains(event)[0]
         except (TypeError, AttributeError):
             hit = False
         if hit:

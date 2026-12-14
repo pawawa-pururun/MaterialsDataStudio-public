@@ -20,7 +20,6 @@ from PySide6.QtGui import (
     QPolygonF,
 )
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -91,6 +90,7 @@ class DrawingDialog(QDialog):
                    ("rotation", "Text rotation (deg)")]
         allowed = ({"color", "font_family", "font_size", "font_style", "rotation"} if drawing.kind == "DrawText" else
                    {"line_width", "color", "arrow", "arrow_length", "arrow_fat", "line_cap"} if drawing.kind == "DrawLine" else
+                   {"line_width", "color", "line_cap", "line_join"} if drawing.kind == "DrawArc" else
                    {"line_width", "color", "line_cap", "line_join", "fill_color", "round_radius"})
         for key, title in entries:
             if key not in allowed:
@@ -98,7 +98,14 @@ class DrawingDialog(QDialog):
             value = getattr(drawing, key)
             if key.endswith("color") or key == "color":
                 value = color_code(QColor.fromRgbF(*igor_rgb(value)))
-            edit = FontEdit(str(value)) if key == "font_family" else ColorEdit(str(value)) if "color" in key else QLineEdit(str(value))
+            if key == "fill_color":
+                edit = ColorEdit(str(value) if drawing.fill_mode else "none", allow_none=True, allow_automatic=False)
+            elif key == "color":
+                edit = ColorEdit(str(value))
+            elif key == "font_family":
+                edit = FontEdit(str(value))
+            else:
+                edit = QLineEdit(str(value))
             self.fields[key] = edit
             form.addRow(title, edit)
         if drawing.kind != "DrawText":
@@ -115,11 +122,6 @@ class DrawingDialog(QDialog):
         layer.setCurrentText(drawing.layer)
         self.fields["layer"] = layer
         form.addRow("Layer", layer)
-        fill = QCheckBox("Solid fill")
-        fill.setChecked(bool(drawing.fill_mode))
-        if drawing.kind not in {"DrawText", "DrawLine", "DrawArc"}:
-            self.fields["fill_mode"] = fill
-            form.addRow("Fill", fill)
         self.text = QPlainTextEdit(drawing.text)
         self.text.setMinimumHeight(100)
         if drawing.kind == "DrawText":
@@ -145,8 +147,10 @@ class DrawingDialog(QDialog):
                 previous = getattr(self.drawing, key)
                 if isinstance(widget, QComboBox):
                     value = widget.currentData() if key == "line_style" else widget.currentText()
-                elif isinstance(widget, QCheckBox):
-                    value = int(widget.isChecked())
+                elif key == "fill_color":
+                    color = widget.text()
+                    changes["fill_mode"] = (self.drawing.fill_mode or 1) if color != "none" else 0
+                    value = igor_color(color) if color != "none" else previous
                 elif isinstance(previous, tuple):
                     value = igor_color(widget.text())
                 else:

@@ -263,7 +263,7 @@ struct PhaseSearchEditor: View {
     private func results(_ phase: PhaseState) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let preview = model.phasePreview {
-                Image(nsImage: preview).resizable().scaledToFit()
+                AnalysisPreview(image: preview, info: model.phasePlotInfo)
                     .accessibilityLabel("Diffraction preview")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(14)

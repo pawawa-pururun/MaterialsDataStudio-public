@@ -254,6 +254,7 @@ def ensure_hierarchies(state: ProjectState, module: ModuleType, kind: str | None
             dataset.module_type != module
             or dataset.metadata.get("measurement_parent")
             or dataset.metadata.get("measurement_container")
+            or dataset.metadata.get("fit_model")
         ):
             continue
         if kind is not None and dataset.metadata.get("ppms_kind") != kind:

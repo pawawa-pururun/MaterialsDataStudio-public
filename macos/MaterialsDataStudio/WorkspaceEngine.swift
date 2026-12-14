@@ -93,6 +93,7 @@ struct AnalysisControlSection: Decodable, Identifiable {
     let options: [AnalysisOption]
     let buttons: [WorkspaceItem]
     let results: [String]
+    let rows: [[String]]?
 }
 
 struct TablePage: Decodable {
@@ -213,6 +214,7 @@ struct PhaseState: Decodable {
     let cifText: String?
     let sourceLink: String?
     let preview: Data?
+    let plotInfo: PlotInfo?
     let previewUnchanged: Bool
 
     var fields: [WorkspaceField] { observation + detection + filters + search }
@@ -256,6 +258,7 @@ struct FitState: Decodable {
     let parameters: [FitParameter]
     let groups: [FitReflectionGroup]
     let preview: Data?
+    let plotInfo: PlotInfo?
     let previewUnchanged: Bool
 
     var fields: [WorkspaceField] { background + settings }

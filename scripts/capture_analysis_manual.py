@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from materials_data_studio.tools.graph_analysis_forms import AnalysisDialog
 from materials_data_studio.tools.graph_window import GraphEditorWindow
-from materials_data_studio.ui.theme import style_sheet
+from materials_data_studio.ui.theme import apply_application_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,10 +20,10 @@ def main() -> None:
     os.environ["MDS_SETTINGS_DIRECTORY"] = str(ROOT / ".test-tmp/analysis-capture/settings")
     os.environ["MDS_RECOVERY_DIRECTORY"] = str(ROOT / ".test-tmp/analysis-capture/recovery")
     app = QApplication.instance() or QApplication([])
-    from manual_fonts import configure_capture_fonts
+    from manual_fonts import configure_capture_fonts, wait_for_popup
     configure_capture_fonts(app)
     app.setStyle("Fusion")
-    app.setStyleSheet(style_sheet("light"))
+    apply_application_theme(app, "light")
     window = GraphEditorWindow()
     window.resize(1400, 850)
     window.command_workspace.execute("Make/D/N=41 position,signal,reference;position=p/4;signal=2+3*position+0.3*sin(2*position);reference=1+2*position+sin(position);Display/N=Generated_Comparison signal vs position")
@@ -31,7 +31,7 @@ def main() -> None:
     app.processEvents()
     for menu,filename in [(window.analysis_menu,"87_analysis_menu.png"),(window.statistics_menu,"88_statistics_menu.png")]:
         menu.popup(window.mapToGlobal(QPoint(150,55)))
-        app.processEvents()
+        wait_for_popup()
         capture=window.grab()
         painter=QPainter(capture)
         painter.drawPixmap(window.mapFromGlobal(menu.pos()),menu.grab())

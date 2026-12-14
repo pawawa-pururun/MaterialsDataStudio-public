@@ -25,11 +25,11 @@ $PreviousSmokeFaultLog = $env:MDS_SMOKE_FAULT_LOG
 Push-Location $ProjectRoot
 try {
     $VersionText = Get-Content -LiteralPath "src/materials_data_studio/version.py" -Raw
-    if ($VersionText -notmatch '__version__\s*=\s*"([0-9]+)\.([0-9]+)\.([0-9]+)"') {
+    if ($VersionText -notmatch '__version__\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[1-9][0-9]*)?)"') {
         throw "Could not determine the application version."
     }
-    $VersionTag = "v$($Matches[1])$($Matches[2])$($Matches[3])"
-    $SemanticVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+    $SemanticVersion = $Matches[1]
+    $VersionTag = "v" + $SemanticVersion.Replace(".", "")
     $BuildDirectory = Join-Path $ProjectRoot "build_$VersionTag"
     $DistDirectory = Join-Path $ProjectRoot "dist_$VersionTag"
     $BuildEnvironment = Join-Path $ProjectRoot ".build-envs\$VersionTag"

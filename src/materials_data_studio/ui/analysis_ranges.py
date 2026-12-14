@@ -6,6 +6,10 @@ from typing import cast
 import numpy as np
 import pyqtgraph as pg
 
+from materials_data_studio.core.analysis_ranges import (
+    parse_excluded_ranges as parse_excluded_ranges,
+)
+
 
 def install_fit_range(plot, lower, upper, *, to_plot=lambda v: v, to_physical=lambda v: v, exclusions=None):
     region = pg.LinearRegionItem(values=(to_plot(lower.value()), to_plot(upper.value())), movable=True)

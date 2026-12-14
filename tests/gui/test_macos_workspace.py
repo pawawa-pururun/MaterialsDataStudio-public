@@ -314,6 +314,7 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(tmp_path, monkey
         "minimum": 6, "maximum": 95, "wavelength": 1.540598, "radiation": "Custom", "broadened": True, "width": 0.12,
     }})
     initial = workspace.dispatch({"command": "peak_fit_open"})["fit"]
+    assert initial["plotInfo"]["axes"] and initial["preview"]
     assert initial["choices"]["phase"]["items"] and initial["parameters"]
     adapter = workspace.fit
     assert adapter is not None and adapter.window.main_plot is not None
@@ -426,6 +427,14 @@ def test_native_mpms_worker_returns_curie_weiss_result(tmp_path, monkeypatch):
     result = workspace.dispatch({"command": "analysis_poll"})
     section = next(value for value in result["analysisControls"] if value["id"] == "M–T / Curie–Weiss")
     assert section["results"] == [widget.fit_result.toPlainText()]
+    assert section["rows"][0][0] == "C" and len(section["rows"][0]) == 5
+    assert any(d.metadata.get("fit_model") == "curie_weiss_fit" for d in widget.dataset_list.datasets())
+    for key, value in (("mt_mode", widget.mt_mode.findData("chi_t")), ("stack_mode", 1), ("stack_step", 1.5)):
+        snapshot = workspace.dispatch({"command": "analysis_setting", "id": key, "value": value})
+        assert snapshot["preview"]
+    assert widget.plot_stacking.serialize() == {"mode": "constant", "offset": 1.5}
+    assert "χT" in widget.current_spec.y_label and not snapshot["hasResidual"]
+    workspace.dispatch({"command": "analysis_setting", "id": "mt_mode", "value": 0})
     residual = workspace.dispatch({"command": "analysis_view", "value": "residual"})
     assert residual["hasResidual"] and residual["analysisView"] == "residual"
     assert workspace.analysis_plot() is widget.residual
@@ -665,3 +674,8 @@ def test_shared_graph_formatting_inspector(tmp_path, monkeypatch):
     doc = tmp_path / "formatted.mdsg"
     workspace.dispatch({"command": "save", "path": str(doc)})
     assert load_graph_document(doc).graph(graph.name).style.width_points == 360
+    second = replace(graph.traces[0], name="Second trace")
+    editor.edit_graph(replace(graph, traces=(graph.traces[0], second)), "Add second trace")
+    moved = workspace.dispatch({"command": "graph_trace", "trace": second.name, "field": "move", "value": -1})
+    assert moved["series"] == [second.name, graph.traces[0].name]
+    assert workspace.dispatch({"command": "undo"})["series"] == [graph.traces[0].name, second.name]

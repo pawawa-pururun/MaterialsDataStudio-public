@@ -49,7 +49,7 @@ LIGHT = ThemeTokens(
     control_fill="#F9F9F9",
     surface_muted="#F7F9FA",
     text="#18262E",
-    text_muted="#657188",
+    text_muted="#57647A",
     border="#D8E0EA",
     primary="#146A72",
     primary_hover="#0B5864",
@@ -464,6 +464,17 @@ def theme_style_sheet(tokens: ThemeTokens, density: str = "standard") -> str:
     }}
     QToolButton[disclosureHeading="true"]:hover {{ background: {tokens.hover}; }}
     QToolButton[disclosureHeading="true"]:focus {{ border-color: {tokens.primary}; }}
+    QTabWidget[plotModeTabs="true"]::pane, QTabWidget[analysisWorkspaceTabs="true"]::pane {{ border: 0; margin: 0; padding: 0; }}
+    QWidget[plotHeader="true"], QWidget[plotReview="true"],
+    QWidget[plotReview="true"] QTabWidget::pane, QWidget[plotReview="true"] QTabBar,
+    QWidget[plotReview="true"] QPlainTextEdit, QWidget[plotReviewPage="true"] {{
+        background: {tokens.control_fill};
+    }}
+    QDialog#InteractiveExportDialog, QDialog#InteractiveExportDialog QTabWidget::pane,
+    QDialog#InteractiveExportDialog QTabBar, QDialog#InteractiveExportDialog QListWidget {{
+        background: {tokens.background};
+    }}
+    QToolButton[plotToolbar="true"]::menu-indicator {{ image: none; width: 0; height: 0; }}
     QToolButton[plotToolbar="true"], QToolButton[plotToolbar="true"]:disabled {{
         background: transparent; border: 1px solid transparent; min-height: 19px; padding: 2px 4px;
     }}
@@ -555,6 +566,7 @@ def theme_style_sheet(tokens: ThemeTokens, density: str = "standard") -> str:
         padding: 6px;
         font-weight: 600;
     }}
+    QTableWidget[fitResultTable="true"] QHeaderView::section {{ padding: 4px 5px; }}
     QScrollArea, QAbstractScrollArea {{
         background: {tokens.surface};
         color: {tokens.text};
@@ -687,6 +699,9 @@ def theme_style_sheet(tokens: ThemeTokens, density: str = "standard") -> str:
     QStatusBar {{ background: {tokens.background}; border: none; }}
     QStatusBar::item {{ border: none; }}
     QStatusBar#MaterialsAnalysisStatus {{ max-height: 20px; }}
+    QSplitter[diffractionResults="true"]::handle:vertical {{
+        background: {tokens.control_fill};
+    }}
     QSplitter::handle {{
         background: transparent;
         width: 7px;

@@ -32,7 +32,7 @@ from materials_data_studio.core.recovery import (
 from materials_data_studio.core.session import load_session, save_session
 from materials_data_studio.core.settings import create_settings
 from materials_data_studio.core.startup_routing import LAST_SETTING, WORKSPACES, workspace_for
-from materials_data_studio.macos_analysis import CustomPlot, Diffraction, Heat
+from materials_data_studio.macos_analysis import CustomPlot, Diffraction, Heat, Magnetization
 from materials_data_studio.macos_analysis_controls import (
     REPORT_ERRORS,
     describe,
@@ -85,6 +85,23 @@ def render_preview(figure: Figure) -> str:
     buffer = BytesIO()
     figure.savefig(buffer, format="png", dpi=figure.dpi)
     return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def analysis_preview(figure: Figure) -> dict[str, Any]:
+    """Return the visible plot and its normalized axes for native cursor readout."""
+    image = render_preview(figure)
+    axes = []
+    for axis in figure.axes:
+        if axis.get_xscale() == axis.get_yscale() == "linear":
+            axes.append([*axis.get_position().bounds, *axis.get_xlim(), *axis.get_ylim()])
+    legends = [*figure.legends, *(axis.get_legend() for axis in figure.axes)]
+    visible = [legend for legend in legends if legend is not None and legend.get_visible()]
+    alternate = None
+    if visible:
+        for legend in visible:
+            legend.set_visible(False)
+        alternate = render_preview(figure)
+    return {"preview": image, "plotInfo": {"axes": axes, "withoutLegend": alternate}}
 
 
 class Workspace:
@@ -185,7 +202,7 @@ class Workspace:
                 figure = build_figure(spec)
                 figure.set_dpi(145)
                 FigureCanvasAgg(figure)
-                phase["preview"] = render_preview(figure)
+                phase.update(analysis_preview(figure))
         return {**self.snapshot(include_preview=False), "phase": phase}
 
     def fit_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
@@ -256,7 +273,7 @@ class Workspace:
                 figure = build_fit_figure(plot) if isinstance(plot, PeakFitResult) else build_figure(plot)
                 figure.set_dpi(145)
                 FigureCanvasAgg(figure)
-                fit["preview"] = render_preview(figure)
+                fit.update(analysis_preview(figure))
         return {**self.snapshot(include_preview=False), "fit": fit}
 
     def start_analysis(self, path: Path | None = None) -> None:
@@ -420,7 +437,15 @@ class Workspace:
 
     @staticmethod
     def residual_plot(active: Any) -> PlotSpec | None:
-        return active.residual if active.residual and active.residual.curves else None
+        if isinstance(active, Magnetization) and (active.tabs.currentIndex() or active.mt_mode.currentData() != "chi_inverse"):
+            return None
+        if not active.residual or not active.residual.curves:
+            return None
+        main = active.current_spec
+        if main and main.curves and main.x_label == active.residual.x_label and not main.x_log_scale:
+            limits = analysis_view_range(main, heat_capacity=isinstance(active, Heat))[0]
+            active.residual.x_range = (limits[0], limits[1])
+        return active.residual
 
     def analysis_fields(self) -> dict[str, Any]:
         assert self.analysis is not None
@@ -775,6 +800,14 @@ class Workspace:
         if index < 0:
             raise ValueError("The trace is no longer available.")
         field, value = request["field"], request["value"]
+        if field == "move" and type(value) is int and value in {-1, 1}:
+            from materials_data_studio.tools.graph_waves import reorder_traces
+
+            names = [trace.name for trace in graph.traces]
+            if 0 <= index + value < len(names):
+                names.insert(index + value, names.pop(index))
+                self.editor.edit_graph(reorder_traces(graph, names), "Reorder traces")
+            return
         if field == "visible" and isinstance(value, bool):
             option, argument = "hide", str(int(not value))
         elif field == "color" and isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", value):
@@ -1152,7 +1185,7 @@ class Workspace:
                 figure.set_dpi(120)
                 FigureCanvasAgg(figure)
                 payload = self.sequence.snapshot()
-                payload["preview"] = render_preview(figure)
+                payload.update(analysis_preview(figure))
                 return {**self.snapshot(include_preview=False), "sequence": payload}
             if action == "sequence_open" and self.sequence is None:
                 self.sequence = SequenceWorkspace(widget)

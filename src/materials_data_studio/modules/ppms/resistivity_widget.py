@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from PySide6.QtCore import Qt
@@ -33,15 +34,13 @@ from materials_data_studio.modules.ppms.resistivity_parser import (
     parse_resistivity_text,
 )
 from materials_data_studio.modules.ppms.transport_workflow import TransportWorkflow
-from materials_data_studio.modules.ppms.transport_workflow import (
-    _default_bridge_setting as _default_bridge_setting,
-)
 from materials_data_studio.plotting.colors import color_code, qt_color
 from materials_data_studio.plotting.matplotlib_backend import (
     FIGURE_FILE_FILTERS,
     export_figure,
     resolve_figure_export_path,
 )
+from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
@@ -49,14 +48,21 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
 )
 from materials_data_studio.plotting.styles import default_plot_style
 from materials_data_studio.ui.action_layout import button_role, install_dataset_import
-from materials_data_studio.ui.analysis_canvas import AnalysisCanvas, reveal_results
+from materials_data_studio.ui.analysis_canvas import (
+    AnalysisCanvas,
+    add_ppms_log_action,
+    reveal_results,
+    set_result_summary,
+)
 from materials_data_studio.ui.dialogs import show_error
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.fit_results import FitResultTable
 from materials_data_studio.ui.measurement_tree import MeasurementTree
 from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
 from materials_data_studio.ui.panels import dataset_context, install_settings_panel
+from materials_data_studio.ui.plot_stacking import PlotStacking
 from materials_data_studio.ui.style_inputs import ColorButton, ColorEdit, StyleCombo, get_plot_color
 from materials_data_studio.ui.tasks import blocking_task
 from materials_data_studio.ui.workspace_layout import (
@@ -67,12 +73,35 @@ from materials_data_studio.ui.workspace_layout import (
 )
 
 
-class ResistivityWidget(QWidget, TransportWorkflow):
-    show_results = reveal_results
+def _default_bridge_setting(
+    bridge: int, available: bool, name: str, source: str, kind: str, unit: str
+) -> dict[str, Any]:
+    style = default_plot_style(bridge - 1, name or f"Bridge {bridge}")
+    return {
+        "visible": available,
+        "name": name or f"Bridge {bridge}",
+        "source": source,
+        "kind": kind,
+        "unit": unit,
+        "geometry_mode": "width_thickness_length",
+        "width_cm": 0.0,
+        "thickness_cm": 0.0,
+        "length_cm": 0.0,
+        "style": style.to_dict(),
+    }
 
+
+class ResistivityWidget(QWidget, TransportWorkflow):
     """Plot and fit up to four PPMS electrical-transport bridges."""
 
     kind = "resistivity"
+
+
+    show_results = reveal_results
+    _set_result_summary = set_result_summary
+
+    def _report_error(self, *args, **kwargs):
+        return show_error(self, *args, **kwargs)
 
     def __init__(self, state: ProjectState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -83,10 +112,11 @@ class ResistivityWidget(QWidget, TransportWorkflow):
             dataset_predicate=lambda dataset: dataset.metadata.get("ppms_kind") == self.kind,
             kind=self.kind,
         )
-        self.rho_t_plot = create_plot_widget()
-        self.rho_h_plot = create_plot_widget()
+        self.rho_t_plot = create_plot_widget(analysis_legend=True)
+        self.rho_h_plot = create_plot_widget(analysis_legend=True)
         self.plot_widget = self.rho_t_plot
         self.plot_tabs = QTabWidget()
+        self.plot_tabs.setProperty("plotModeTabs", True)
         self.plot_tabs.setDocumentMode(True)
         self.plot_tabs.tabBar().setProperty("navigation", "plot")
         self.plot_tabs.tabBar().setExpanding(False)
@@ -180,7 +210,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         self.apply_segment_bounds.clicked.connect(self._apply_segment_bounds)
         self.reset_segment_bounds = QPushButton("Reset Automatic Bounds")
         self.reset_segment_bounds.clicked.connect(self._reset_segment_bounds)
-        self.log_y = QCheckBox("Logarithmic y axis (Normal mode)")
+        self.log_y = QCheckBox("Log Y")
         self.log_y.toggled.connect(self.refresh_plot)
         self.legend = QCheckBox("Show legend")
         self.legend.setChecked(True)
@@ -198,8 +228,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         self.run_fit.clicked.connect(self._run_fit)
         self.reset_fit = QPushButton("Clear fit result")
         self.reset_fit.clicked.connect(self._reset_fit)
-        self.fit_result = QLabel("No transport fit.")
-        self.fit_result.setWordWrap(True)
+        self.fit_result = FitResultTable()
         self.figure_width = self._spin(16)
         self.figure_width.setRange(4, 60)
         self.figure_height = self._spin(11)
@@ -213,6 +242,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         left = QGroupBox("Resistivity Datasets")
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(self.dataset_list)
+        self.plot_stacking = PlotStacking(self.dataset_list, "resistivity", self.refresh_plot)
         button = QPushButton("Import Resistivity DAT")
         button.setProperty("primary", True)
         button.clicked.connect(self.choose_import_files)
@@ -287,13 +317,15 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         canvas = splitter.widget(1)
         if isinstance(canvas, AnalysisCanvas):
             canvas.set_legend(self.legend)
+            add_ppms_log_action(canvas, self.dataset_list, "Resistivity")
             canvas.set_plot_mode(self.plot_tabs)
             row = canvas.add_plot_settings(plot_card, visible_when={
                 self.display_mode: lambda: self.plot_tabs.currentIndex() == 0,
                 self.arrhenius_x: lambda: self.plot_tabs.currentIndex() == 0 and self.display_mode.currentData() == "arrhenius",
                 self.field_unit: lambda: self.plot_tabs.currentIndex() == 1,
                 self.log_y: lambda: self.plot_tabs.currentIndex() == 1 or self.display_mode.currentData() == "normal",
-            })
+            }, choices={self.vertical_unit: ("Ω", "Ω·cm"), self.field_unit: None,
+                        self.display_mode: ("Normal", "Arrhenius", "VRH"), self.arrhenius_x: None})
             self.plot_tabs.currentChanged.connect(row.refresh)
             self.display_mode.currentIndexChanged.connect(row.refresh)
 
@@ -327,6 +359,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         self.bridge.clear()
         if dataset is None:
             self.bridge.blockSignals(False)
+            self._refresh_result(None)
             return
         metadata = dataset.metadata.get("bridges", {})
         settings = self._settings(dataset)
@@ -341,7 +374,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
                 bool(settings.get(str(bridge), {}).get("visible", False))
             )
             self.bridge_checks[bridge].blockSignals(False)
-        branch_bridge = dataset.metadata.get("measurement_branch", {}).get("bridge")
+        branch_bridge = dataset.metadata.get("fit_bridge", dataset.metadata.get("measurement_branch", {}).get("bridge"))
         if branch_bridge is not None:
             self.bridge.setCurrentIndex(self.bridge.findData(int(branch_bridge)))
         self.bridge.blockSignals(False)
@@ -402,7 +435,6 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         for control in style_controls:
             control.blockSignals(False)
         self._update_geometry_status(setting)
-
 
     def _bridge_visibility_changed(self) -> None:
         dataset = self.dataset_list.current_dataset()
@@ -538,11 +570,44 @@ class ResistivityWidget(QWidget, TransportWorkflow):
 
     def refresh_plot(self) -> None:
         active_plot = self.rho_t_plot if self.plot_tabs.currentIndex() == 0 else self.rho_h_plot
-        render_plot(active_plot, self.build_plot_spec())
+        main_spec = self.build_plot_spec()
+        render_plot(active_plot, main_spec)
         self.dataset_list.refresh_diagnostics()
-        residual = self._residual_spec()
-        curves = residual.curves
-        render_plot(self.residual_widget, residual)
+        dataset = self.dataset_list.current_dataset()
+        curves: list[CurveSpec] = []
+        if dataset is not None:
+            model = str(self.display_mode.currentData())
+            bridge = int(self.bridge.currentData())
+            key = f"bridge_{bridge}_{model}_fit"
+            fitted = dataset.processed_data.get(key)
+            if fitted is not None and model in {"arrhenius", "vrh"} and self.plot_type.currentData() == "rho_t":
+                segment, _segments = self._selected_segment(dataset)
+                temperature = np.asarray(dataset.array("temperature_k"), dtype=float)[
+                    segment.indices
+                ]
+                result = dataset.analysis_results.get(f"{model}_bridge_{bridge}", {})
+                fit_unit = result.get("vertical_source", self.vertical_unit.currentData())
+                values, _error = self._bridge_values(dataset, bridge, resistivity=fit_unit == "resistivity")
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    residual_values = np.log(values) - np.asarray(fitted, dtype=float)
+                mask = (temperature >= result.get("minimum_k", -np.inf)) & (temperature <= result.get("maximum_k", np.inf)) & np.isfinite(residual_values[segment.indices])
+                x, _y, _xlabel, _ylabel = self._transform(temperature[mask], values[segment.indices][mask])
+                curves.append(
+                    CurveSpec(
+                        x,
+                        residual_values[segment.indices][mask],
+                        "Fit residual",
+                        dataset.plot_style,
+                    )
+                )
+        render_plot(
+            self.residual_widget,
+            PlotSpec(main_spec.x_label, "ln-value residual", curves, legend_enabled=False),
+        )
+        if curves:
+            from materials_data_studio.plotting.pyqtgraph_backend import link_residual_plot
+
+            link_residual_plot(active_plot, self.residual_widget)
         set_residual_available(self.residual_widget, bool(curves))
 
     def refresh(self) -> None:
@@ -643,6 +708,3 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         apply_plot_theme(self.rho_t_plot, theme)
         apply_plot_theme(self.rho_h_plot, theme)
         apply_plot_theme(self.residual_widget, theme)
-
-    def _report_error(self, *args, **kwargs):
-        return show_error(self, *args, **kwargs)

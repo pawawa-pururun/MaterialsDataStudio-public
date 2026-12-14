@@ -13,6 +13,7 @@ from materials_data_studio.macos_fields import (
     Field,
     Flag,
     Integer,
+    ResultTable,
     SavedLayout,
     Scalar,
     Text,
@@ -25,6 +26,13 @@ from materials_data_studio.modules.ppms.transport_workflow import TransportWorkf
 from materials_data_studio.modules.xrd.display_cache import DisplayDataCache
 from materials_data_studio.modules.xrd.xrd_workflow import XrdModuleState, XrdWorkflow
 from materials_data_studio.plotting.plot_spec import PlotSpec
+from materials_data_studio.plotting.stacking import StackingWorkflow
+
+
+class Stacking(StackingWorkflow):
+    def __init__(self):
+        self.mode = Choice([("None", "none"), ("Constant", "constant"), ("Automatic", "automatic")])
+        self.step = Scalar(1.0, 0, 1.e12, 6)
 
 
 class Selection:
@@ -49,12 +57,18 @@ class Selection:
         if self.module != ModuleType.XRD:
             self.state.axis_settings[self.key] = identity
 
+    def refresh(self) -> None:
+        """datasets() reads the live project, including newly saved fits."""
+
     def refresh_diagnostics(self) -> None:
         # The protocol reads diagnostics from the dataset on every snapshot.
         pass
 
 
 class Analysis:
+    def _set_result_summary(self, dataset) -> None:
+        """SwiftUI displays the active dataset alongside the result table."""
+
     def show_results(self, index: int) -> None:
         """SwiftUI reads all result fields from the next workspace snapshot."""
 
@@ -65,6 +79,9 @@ class Analysis:
         self.state = state
         self.dataset_list = Selection(state, self.module, self.kind)
         self.splitter = SavedLayout()
+        self.plot_stacking = Stacking()
+        self.stack_mode = self.plot_stacking.mode
+        self.stack_step = self.plot_stacking.step
         self.current_spec: PlotSpec | None = None
         self.residual: PlotSpec | None = None
         self._state: dict[str, Any] = {}
@@ -190,7 +207,7 @@ class Magnetization(Analysis, MpmsWorkflow, MpmsModuleState):
         super().__init__(state)
         self.widget = self
         self.tabs = Choice(["M–T / Curie–Weiss", "M–H"])
-        self.fit_result = Text()
+        self.fit_result = ResultTable()
         self.center_zero = Flag(False)
         self.chi0 = Scalar(0.0, -1000000.0, 1000000.0, 9)
         self.field_unit = Choice([('Oe', 'Oe'), ('kOe', 'kOe'), ('T', 'T')])
@@ -206,7 +223,7 @@ class Magnetization(Analysis, MpmsWorkflow, MpmsModuleState):
         self.legend_enabled = Flag(True)
         self.magnetization_unit = Choice([('emu', 'emu'), ('emu/g', 'emu/g'), ('emu/mol', 'emu/mol'), ('mu_B/f.u.', 'mu_B/f.u.')])
         self.molar_mass = Scalar(1.0, 1e-06, 10000000.0, 6)
-        self.mt_mode = Choice([('χ⁻¹–T', 'chi_inverse'), ('χ–T', 'chi'), ('Raw M–T', 'moment')])
+        self.mt_mode = Choice([('χ⁻¹–T', 'chi_inverse'), ('χ–T', 'chi'), ('χT–T', 'chi_t'), ('Raw M–T', 'moment')])
         self.mu_eff = Scalar(4.9, 0.0, 1000.0, 6)
         self.sample_weight = Scalar(1e-06, 1e-06, 1000000000.0, 6)
         self.transparent = Flag(False)
@@ -233,7 +250,7 @@ class Heat(Analysis, HeatWorkflow):
 
     def __init__(self, state: ProjectState):
         super().__init__(state)
-        self.low_result, self.de_result, self.entropy_result = Text(), Text(), Text()
+        self.low_result, self.de_result, self.entropy_result = ResultTable(), ResultTable(), ResultTable()
         self.run_low, self.run_de = Field(), Field()
         self.atoms = Scalar(1.0, 0.0, 1000000.0, 4)
         self.constrain_atoms = Flag(True)
@@ -277,6 +294,12 @@ class Heat(Analysis, HeatWorkflow):
         self.weight_e1 = Scalar(1.0, 0.0, 100000.0, 4)
         self.weight_e2 = Scalar(1.0, 0.0, 100000.0, 4)
 
+    def _clear_low_fit(self) -> None:
+        self._clear_fit("low_temperature", "low_t_fit")
+
+    def _clear_debye_fit(self) -> None:
+        self._clear_fit("debye_einstein", "debye_einstein_fit", "debye_einstein_residual")
+
     def _load_selected(self, dataset: Dataset) -> None:
         self.mass.setValue(dataset.metadata.get("sample_mass_mg", 0))
         self.formula.setText(dataset.metadata.get("formula", ""))
@@ -295,7 +318,7 @@ class Transport(Analysis, TransportWorkflow):
 
     def __init__(self, state: ProjectState):
         super().__init__(state)
-        self.fit_result, self.geometry_status = Text(), Text()
+        self.fit_result, self.geometry_status = ResultTable(), Text()
         self.arrhenius_x = Choice([('1/T (K⁻¹)', 'inverse'), ('1000/T (K⁻¹)', 'thousand')])
         self.bridge = Choice()
         self.display_mode = Choice([('Normal', 'normal'), ('Arrhenius', 'arrhenius'), ('Mott variable-range hopping', 'vrh')])
@@ -359,7 +382,7 @@ class CustomPlot(Analysis, GenericWorkflow):
     def __init__(self, state: ProjectState):
         super().__init__(state)
         self.molar_mass_label, self.moles_label = Text(), Text()
-        self.fit_result, self.variables_label = Text(), Text()
+        self.fit_result, self.variables_label = ResultTable(), Text()
         self.expression = Text('')
         self.figure_dpi = Integer(300, 72, 1200)
         self.figure_height = Scalar(11.0, 4.0, 60.0, 2)

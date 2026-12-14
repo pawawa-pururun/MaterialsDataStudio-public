@@ -4,9 +4,9 @@
 
 XRD・MPMS・PPMSの測定データを読み込み、比較・解析し、独立したGraph Editorで発表・論文用の図を作るデスクトップアプリです。
 
-**現行版：0.18.2 · Windows 11/10 x64・Linux x86_64・macOS 15以降のApple Silicon対応。**
+**現行版：0.18.3 · Windows 11/10 x64・Linux x86_64・macOS 15以降のApple Silicon対応。**
 
-v0.18.2ではライト・ダークモードの画面デザインを更新しました。材料解析ではグラフの操作をタイトル右側にまとめ、MPMS・PPMSの表示設定をグラフの下から開けます。共通の色選択画面では標準パレット、RGB/HSL、不透明度を設定できます。Windows導入版はアプリ内更新に対応します。Apple Silicon用DMGはDeveloper ID署名とAppleの公証なしで配布します。
+v0.18.3ではSearch–Match、Peak Fitting、Sequential Le Bailのグラフ操作を統一し、Materials Analysisのフィット結果を表で確認できるようにしました。別ウインドウで実行したフィットの結果は、実行した画面で確認・出力できます。MPMSはχT表示に対応します。Graph Editorではトレースや軸の元の色を保って輪郭を表示し、図形・注釈のパレットから塗りつぶしなしを選べます。Windows導入版はアプリ内更新に対応します。Apple Silicon用DMGはDeveloper ID署名とAppleの公証なしで配布します。
 
 この版で新しく保存するセッションは、新形式に対応するv0.15.2以降の版で開いてください。
 旧版でも作業を続ける場合は、元ファイルを別に保管してください。

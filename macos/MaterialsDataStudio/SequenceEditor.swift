@@ -21,6 +21,7 @@ struct RefinementState: Decodable {
     let busy, paused, queued: Bool
     let name, variable, unit, message: String
     let preview: Data?
+    let plotInfo: PlotInfo?
     let limits: [Double]?
 }
 
@@ -44,6 +45,7 @@ struct SequenceEditor: View {
     @State private var variable = ""
     @State private var unit = ""
     @State private var preview: NSImage?
+    @State private var plotInfo: PlotInfo?
     @State private var showGraph = false
     @State private var metric = "a"
     @State private var field = "Observed"
@@ -70,7 +72,7 @@ struct SequenceEditor: View {
                         .frame(minWidth: 520)
                         .disabled(state.busy || model.busy)
                     if let preview {
-                        Image(nsImage: preview).resizable().scaledToFit()
+                        AnalysisPreview(image: preview, info: plotInfo)
                             .frame(minWidth: 170, idealWidth: 320)
                     }
                 }
@@ -113,6 +115,7 @@ struct SequenceEditor: View {
             }
             .onChange(of: state.preview) { _, data in
                 preview = data.flatMap { NSImage(data: $0) }
+                plotInfo = state.plotInfo
             }
             .task(id: state.busy && !state.paused && model.error == nil) {
                 while !Task.isCancelled && state.busy && !state.paused && model.error == nil {

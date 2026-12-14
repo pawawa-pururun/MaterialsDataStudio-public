@@ -10,13 +10,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from PySide6.QtCore import QEventLoop, QPoint, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QPoint, QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication
 
 from materials_data_studio.tools.graph_annotation_dialog import (
     AnnotationDialog,
-    AnnotationTypeDialog,
 )
 from materials_data_studio.tools.graph_calculation import WaveCalculationDialog
 from materials_data_studio.tools.graph_drawing import DrawingDialog
@@ -29,7 +28,7 @@ from materials_data_studio.tools.graph_wave_dialogs import TextImportDialog, Wav
 from materials_data_studio.tools.graph_window import GraphEditorWindow
 from materials_data_studio.tools.pxp_model import PxpDocument, PxpDrawing, PxpTable, PxpWave
 from materials_data_studio.tools.pxp_recreation import parse_recreation
-from materials_data_studio.ui.theme import style_sheet
+from materials_data_studio.ui.theme import apply_application_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,10 +36,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def main() -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen")
     application = QApplication.instance() or QApplication([])
-    from manual_fonts import configure_capture_fonts
+    from manual_fonts import configure_capture_fonts, wait_for_popup
     configure_capture_fonts(application)
     application.setStyle("Fusion")
-    application.setStyleSheet(style_sheet("light"))
+    apply_application_theme(application, "light")
     x = np.linspace(0, 10, 201)
     y = 1 + 0.5 * np.sin(x)
     image = np.exp(-((x[:, None] - 5.0) ** 2) / 3) * (
@@ -132,28 +131,19 @@ EndMacro
         tree.setCurrentItem(graph_items.child(0))
         viewer.select_target("axis", "left")
         record = viewer.property_widgets["axis"]
-        tabs = record["sections"]
-        for index in range(tabs.count()):
-            if tabs.tabText(index) == "Ticks and Grids":
-                tabs.setCurrentIndex(index)
-                break
+        sections = record["sections"]
         viewer.apply_properties("axis", "left", {"grid": 2, "grid_from": 0, "grid_to": 90, "grid_style": 3})
+        sections.focus_property("Ticks and Grids", record["widgets"]["major_length"][0])
         capture(viewer, "37_graph_editor.png")
+        viewer.property_search.setText("major length")
+        capture(viewer, "102_graph_property_search.png")
+        viewer.property_search.clear()
         viewer.apply_properties("axis", "left", {"label": "Intensity (a.u.)", "no_label": 1})
-        for index in range(tabs.count()):
-            if tabs.tabText(index) == "Label Options":
-                tabs.setCurrentIndex(index)
-                break
+        label_panel, label_toggle, _ = sections.sections["Label Options"]
+        label_toggle.setChecked(True)
+        sections.ensureWidgetVisible(label_panel)
         capture(viewer, "98_graph_axis_label_options.png")
         assert viewer.editor is not None
-        annotation = AnnotationTypeDialog(viewer, viewer.editor.document, "Signal", "text0")
-        annotation.show()
-        capture(annotation, "45_graph_annotation.png")
-        annotation.close()
-        viewer.command_workspace.console_dock.show()
-        viewer.resizeDocks([viewer.command_workspace.console_dock], [175], Qt.Orientation.Vertical)
-        viewer.command_workspace.output.setPlainText("Working waves: position, signal, reference")
-        capture(viewer, "57_command_window.png")
         from materials_data_studio.tools.graph_waves import edit_data_folder, rename_wave
 
         working = viewer.editor.document
@@ -166,7 +156,7 @@ EndMacro
         application.processEvents()
         point = tree.visualItemRect(folder).center()
         tree.customContextMenuRequested.emit(point)
-        application.processEvents()
+        wait_for_popup()
         view = viewer.grab()
         menu = viewer.context_menu
         painter = QPainter(view)
@@ -222,7 +212,7 @@ EndMacro
     event = SimpleNamespace(x=0, y=0, inaxes=ax, button=3)
     menu = graph_context_menu(viewer, event)
     menu.popup(viewer.canvas.mapToGlobal(viewer.rubber_band.geometry().bottomRight()))
-    application.processEvents()
+    wait_for_popup()
     capture = viewer.grab()
     painter = QPainter(capture)
     painter.drawPixmap(viewer.mapFromGlobal(menu.pos()), menu.grab())
@@ -234,7 +224,7 @@ EndMacro
     event.x, event.y = artist.get_transform().transform((5, 1 + 0.5 * np.sin(5)))
     menu = graph_context_menu(viewer, event)
     menu.popup(viewer.mapToGlobal(QPoint(710, 70)))
-    application.processEvents()
+    wait_for_popup()
     capture = viewer.grab()
     painter = QPainter(capture)
     painter.drawPixmap(viewer.mapFromGlobal(menu.pos()), menu.grab())
@@ -295,7 +285,7 @@ EndMacro
     application.processEvents()
     combo = viewer.property_widgets["trace"]["widgets"]["marker"][0]
     combo.showPopup()
-    application.processEvents()
+    wait_for_popup()
     capture = viewer.grab()
     popup = combo.view().window()
     painter = QPainter(capture)
@@ -312,7 +302,7 @@ EndMacro
     viewer.select_target("drawing", "1")
     application.processEvents()
     viewer.grab().save(str(ROOT / "docs/screenshots/49_graph_drawing_toolbar.png"), "PNG")
-    drawing_dialog = DrawingDialog(viewer, viewer.editor.document.graph("Signal").drawings[0])
+    drawing_dialog = DrawingDialog(viewer, viewer.editor.document.graph("Signal").drawings[1])
     drawing_dialog.show()
     application.processEvents()
     drawing_dialog.grab().save(str(ROOT / "docs/screenshots/50_graph_drawing_edit.png"), "PNG")
@@ -341,7 +331,7 @@ EndMacro
     image_combo = viewer.property_widgets["image"]["widgets"]["color_table"][0]
     viewer.select_target("image", viewer.editor.document.graph("Map").images[0].wave)
     image_combo.showPopup()
-    application.processEvents()
+    wait_for_popup()
     capture = viewer.grab()
     popup = image_combo.view().window()
     painter = QPainter(capture)

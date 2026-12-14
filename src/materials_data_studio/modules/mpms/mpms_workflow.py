@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+from materials_data_studio.core.fit_datasets import is_saved_fit, save_fit_curve
+from materials_data_studio.core.fit_results import ResultRow
 from materials_data_studio.core.measurement_branches import share_sample
 from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle, source_sha256
 from materials_data_studio.core.source_io import ImportedSource
@@ -123,7 +125,7 @@ class MpmsWorkflow:
 
     @staticmethod
     def _branch_style(dataset: Dataset, branch: str) -> PlotStyle:
-        if dataset.metadata.get("measurement_parent"):
+        if dataset.metadata.get("measurement_parent") or dataset.metadata.get("fit_model"):
             return dataclasses.replace(dataset.plot_style)
         stored = dataset.metadata.get(f"{branch.lower()}_style")
         if isinstance(stored, dict):
@@ -169,8 +171,19 @@ class MpmsWorkflow:
                     sample_weight_mg=float(dataset.metadata["sample_weight_mg"]),
                     molar_mass_g_mol=float(dataset.metadata.get("molar_mass_g_mol", 1.0)),
                 )
-                values = inverse if mode == "chi_inverse" else susceptibility
-                y_label = "χ⁻¹ (mol Oe emu⁻¹)" if mode == "chi_inverse" else "χ (emu mol⁻¹ Oe⁻¹)"
+                if mode == "chi_t":
+                    values = susceptibility * temperature
+                    y_label = "χT (emu·K/mol/Oe)"
+                elif mode == "chi_inverse":
+                    values = inverse
+                    y_label = "χ⁻¹ (mol Oe emu⁻¹)"
+                else:
+                    values = susceptibility
+                    y_label = "χ (emu mol⁻¹ Oe⁻¹)"
+            if dataset.metadata.get("fit_model"):
+                curves.append(CurveSpec(temperature, values, dataset.display_name, dataset.plot_style,
+                                        stack_group=str(dataset.metadata.get("fit_source", ""))))
+                continue
             split = self._split_for(dataset)
             zfc_t_raw, fc_t_raw = split_branches(temperature, split)
             zfc_y_raw, fc_y_raw = split_branches(values, split)
@@ -187,6 +200,7 @@ class MpmsWorkflow:
                         zfc_y,
                         dataset.display_name if dataset.metadata.get("measurement_parent") else f"{dataset.display_name} ZFC",
                         self._branch_style(dataset, "ZFC"),
+                        stack_group=dataset.dataset_id,
                     )
                 )
             if len(fc_t):
@@ -196,10 +210,11 @@ class MpmsWorkflow:
                         fc_y,
                         f"{dataset.display_name} FC",
                         self._branch_style(dataset, "FC"),
+                        stack_group=dataset.dataset_id,
                     )
                 )
             fit_data = dataset.analysis_results.get("curie_weiss_fit")
-            if mode == "chi_inverse" and isinstance(fit_data, dict):
+            if mode == "chi_inverse" and isinstance(fit_data, dict) and not is_saved_fit(dataset, "curie_weiss_fit"):
                 result = FitResult(**fit_data)
                 fit_t = np.linspace(result.t_min, result.t_max, 400)
                 fit_style = PlotStyle(
@@ -219,7 +234,7 @@ class MpmsWorkflow:
         return PlotSpec(
             "Temperature (K)",
             y_label,
-            curves,
+            self.plot_stacking.apply(curves),
             legend_enabled=self.legend_enabled.isChecked(),
             figure_width_cm=self.figure_width.value(),
             figure_height_cm=self.figure_height.value(),
@@ -234,7 +249,7 @@ class MpmsWorkflow:
                 raise ValueError("Select an MPMS dataset first.")
             self._report_warning("Curie-Weiss Fit", "Select an MPMS dataset first.")
             return
-        if self.mt_mode.currentData() != "chi_inverse":
+        if dataset.metadata.get("fit_model") or self.mt_mode.currentData() != "chi_inverse":
             if on_error is not None:
                 raise ValueError("Switch to χ⁻¹–T mode to fit Curie–Weiss parameters.")
             self._report_warning("Curie-Weiss Fit",
@@ -290,12 +305,37 @@ class MpmsWorkflow:
     def _finish_curie_fit(
         self: Any, dataset: Dataset, fit_t: np.ndarray, fit_y: np.ndarray, result: FitResult, options: dict[str, Any] | None = None
     ) -> None:
+        self._set_result_summary(dataset)
         self.show_results(0)
         dataset.analysis_results["curie_weiss_fit"] = dataclasses.asdict(result)
+        temperature = np.asarray(dataset.raw_data["temperature_k"], dtype=float)
+        field = np.asarray(dataset.raw_data["field_oe"], dtype=float)
+        if not dataset.metadata.get("measurement_parent"):
+            split = self._split_for(dataset)
+            position = int(result.branch == "FC")
+            temperature, field = (np.asarray(split_branches(values, split)[position], dtype=float)
+                                  for values in (temperature, field))
+        selected = (temperature >= result.t_min) & (temperature <= result.t_max)
+        temperature, field = temperature[selected], field[selected]
+        order = np.argsort(temperature, kind="stable")
+        temperature, field = temperature[order], field[order]
+        inverse = curie_weiss_inverse(temperature, result.c, result.theta, result.chi0)
+        mass = float(dataset.metadata["sample_weight_mg"])
+        molar_mass = float(dataset.metadata["molar_mass_g_mol"])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            moment = (mass * 1.e-3 / molar_mass) * field / inverse
+        if temperature.size:
+            save_fit_curve(
+                self.state, dataset, "curie_weiss_fit", "Curie–Weiss fit",
+                {"temperature_k": temperature, "field_oe": field, "moment_emu": moment},
+                {"sample_weight_mg": mass, "molar_mass_g_mol": molar_mass,
+                 "molar_mass_confirmed": True, "formula": dataset.metadata.get("formula", "")},
+            )
+            self.dataset_list.refresh()
         dataset.metadata.pop("analysis_status", None)
         from materials_data_studio.core.processing import record_operation
         record_operation(dataset, "curie_weiss", {"x": "__mpms_temperature", "y": "__mpms_inverse", "minimum_k": result.t_min, "maximum_k": result.t_max, **(options or {"c_init": result.c, "theta_init": result.theta, "chi0_init": result.chi0, "branch": result.branch})})
-        self.fit_result.setPlainText(result.to_text())
+        self._show_curie_result(result)
         predicted = curie_weiss_inverse(fit_t, result.c, result.theta, result.chi0)
         residual_spec = PlotSpec(
             "Temperature (K)",
@@ -323,7 +363,7 @@ class MpmsWorkflow:
         curves: list[CurveSpec] = []
         selected_segment_indices = self._selected_segments()
         for dataset in self.state.visible_datasets(ModuleType.MPMS):
-            if dataset.metadata.get("measurement_container"):
+            if dataset.metadata.get("measurement_container") or dataset.metadata.get("fit_model"):
                 continue
             field = np.asarray(dataset.raw_data["field_oe"], dtype=float)
             if self.center_zero.isChecked():
@@ -365,7 +405,7 @@ class MpmsWorkflow:
         return PlotSpec(
             f"Field ({field_unit.value})",
             vertical_unit.value,
-            curves,
+            self.plot_stacking.apply(curves),
             legend_enabled=self.legend_enabled.isChecked(),
             figure_width_cm=self.figure_width.value(),
             figure_height_cm=self.figure_height.value(),
@@ -398,9 +438,7 @@ class MpmsWorkflow:
 
     def _restore_fit(self: Any, dataset: Dataset) -> None:
         fit_data = dataset.analysis_results.get("curie_weiss_fit")
-        self.fit_result.setPlainText(
-            FitResult(**fit_data).to_text() if isinstance(fit_data, dict) else ""
-        )
+        self._show_curie_result(FitResult(**fit_data) if isinstance(fit_data, dict) else None)
         residual_curves = []
         if isinstance(fit_data, dict):
             result = FitResult(**fit_data)
@@ -416,10 +454,38 @@ class MpmsWorkflow:
             residual_curves = [CurveSpec(temperature[mask], inverse[mask] - curie_weiss_inverse(temperature[mask], result.c, result.theta, result.chi0), "Residual", PlotStyle(color="#475569", marker="o", line_style="none"))]
         self._set_residual(PlotSpec("Temperature (K)", "Residual", residual_curves, legend_enabled=False))
 
+    def _show_curie_result(self: Any, result: FitResult | None) -> None:
+        if result is None:
+            self.fit_result.clear()
+            return
+        chi_unit = "emu mol⁻¹ Oe⁻¹"
+        self.fit_result.set_rows((
+            ResultRow("C", result.c, result.c_err if not result.c_fixed else None,
+                      f"K {chi_unit}", "Fixed" if result.c_fixed else ""),
+            ResultRow("θ", result.theta, result.theta_err, "K"),
+            ResultRow("χ₀", result.chi0, result.chi0_err if not result.chi0_fixed else None,
+                      chi_unit, "Fixed" if result.chi0_fixed else ""),
+            ResultRow("μeff", result.mu_eff_calc, unit="μB", state="Derived"),
+            ResultRow("R²", result.r2),
+            ResultRow("Included points", result.point_count),
+            ResultRow("Fit range", f"{result.t_min:.8g} – {result.t_max:.8g}", unit="K"),
+            ResultRow("Branch", result.branch or None),
+        ))
+
+    def _clear_fit(self: Any) -> None:
+        dataset = self.dataset_list.current_dataset()
+        if dataset is None:
+            return
+        dataset.analysis_results.pop("curie_weiss_fit", None)
+        self.state.modified = True
+        self._load_selected(dataset)
+
+
 
 class MpmsModuleState:
     def serialize_state(self: Any) -> dict[str, Any]:
         if self.widget is not None:
+            self._state["stacking"] = self.widget.plot_stacking.serialize()
             self._state["active_sub_tab"] = self.widget.tabs.currentIndex()
             self._state["splitter_sizes"] = self.widget.splitter.sizes()
             self._state["mt"] = {
@@ -450,6 +516,7 @@ class MpmsModuleState:
     def restore_state(self: Any, state: dict[str, Any]) -> None:
         self._state = dict(state)
         if self.widget is not None:
+            self.widget.plot_stacking.restore(state.get("stacking", {}))
             self.widget.tabs.setCurrentIndex(int(state.get("active_sub_tab", 0)))
             sizes = state.get("splitter_sizes")
             if isinstance(sizes, list):

@@ -45,14 +45,21 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
     render_plot,
 )
 from materials_data_studio.ui.action_layout import button_role, install_dataset_import
-from materials_data_studio.ui.analysis_canvas import AnalysisCanvas, reveal_results
+from materials_data_studio.ui.analysis_canvas import (
+    AnalysisCanvas,
+    add_ppms_log_action,
+    reveal_results,
+    set_result_summary,
+)
 from materials_data_studio.ui.dialogs import show_error, show_warning
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.fit_results import FitResultTable
 from materials_data_studio.ui.measurement_tree import MeasurementTree
 from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
 from materials_data_studio.ui.panels import dataset_context, install_settings_panel
+from materials_data_studio.ui.plot_stacking import PlotStacking
 from materials_data_studio.ui.style_inputs import ColorButton, ColorEdit, StyleCombo, get_plot_color
 from materials_data_studio.ui.tasks import blocking_task, run_task
 from materials_data_studio.ui.workspace_layout import (
@@ -64,11 +71,22 @@ from materials_data_studio.ui.workspace_layout import (
 
 
 class HeatCapacityWidget(QWidget, HeatWorkflow):
-    show_results = reveal_results
-
     """Load, segment, fit, integrate, and export PPMS Heat Capacity data."""
 
     kind = "heat_capacity"
+
+
+    show_results = reveal_results
+    _set_result_summary = set_result_summary
+
+    def _report_error(self, *args, **kwargs):
+        return show_error(self, *args, **kwargs)
+
+    def _report_warning(self, *args, **kwargs):
+        return show_warning(self, *args, **kwargs)
+
+    def _run_task(self, *args, **kwargs):
+        return run_task(self, *args, **kwargs)
 
     def __init__(self, state: ProjectState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -80,15 +98,18 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
             dataset_predicate=lambda dataset: dataset.metadata.get("ppms_kind") == self.kind,
             kind=self.kind,
         )
-        self.cp_plot = create_plot_widget()
-        self.ct_plot = create_plot_widget()
+        self.cp_plot = create_plot_widget(analysis_legend=True)
+        self.ct_plot = create_plot_widget(analysis_legend=True)
+        self.ct_temperature_plot = create_plot_widget(analysis_legend=True)
         self.plot_widget = self.cp_plot
         self.plot_tabs = QTabWidget()
+        self.plot_tabs.setProperty("plotModeTabs", True)
         self.plot_tabs.setDocumentMode(True)
         self.plot_tabs.tabBar().setProperty("navigation", "plot")
         self.plot_tabs.tabBar().setExpanding(False)
         self.plot_tabs.addTab(self.cp_plot, "Cp–T")
-        self.plot_tabs.addTab(self.ct_plot, "C/T–T²")
+        self.plot_tabs.addTab(self.ct_plot, "Cp/T–T²")
+        self.plot_tabs.addTab(self.ct_temperature_plot, "Cp/T–T")
         self.plot_tabs.currentChanged.connect(self._plot_tab_changed)
         self.residual_widget = create_plot_widget()
         self._build_controls()
@@ -140,12 +161,12 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.plot_mode = QComboBox()
         self.plot_mode.addItem("Cp vs T", "cp_t")
         self.plot_mode.addItem("C/T vs T²", "cp_over_t")
-        self.plot_mode.currentIndexChanged.connect(self.refresh_plot)
+        self.plot_mode.addItem("C/T vs T", "cp_over_t_linear")
         self.unit = QComboBox()
         self.unit.addItem("Raw sample heat capacity (µJ/K)", "raw")
         self.unit.addItem("Molar heat capacity (J mol⁻¹ K⁻¹)", "molar")
         self.unit.currentIndexChanged.connect(self.refresh_plot)
-        self.log_y = QCheckBox("Logarithmic y axis")
+        self.log_y = QCheckBox("Log Y")
         self.log_y.toggled.connect(self.refresh_plot)
         self.legend = QCheckBox("Show legend")
         self.legend.setChecked(True)
@@ -176,8 +197,7 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.run_low = QPushButton("Run Low-T Fit")
         button_role(self.run_low, "primary")
         self.run_low.clicked.connect(self._run_low_fit)
-        self.low_result = QLabel("No low-temperature fit.")
-        self.low_result.setWordWrap(True)
+        self.low_result = FitResultTable()
         self.show_low_residual = QCheckBox("Show low-T residuals")
         self.show_low_residual.toggled.connect(self.refresh_plot)
 
@@ -211,8 +231,7 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.run_de = QPushButton("Run Debye–Einstein Fit")
         button_role(self.run_de, "primary")
         self.run_de.clicked.connect(self._run_debye_fit)
-        self.de_result = QLabel("No Debye–Einstein fit.")
-        self.de_result.setWordWrap(True)
+        self.de_result = FitResultTable()
         self.show_de_residual = QCheckBox("Show Debye–Einstein residuals")
         self.show_de_residual.setChecked(True)
         self.show_de_residual.toggled.connect(self.refresh_plot)
@@ -221,13 +240,13 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.entropy_max = self._spin(0.001, 1e5, 300)
         self.run_entropy = QPushButton("Integrate ΔCp/T")
         self.run_entropy.clicked.connect(self._run_entropy)
-        self.entropy_result = QLabel("No entropy result.")
-        self.entropy_result.setWordWrap(True)
+        self.entropy_result = FitResultTable()
 
     def _build_layout(self) -> None:
         left = QGroupBox("Heat Capacity Datasets")
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(self.dataset_list)
+        self.plot_stacking = PlotStacking(self.dataset_list, "heat_capacity", self.refresh_plot)
         import_button = QPushButton("Import Heat Capacity DAT")
         import_button.setProperty("primary", True)
         import_button.clicked.connect(self.choose_import_files)
@@ -275,6 +294,9 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         low_form.addRow(self.low_weighted)
         low_form.addRow(self.fix_low_gamma)
         low_form.addRow(self.run_low)
+        clear_low = QPushButton("Clear fit result")
+        clear_low.clicked.connect(lambda: self._clear_fit("low_temperature", "low_t_fit"))
+        low_form.addRow(clear_low)
         low_form.addRow(self.show_low_residual)
         de_card = QGroupBox("Debye–Einstein Fit")
         de_form = QFormLayout(de_card)
@@ -305,6 +327,11 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
             de_form.addRow(widget)
         de_form.addRow("Excluded T ranges", self.excluded_ranges)
         de_form.addRow(self.run_de)
+        clear_de = QPushButton("Clear fit result")
+        clear_de.clicked.connect(lambda: self._clear_fit(
+            "debye_einstein", "debye_einstein_fit", "debye_einstein_residual",
+        ))
+        de_form.addRow(clear_de)
         de_form.addRow(self.show_de_residual)
         entropy_card = QGroupBox("Residual Entropy")
         entropy_form = QFormLayout(entropy_card)
@@ -348,8 +375,9 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         canvas = splitter.widget(1)
         if isinstance(canvas, AnalysisCanvas):
             canvas.set_legend(self.legend)
+            add_ppms_log_action(canvas, self.dataset_list, "Heat Capacity")
             canvas.set_plot_mode(self.plot_tabs)
-            canvas.add_plot_settings(display_card)
+            canvas.add_plot_settings(display_card, choices={self.unit: ("µJ/K", "J mol⁻¹ K⁻¹")})
 
     def choose_import_files(self) -> None:
         names, _ = QFileDialog.getOpenFileNames(
@@ -378,6 +406,7 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         from materials_data_studio.ui.branch_controls import branch_context
         branch_context(self, dataset)
         if dataset is None:
+            self._refresh_results(None)
             return
         controls = (
             self.mass,
@@ -501,28 +530,26 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.refresh_plot()
 
     def refresh_plot(self) -> None:
-        plot = self.plot_tabs.currentWidget()
-        if plot is self.ct_plot:
-            render_plot(self.ct_plot, self.build_plot_spec("cp_over_t"))
-        else:
-            render_plot(self.cp_plot, self.build_plot_spec("cp_t"))
+        from materials_data_studio.plotting.pyqtgraph_backend import link_residual_plot
+
+        index = self.plot_tabs.currentIndex()
+        plot = (self.cp_plot, self.ct_plot, self.ct_temperature_plot)[index]
+        render_plot(plot, self.build_plot_spec())
         residual = self._residual_spec()
         render_plot(self.residual_widget, residual)
-        if residual.curves and residual.x_label == "Temperature (K)":
-            self.residual_widget.addItem(
-                pg.InfiniteLine(
-                    pos=0,
-                    angle=0,
-                    pen=pg.mkPen("#64748B", style=Qt.PenStyle.DashLine),
-                )
-            )
+        if residual.curves:
+            self.residual_widget.addItem(pg.InfiniteLine(
+                pos=0, angle=0, pen=pg.mkPen("#64748B", style=Qt.PenStyle.DashLine),
+            ))
+            bounds = (self.entropy_min.value(), self.entropy_max.value())
             region = pg.LinearRegionItem(
-                values=(self.entropy_min.value(), self.entropy_max.value()),
-                movable=False,
-                brush=pg.mkBrush(37, 99, 235, 35),
-                pen=pg.mkPen(None),
+                values=tuple(t * t for t in bounds) if index == 1 else bounds,
+                movable=False, brush=pg.mkBrush(37, 99, 235, 35), pen=pg.mkPen(None),
             )
-            self.residual_widget.addItem(region)
+            residual_item = self.residual_widget.getPlotItem()
+            assert residual_item is not None
+            residual_item.addItem(region, ignoreBounds=True)
+            link_residual_plot(plot, self.residual_widget)
         set_residual_available(self.residual_widget, bool(residual.curves))
         self.dataset_list.refresh_diagnostics()
 
@@ -601,13 +628,5 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
     def apply_theme(self, theme: str) -> None:
         apply_plot_theme(self.cp_plot, theme)
         apply_plot_theme(self.ct_plot, theme)
+        apply_plot_theme(self.ct_temperature_plot, theme)
         apply_plot_theme(self.residual_widget, theme)
-
-    def _report_error(self, *args, **kwargs):
-        return show_error(self, *args, **kwargs)
-
-    def _report_warning(self, *args, **kwargs):
-        return show_warning(self, *args, **kwargs)
-
-    def _run_task(self, *args, **kwargs):
-        return run_task(self, *args, **kwargs)

@@ -148,9 +148,7 @@ class IgorMatplotlibRenderer:
                     continue
                 axis.label.axes = ax
                 mapping[axis.label] = ("label", identifier)
-                for tick in axis.get_major_ticks() + axis.get_minor_ticks():
-                    for artist in (tick.label1, tick.label2, tick.tick1line, tick.tick2line):
-                        mapping[artist] = ("axis", identifier)
+                mapping[axis] = ("axis", identifier)
                 position = layout.get("labels", {}).get(identifier)
                 if position:
                     offset = position["offset_points"] * scale * figure.dpi / 72
@@ -163,6 +161,10 @@ class IgorMatplotlibRenderer:
             for side, spine in ax.spines.items():
                 mapping[spine] = ("axis", (y_name if graph.swap_xy else x_name) if side in {"bottom", "top"} else (x_name if graph.swap_xy else y_name))
         for artist in figure.findobj():
+            trace_name = getattr(artist, "_mds_trace_name", None)
+            if trace_name is not None:
+                mapping[artist] = ("trace", trace_name)
+                continue
             gid = artist.get_gid()
             if not gid or ":" not in gid:
                 continue

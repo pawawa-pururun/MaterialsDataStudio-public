@@ -49,26 +49,44 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
     render_plot,
 )
 from materials_data_studio.ui.action_layout import ActionBar, button_role, install_dataset_import
-from materials_data_studio.ui.analysis_canvas import AnalysisCanvas, reveal_results
+from materials_data_studio.ui.analysis_canvas import (
+    AnalysisCanvas,
+    add_ppms_log_action,
+    reveal_results,
+    set_result_summary,
+)
 from materials_data_studio.ui.array_table import ArrayTableModel
 from materials_data_studio.ui.dialogs import show_error, show_warning
 from materials_data_studio.ui.file_dialogs import QFileDialog
+from materials_data_studio.ui.fit_results import FitResultTable
 from materials_data_studio.ui.measurement_tree import MeasurementTree
 from materials_data_studio.ui.numeric_inputs import (
     FlexibleDoubleSpinBox as QDoubleSpinBox,
 )
 from materials_data_studio.ui.panels import dataset_context, install_settings_panel
+from materials_data_studio.ui.plot_stacking import PlotStacking
 from materials_data_studio.ui.style_inputs import ColorButton, ColorEdit, StyleCombo, get_plot_color
 from materials_data_studio.ui.tasks import blocking_task, run_task
 from materials_data_studio.ui.workspace_layout import WorkspaceSplitter, install_workspace
 
 
 class GenericPpmsWidget(QWidget, GenericWorkflow):
-    show_results = reveal_results
-
     """Read, calculate, edit, plot, and fit arbitrary PPMS columns."""
 
     kind = "generic"
+
+
+    show_results = reveal_results
+    _set_result_summary = set_result_summary
+
+    def _report_error(self, *args, **kwargs):
+        return show_error(self, *args, **kwargs)
+
+    def _report_warning(self, *args, **kwargs):
+        return show_warning(self, *args, **kwargs)
+
+    def _run_task(self, *args, **kwargs):
+        return run_task(self, *args, **kwargs)
 
     def __init__(self, state: ProjectState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -79,7 +97,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
             dataset_predicate=lambda dataset: dataset.metadata.get("ppms_kind") == self.kind,
             kind=self.kind,
         )
-        self.plot_widget = create_plot_widget()
+        self.plot_widget = create_plot_widget(analysis_legend=True)
         self._build_controls()
         self._build_layout()
         from materials_data_studio.ui.branch_controls import BranchControls
@@ -139,7 +157,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         self.legend = QCheckBox("Show legend")
         self.legend.setChecked(True)
         self.legend.toggled.connect(self.refresh_plot)
-        self.log_y = QCheckBox("Logarithmic y axis")
+        self.log_y = QCheckBox("Log Y")
         self.log_y.toggled.connect(self.refresh_plot)
         self.style_color = ColorButton("#2563EB", choose=False)
         self.style_color.clicked.connect(self._choose_color)
@@ -162,8 +180,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         self.run_fit.clicked.connect(self._run_fit)
         self.clear_fit = QPushButton("Clear fit result")
         self.clear_fit.clicked.connect(self._clear_fit)
-        self.fit_result = QLabel("No curve fit.")
-        self.fit_result.setWordWrap(True)
+        self.fit_result = FitResultTable()
 
         self.figure_width = self._spin(4, 60, 16, 2)
         self.figure_height = self._spin(4, 60, 11, 2)
@@ -176,6 +193,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         left = QGroupBox("Generic PPMS Datasets")
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(self.dataset_list)
+        self.plot_stacking = PlotStacking(self.dataset_list, "generic", self.refresh_plot)
         import_button = QPushButton("Import arbitrary PPMS DAT")
         import_button.setProperty("primary", True)
         import_button.clicked.connect(self.choose_import_files)
@@ -263,6 +281,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         canvas = splitter.widget(1)
         if isinstance(canvas, AnalysisCanvas):
             canvas.set_legend(self.legend)
+            add_ppms_log_action(canvas, self.dataset_list, "Generic")
             canvas.add_plot_settings(plot_card, display_card)
 
     def choose_import_files(self) -> None:
@@ -300,6 +319,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         self.y_axis.clear()
         if dataset is None:
             self.variables_label.setPlainText("Import a dataset to see available symbols.")
+            self._refresh_fit_result(None)
             return
         self.sample_weight.setValue(float(dataset.metadata.get("sample_weight_mg", 0)))
         self.formula.setText(str(dataset.metadata.get("formula", "")))
@@ -505,12 +525,3 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
 
     def apply_theme(self, theme: str) -> None:
         apply_plot_theme(self.plot_widget, theme)
-
-    def _report_error(self, *args, **kwargs):
-        return show_error(self, *args, **kwargs)
-
-    def _report_warning(self, *args, **kwargs):
-        return show_warning(self, *args, **kwargs)
-
-    def _run_task(self, *args, **kwargs):
-        return run_task(self, *args, **kwargs)

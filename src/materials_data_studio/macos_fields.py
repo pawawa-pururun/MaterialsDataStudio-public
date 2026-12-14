@@ -96,6 +96,23 @@ class Flag(Field):
         self.checked = value
 
 
+class ResultTable:
+    def __init__(self) -> None:
+        self.rows: list[list[str]] = []
+
+    def toPlainText(self) -> str:
+        return "\n".join("\t".join(row) for row in self.rows)
+
+    def set_rows(self, rows) -> None:
+        from materials_data_studio.core.fit_results import _display
+
+        self.rows = [[row.parameter, _display(row.value, 8), _display(row.error, 4), row.unit, row.state]
+                     for row in rows]
+
+    def clear(self) -> None:
+        self.rows.clear()
+
+
 class Text(Field):
     def __init__(self, text: str = ""):
         self.content = text
