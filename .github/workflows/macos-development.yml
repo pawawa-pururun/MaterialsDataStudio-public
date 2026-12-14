@@ -137,6 +137,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A previous verified package may have finished before publication was skipped.
+          # The source job validates the workflow, repository, main SHA and successful run.
+          if [ -n "$EXISTING_RUN" ]; then
+            api="repos/$GITHUB_REPOSITORY/actions"
+            artifact=$(gh api "$api/runs/$EXISTING_RUN/artifacts" --jq '.artifacts[] | select(.name == "verified-macos-development-assets" and .expired == false) | [.id,.digest] | @tsv')
+            if [ -n "$artifact" ]; then
+              read -r id digest <<< "$artifact"
+              [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+              archive="$RUNNER_TEMP/verified.zip"
+              gh api "$api/artifacts/$id/zip" > "$archive"
+              echo "${digest#sha256:}  $archive" | shasum -a 256 -c -
+              unzip -q "$archive" -d "$RUNNER_TEMP/mac-release"
+              exit 0
+            fi
+          fi
           uv run --no-sync python -m scripts.macos_development_ci prepare \
             --version "$DEVELOPMENT_VERSION" --assets "$RUNNER_TEMP/mac-release" \
             --from-run "$EXISTING_RUN" --source-commit "$SOURCE_COMMIT"
@@ -150,6 +165,7 @@ jobs:
           retention-days: 7
 
   publish:
+    if: "!cancelled() && inputs.publish && needs.source.result == 'success' && needs.release-package.result == 'success'"
     needs: [source, release-package]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
