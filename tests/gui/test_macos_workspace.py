@@ -912,3 +912,22 @@ def test_heat_branch_preview_and_linear_axis(measurement_worker):
     assert worker.analysis is not None
     view = worker.analysis.active_analysis()
     assert (view.low_min.value(), view.low_max.value()) == (4, 81)
+
+
+def test_native_standard_template_from_fresh_workspace(tmp_path, monkeypatch):
+    from materials_data_studio.tools.graph_waves import empty_document, make_wave, put_waves
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    doc = empty_document()
+    doc.current = put_waves(doc, [make_wave("h", [-1, 0, 1]), make_wave("r", [110, 100, 110])])
+    workspace = Workspace()
+    workspace.open_graph_document(doc)
+    initial = workspace.snapshot()
+    assert not initial["graphTemplates"]
+    assert any(t["id"] == "mr" for t in initial["standardTemplates"])
+    result = workspace.dispatch({"command": "graph_template_standard", "name": "mr",
+                                 "bindings": {"field": "root:h", "resistance": "root:r"}})
+    trace = doc.graph(result["selected"]).traces[0]
+    np.testing.assert_allclose(doc.render_source().wave(trace.y_wave).data, [10, 0, 10])
+    workspace.dispatch({"command": "undo"})
+    assert not doc.current.graphs

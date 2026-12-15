@@ -41,6 +41,7 @@ from materials_data_studio.tools.graph_document import EditableGraphDocument, Gr
 from materials_data_studio.tools.graph_figure_templates import PRESETS, create_figure, figure_slots
 from materials_data_studio.tools.graph_templates import (
     SERIES_STYLES,
+    STANDARD,
     TEMPLATE_NAMES,
     Binding,
     InputColumn,
@@ -62,11 +63,19 @@ from materials_data_studio.ui.tasks import blocking_task
 SERIES_HELP = "Choose a shared X and one Y per series. Check the units and legend labels."
 DATA_FILES = "Measurement files (*.csv *.tsv *.txt *.dat *.xy *.rasx);;All files (*)"
 DESCRIPTIONS: dict[TemplateKind, str] = {
+    **dict.fromkeys(STANDARD, "Check the listed quantities and units before plotting."),
+    "inverse_chi": "Supply background-corrected susceptibility. The optional fit must already be in inverse units.",
+    "mr": "Select a single sweep with exactly one positive resistance at zero field.",
+    "hall": "Pair H and −H values row by row. Use the same units for each pair.",
+    "nyquist": "Enter Im Z with its original sign. The vertical axis displays −Im Z.",
+    "arrhenius": "Enter T in K and resistivity in Ω cm. The logarithm uses 1 Ω cm as reference.",
+    "vrh": "Enter T in K and resistivity in Ω cm. The logarithm uses 1 Ω cm as reference.",
     "lines": SERIES_HELP,
     "scatter": SERIES_HELP,
     "sticks": SERIES_HELP,
     "xy": "Select X and Y. Blank values can appear as gaps.",
     "xrd_stack": "Add scans from bottom to top. For comparison, drop a parent CIF and enter the measured wavelength (Å).",
+    "xrd_parent": "Add scans and a parent CIF with wavelength, or assign reference peak positions and intensities.",
     "xrd_map": "Use a long table with angle, condition and intensity columns on a common angle grid.",
     "xrd_rietveld": "Use supplied calculations and at least one phase. The template plots the residual.",
     "mpms_zfc_fc": "Enter the sample conditions. For separate sweeps, select the FC temperature and field too.",
@@ -488,7 +497,7 @@ class GraphTemplateDialog(QDialog):
             return
         cifs = [path.resolve() for path in paths if path.suffix.lower() == ".cif"]
         paths = [path for path in paths if path.suffix.lower() != ".cif"]
-        if cifs and self.current_kind() not in {"xrd_stack", "xrd_rietveld"}:
+        if cifs and self.current_kind() not in {"xrd_stack", "xrd_parent", "xrd_rietveld"}:
             self.status.setText(tr("Choose XRD stacked scans or Rietveld before adding CIF files."))
             return
         available = [row for row in self.phase_rows if row.expect_cif]
@@ -605,7 +614,7 @@ class GraphTemplateDialog(QDialog):
             self.preset.setCurrentIndex(0)
             self.refresh_sources()
         kind = self.current_kind()
-        stacked, rietveld = kind == "xrd_stack", kind == "xrd_rietveld"
+        stacked, rietveld = kind in {"xrd_stack", "xrd_parent"}, kind == "xrd_rietveld"
         self.preset.setCurrentIndex(0)
         self.add_cif.setVisible(stacked or rietveld)
         self.scans_label.setText(tr("Series" if kind in SERIES_STYLES else "Scans"))
@@ -619,8 +628,8 @@ class GraphTemplateDialog(QDialog):
         self.normalize.setText(tr("Normalize each scan to 100" if stacked else "Normalize to global maximum"))
         self.normalize.setChecked(False)
         self.phase_count.blockSignals(True)
-        self.phase_count.setRange(1 if rietveld else 0, 6 if rietveld else 5)
-        self.phase_count.setValue(1 if rietveld else 0)
+        self.phase_count.setRange(1 if rietveld or kind == "xrd_parent" else 0, 6 if rietveld else 5)
+        self.phase_count.setValue(1 if rietveld or kind == "xrd_parent" else 0)
         self.phase_count.blockSignals(False)
         self.description.setText(tr(DESCRIPTIONS[kind]))
         self.status.clear()
@@ -638,7 +647,7 @@ class GraphTemplateDialog(QDialog):
             self.scan_count.setValue(max(1, len(self.tables[0].table.headings) - 1) if len(self.tables) == 1 else 1)
             self.scan_count.blockSignals(False)
             return
-        if self.current_kind() != "xrd_stack" or self.custom_scan_count:
+        if self.current_kind() not in {"xrd_stack", "xrd_parent"} or self.custom_scan_count:
             return
         count = 1
         if self.uses_separate_scans():
@@ -705,7 +714,7 @@ class GraphTemplateDialog(QDialog):
             ys = [i for i, _ in candidates if i != x]
             index = int(slot.key.split("_")[1]) - 1
             return ys[index] if index < len(ys) else 0
-        if self.current_kind() == "xrd_stack" and self.uses_separate_scans():
+        if self.current_kind() in {"xrd_stack", "xrd_parent"} and self.uses_separate_scans():
             scan = re.fullmatch(r"(angle|scan)_([1-8])", slot.key)
             if slot.key == "angle" or scan is not None:
                 index = int(scan[2]) - 1 if scan else 0
@@ -748,7 +757,7 @@ class GraphTemplateDialog(QDialog):
         kind = self.current_kind()
         slots = figure_slots(self.figure) if self.figure is not None else template_slots(kind, self.scan_count.value(),
                                tuple(i for i, phase in enumerate(self.phase_rows, 1) if phase.cif is None and not phase.expect_cif))
-        self.binding_table.setColumnHidden(4, kind != "xrd_stack" and kind not in SERIES_STYLES)
+        self.binding_table.setColumnHidden(4, kind not in {"xrd_stack", "xrd_parent"} and kind not in SERIES_STYLES)
         self.binding_table.setRowCount(len(slots))
         for index, slot in enumerate(slots):
             combo = QComboBox()
@@ -858,7 +867,7 @@ class GraphTemplateDialog(QDialog):
                 rows = int(match[1]) - 1, int(match[2])
             bindings[key] = Binding(chosen, unit, rows)
             if row.legend is not None:
-                title = chosen.source.path.stem if self.current_kind() == "xrd_stack" and self.uses_separate_scans() and isinstance(chosen.source, LoadedTable) else chosen.title
+                title = chosen.source.path.stem if self.current_kind() in {"xrd_stack", "xrd_parent"} and self.uses_separate_scans() and isinstance(chosen.source, LoadedTable) else chosen.title
                 if not title and isinstance(chosen.source, LoadedTable):
                     title = chosen.source.path.stem
                 if title in labels and isinstance(chosen.source, LoadedTable):

@@ -232,6 +232,21 @@ The template preserves axes, traces, error-bar references, annotations, insets a
 2. Select another graph and choose **Apply Saved Style…** from the same menu. Axes match by name and traces by order. Extra target traces retain their styles. Data, axis limits and label text stay intact. Undo reverses the application.
 3. Edit the graph and save under the same name to update the template or a new name to make a copy. Use **Delete Saved Style…** to remove a template. Templates live in your local user settings.
 
+### Standard templates
+
+All 27 templates are available on first launch. On Windows and Linux choose **Graph > Create Graph from Template…** and select a graph template. On Mac import waves into the document and open **Figure Templates > Standard Templates**. Confirm the displayed units, which are used when wave units are blank. Edit the result and save it under a new name to create a personal template.
+
+| Figure | Inputs and processing |
+|---|---|
+| XRD parent comparison | Add reference peak positions and relative intensities or a CIF and measured wavelength (Å) to your 2θ and intensity data. |
+| Inverse susceptibility, M–H | Supply background-corrected χ−χ₀ for inversion and an optional fit in inverse units. M–H preserves sweep order and adds an inset when at least two distinct fields lie within 10% of the maximum absolute field around zero. |
+| ρ–T, Cp–T, carrier density and mobility | Supply temperature (K) and converted values. Resistivity and molar heat capacity accept a second series. |
+| MR, Hall | MR uses one positive R(0) per sweep to compute the percentage change. Hall checks opposite fields row by row and halves the signal difference. |
+| Arrhenius, 3D Mott VRH | Supply T (K) and ρ (Ω cm) to plot ln(ρ / 1 Ω cm) against 1/T or T⁻¹⁄⁴. |
+| Bands + DOS, phonons | Supply path coordinates and energies relative to the Fermi level or frequencies. The DOS panel shares the energy axis. |
+| Nyquist, Raman, XPS | Supply Re Z and original Im Z for an equal-scale Nyquist plot. Raman offsets a second series. XPS reverses binding energy and plots measured minus supplied model below. Background and component curves are optional. |
+| Tauc | Supply photon energy (eV) and absorption coefficient (cm⁻¹). Choose direct (exponent 2) or indirect (exponent 1/2) according to the transition. |
+
 ### Create a graph from a template
 
 1. Open **Graph > Create Graph from Template…** and choose the figure type. The same button is available in an empty Graph Editor.

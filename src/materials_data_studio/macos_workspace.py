@@ -834,6 +834,15 @@ class Workspace:
         if not name:
             raise ValueError("Enter a template name.")
         action = request["command"]
+        if action == "graph_template_standard":
+            from materials_data_studio.macos_standard_figures import build
+
+            selected, state = build(doc, request)
+            self.editor.commit(doc.current, state, "Create Graph from Template")
+            self.selection = selected
+            self.graph_fit_summary = None
+            self.table_name = ""
+            return
         if action == "graph_template_save":
             if not self.selection:
                 raise ValueError("Select a graph first.")
@@ -1229,6 +1238,8 @@ class Workspace:
             graph = document.graph(self.selection) if self.selection else None
             appearance = document.current.layout.get(self.selection, {}).get("view", {}).get("traces", {})
             images = document.current.layout.get(self.selection, {}).get("view", {}).get("images", {})
+            from materials_data_studio.macos_standard_figures import catalogue
+
             size = IgorMatplotlibRenderer.export_size(graph) if graph else None
             result.update(
                 path=str(editor.path) if editor.path else None,
@@ -1240,6 +1251,7 @@ class Workspace:
                 graphFitModels=[*MODELS, *(f"poly:{i}" for i in range(2, 11)), *(f"poly_XOffset:{i}" for i in range(2, 11))],
                 formatting=list(NativeProperties(editor, self.selection).snapshot()) if graph else [],
                 graphFitSummary=self.graph_fit_summary, graphTemplates=self.graph_template_list(),
+                standardTemplates=catalogue(),
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
                 series=[trace.name for trace in graph.traces] if graph else [],
@@ -1462,7 +1474,7 @@ class Workspace:
             self.table_start = max(0, request["start"])
         elif action == "cell" and self.table_name:
             self.edit_cell(request)
-        elif action in {"graph_template_save", "graph_template_delete", "graph_template_apply"} and self.kind == "graph":
+        elif action in {"graph_template_standard", "graph_template_save", "graph_template_delete", "graph_template_apply"} and self.kind == "graph":
             self.graph_template(request)
         elif action == "graph_command" and self.kind == "graph":
             self.graph_command(request["source"])
