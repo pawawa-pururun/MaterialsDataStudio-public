@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import SwiftUI
 
 struct GraphEditingControls: View {
@@ -174,6 +176,12 @@ struct FigureTemplateControls: View {
 
     var body: some View {
         Menu("Figure Templates") {
+            Menu("Standard Templates") {
+                ForEach(model.workspace.standardTemplates ?? []) { item in
+                    Button(LocalizedStringKey(item.title ?? item.id)) { selected = item }
+                }
+            }
+            Divider()
             Button("Save Figure as Template…") {
                 name = model.workspace.selected ?? ""
                 saving = true
@@ -222,16 +230,47 @@ private struct FigureInputEditor: View {
     @ObservedObject var model: WorkspaceModel
     let template: FigureTemplate
     @Environment(\.dismiss) private var dismiss
+    @State private var cif: URL?
+    @State private var wavelength = ""
+    @State private var mass = ""
+    @State private var molar = ""
     @State private var assignments: [String: String] = [:]
     @State private var error: String?
     private var waves: [WorkspaceItem] { model.workspace.waves ?? [] }
+    private var inputs: [WorkspaceItem] {
+        template.inputs.filter { cif == nil || !$0.id.hasPrefix("phase_") }
+    }
+
+    @ViewBuilder private var reference: some View {
+        if template.title != nil && ["xrd_parent", "xrd_rietveld"].contains(template.id) {
+            if let file = cif {
+                Text(file.lastPathComponent)
+                TextField("Wavelength (Å)", text: $wavelength)
+                Button("Use peak columns") { cif = nil }
+            } else {
+                Button("Select reference CIF…") {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [UTType(filenameExtension: "cif") ?? .data]
+                    if panel.runModal() == .OK { cif = panel.url }
+                }
+            }
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             Form {
                 Section {
-                    ForEach(template.inputs) { input in
-                        Picker(input.name, selection: Binding(
+                    if template.mass == true {
+                        TextField("Sample mass (mg)", text: $mass)
+                        TextField("Molar mass (g/mol)", text: $molar)
+                    }
+                    reference
+                    ForEach(inputs) { input in
+                        let unit = input.detail ?? ""
+                        let suffix = input.required == false ? " " + NSLocalizedString("(optional)", comment: "") : ""
+                        let label = NSLocalizedString(input.name, comment: "") + (unit.isEmpty ? "" : " (\(unit))") + suffix
+                        Picker(label, selection: Binding(
                             get: { assignments[input.id] ?? "" },
                             set: { assignments[input.id] = $0 }
                         )) {
@@ -242,7 +281,7 @@ private struct FigureInputEditor: View {
                         }
                     }
                 } header: {
-                    Text(template.id)
+                    Text(template.title.map { NSLocalizedString($0, comment: "") } ?? template.id)
                 } footer: {
                     Text("Import data into the document first. Assign each shared wave once.")
                 }
@@ -252,14 +291,18 @@ private struct FigureInputEditor: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create Graph") {
-                    model.run("graph_template_apply", ["name": template.id, "bindings": assignments]) { ok in
+                    let command = template.title == nil ? "graph_template_apply" : "graph_template_standard"
+                    let values: [String: Any] = ["name": template.id, "bindings": assignments, "mass": mass,
+                                                 "molar": molar, "cif": cif?.path ?? "", "wavelength": wavelength]
+                    model.run(command, values) { ok in
                         if ok { dismiss() }
                         else { error = model.error; model.error = nil }
                     }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
-                .disabled(model.busy || template.inputs.contains { assignments[$0.id, default: ""].isEmpty })
+                .disabled(model.busy || (template.mass == true && (mass.isEmpty || molar.isEmpty))
+                          || (cif != nil && wavelength.isEmpty) || inputs.contains { $0.required != false && assignments[$0.id, default: ""].isEmpty })
             }.padding(16)
         }
         .frame(width: 540, height: 420)

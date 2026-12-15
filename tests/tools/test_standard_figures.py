@@ -1,0 +1,67 @@
+"""The stock catalogue must work without any saved preferences or user figures."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from materials_data_studio.macos_standard_figures import build, catalogue, inputs
+from materials_data_studio.tools.graph_template_dialog import GraphTemplateDialog
+from materials_data_studio.tools.graph_templates import TEMPLATE_NAMES, TemplateKind
+from materials_data_studio.tools.graph_waves import empty_document, make_wave, put_waves
+
+
+def test_stock_templates_are_available_on_first_launch(qtbot, tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    dialog = GraphTemplateDialog(empty_document(), None)
+    qtbot.addWidget(dialog)
+    assert dialog.preset.count() == 1
+    assert [dialog.kind.itemData(i) for i in range(dialog.kind.count())] == [t["id"] for t in catalogue()]
+    for kind in TEMPLATE_NAMES:
+        dialog.kind.setCurrentIndex(dialog.kind.findData(kind))
+        assert dialog.controls
+        if kind == "xrd_parent":
+            assert len(dialog.phase_rows) == 1
+
+
+@pytest.mark.parametrize("kind", list(TEMPLATE_NAMES))
+def test_native_standard_figure(kind: TemplateKind):
+    doc = empty_document()
+    data = {
+        "field": [-1, 0, 1], "opposite": [1, 0, -1], "other": [3, 2, 1],
+        "resistance": [2, 1, 3], "model": [1, 1, 2], "angle": [10, 20, 30],
+        "phase_1_angle": [15, 25], "phase_1_intensity": [100, 50],
+    }
+    if kind == "mpms_zfc_fc":
+        data["field"] = [100, 100, 100]
+    if kind == "xrd_map":
+        data.update(angle=[10, 20, 10, 20], condition=[1, 1, 2, 2], intensity=[1, 3, 4, 5])
+    waves = [make_wave(slot.key, data.get(slot.key, [1, 2, 3])) for slot in inputs(kind) if slot.required]
+    doc.current = put_waves(doc, waves)
+    name, state = build(doc, {"name": kind, "mass": "10", "molar": "50",
+                              "bindings": {w.name: w.igor_path for w in waves}})
+    assert not doc.current.graphs
+    doc.current = state
+    assert doc.graph(name)
+    if kind in {"bands", "xps"}:
+        assert len(doc.graph(name).layout_items) == 2
+    expected = {
+        "mr": [100, 0, 200], "hall": [-1, 0, 1], "nyquist": [-1, -2, -3],
+        "tauc": [1, 16, 81], "tauc_indirect": [1, 2, 3], "inverse_chi": [1, 0.5, 1 / 3],
+    }
+    if kind in expected:
+        np.testing.assert_allclose(doc.render_source().wave(doc.graph(name).traces[0].y_wave).data, expected[kind])
+
+
+def test_native_reference_cif_and_low_field_inset(tmp_path):
+    from materials_data_studio.core.packaging_smoke import _SMOKE_CIF
+
+    path = tmp_path / "parent.cif"
+    path.write_text(_SMOKE_CIF, encoding="utf-8")
+    doc = empty_document()
+    doc.current = put_waves(doc, [make_wave("angles", [10, 40, 80]), make_wave("counts", [5, 6, 7]),
+                                  make_wave("field", [-10, -1, 0, 1, 10]), make_wave("m", [-2, -1, 0, 1, 2])])
+    _, state = build(doc, {"name": "xrd_parent", "cif": str(path), "wavelength": "1.540598",
+                           "bindings": {"angle": "angles", "scan_1": "counts"}})
+    assert any(g.name == "reference_1" for g in state.graphs)
+    name, state = build(doc, {"name": "mh", "bindings": {"field": "field", "moment": "m"}})
+    assert any(g.host == name for g in state.graphs)

@@ -20,6 +20,7 @@ extension KeyedDecodingContainer {
 struct WorkspaceItem: Decodable, Identifiable {
     let id: String
     let name: String
+    var required: Bool?
     var visible: Bool?
     var detail: String?
     var canEditStructure: Bool?
@@ -29,6 +30,8 @@ struct WorkspaceItem: Decodable, Identifiable {
 
 struct FigureTemplate: Decodable, Identifiable {
     let id: String
+    var title: String?
+    var mass: Bool?
     let inputs: [WorkspaceItem]
 }
 
@@ -414,6 +417,7 @@ struct WorkspaceState: Decodable {
     var graphFitSummary: String?
     var waves: [WorkspaceItem]?
     var graphTemplates: [FigureTemplate]?
+    var standardTemplates: [FigureTemplate]?
     var tables: [WorkspaceItem]?
 }
 
