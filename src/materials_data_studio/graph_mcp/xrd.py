@@ -10,8 +10,14 @@ import numpy as np
 
 from materials_data_studio.graph_mcp.data import Data
 from materials_data_studio.graph_mcp.graphs import (
+    BLUE,
     FONT,
+    GREEN,
+    OCHRE,
     PALETTE,
+    PURPLE,
+    SLATE,
+    VERMILION,
     drawing,
     extent,
     geometry,
@@ -137,7 +143,7 @@ def _axes(
 
 
 def _trace(
-    name: str, x: str, y: str, color: str, *, mode: int = 0, offset: float = 0, width: float = 1.2
+    name: str, x: str, y: str, color: str, *, mode: int = 0, offset: float = 0, width: float = 1.7
 ) -> PxpTrace:
     return PxpTrace(
         name,
@@ -236,7 +242,7 @@ def _reference_graphs(
             note,
         )
         last = relative_heights and i == len(references)
-        color = ("#46546A", "#9E4B80", "#0072B2", "#009E73", "#B88500", "#D55E00")[i - 1]
+        color = (SLATE, PURPLE, BLUE, GREEN, OCHRE, VERMILION)[i - 1]
         label = f"{ref.label} · sim." if relative_heights else ref.label
         graphs.append(
             PxpGraph(
@@ -401,22 +407,22 @@ def rietveld_graphs(
         profile_bounds = limits((profile_bounds[0], profile_bounds[0] + span), "plot.observed.y")
         half_range = span * residual_height / height / 2
     xr, xc_path = data.wave(plot.observed.x).igor_path, data.wave(plot.calculated.x).igor_path
-    calc = _trace("calculated", xc_path, data.wave(plot.calculated.y).igor_path, PALETTE[1])
+    calc = _trace("calculated", xc_path, data.wave(plot.calculated.y).igor_path, PALETTE[1], width=1.5)
     obs = replace(
         _trace("observed", xr, data.wave(plot.observed.y).igor_path, PALETTE[5], mode=3),
         marker_size=0.45 if observed.size > 500 else 1.05,
-        marker_thickness=0.5,
+        marker_thickness=0.65,
     )
     main = PxpGraph(
         "profile",
-        (calc, obs),
+        (obs, calc),
         _axes(bounds, profile_bounds, x_label=False),
         style=geometry(width, height, left=left, bottom=7),
         annotations=legend([(obs, "Observed"), (calc, "Supplied calculation")]),
     )
     bottom = PxpGraph(
         "residual",
-        (_trace("difference", xr, residual_path, PALETTE[0], width=0.85),),
+        (_trace("difference", xr, residual_path, PALETTE[0], width=1.25),),
         _axes(bounds, (-half_range, half_range), y_label=residual_label),
         style=geometry(width, residual_height, left=left, top=8),
         drawings=(drawing("y", 0),),
@@ -536,6 +542,10 @@ def map_graphs(data: Data, plot: XrdMap) -> tuple[str, list[PxpGraph]]:
         if plot.color_limits
         else extent(matrix, "intensity_map")
     )
+    diverging = color_bounds[0] < 0 < color_bounds[1]
+    if diverging and not plot.color_limits:
+        extreme = max(abs(bound) for bound in color_bounds)
+        color_bounds = (-extreme, extreme)
     if color_bounds[0] == color_bounds[1]:
         color_bounds = padded(color_bounds)
     axis_bounds = float(conditions[0]), float(conditions[-1])
@@ -547,7 +557,7 @@ def map_graphs(data: Data, plot: XrdMap) -> tuple[str, list[PxpGraph]]:
             images=(
                 PxpImage(
                     pixels,
-                    color_table="ColdWarm" if color_bounds[0] < 0 < color_bounds[1] else "Viridis",
+                    color_table="ColdWarm" if diverging else "Viridis",
                     color_range=color_bounds,
                     colorbar_visible=True,
                     colorbar_label_raw=f"Intensity ({unit})" if unit != "1" else "Intensity",

@@ -21,7 +21,10 @@ from materials_data_studio.tools.pxp_model import (
     PxpTrace,
 )
 
-PALETTE = ("#0072B2", "#D55E00", "#009E73", "#9E4B80", "#B88500", "#46546A", "#00878F", "#774C29")
+BLUE, VERMILION, GREEN, PURPLE, OCHRE, SLATE, SKY = (
+    "#0072B2", "#D55E00", "#009E73", "#AA3377", "#CC8800", "#333F4F", "#56B4E9"
+)
+PALETTE = (BLUE, VERMILION, GREEN, PURPLE, OCHRE, SLATE, SKY, "#774C29")
 FONT = "DejaVu Sans"
 MODES = {"line": 0, "points": 3, "line_points": 4, "sticks": 1}
 DASHES = {"solid": 0, "dashed": 3, "dotted": 2}
@@ -87,9 +90,12 @@ def geometry(
             font_size=font_size,
             tick=2,
             mirror=1,
-            thickness=0.8,
-            major_length=4.5,
-            minor_length=2.5,
+            thickness=1.0,
+            axis_color=rgb("#111111"),
+            major_thickness=0.9,
+            minor_thickness=0.7,
+            major_length=5,
+            minor_length=2.8,
             minor_enabled=True,
             tick_count=tick_count,
         ),
@@ -112,7 +118,7 @@ def legend(
                 y_percent=-4,
                 frame=0,
                 transparent=True,
-                font_size=10,
+                font_size=11,
             ),
         ),
     )
@@ -133,7 +139,7 @@ def drawing(axis: str, value: float) -> PxpDrawing:
         xcoord="bottom" if axis == "x" else "prel",
         ycoord="left" if axis == "y" else "prel",
         layer="UserBack",
-        color=rgb("#B4BDC7"),
+        color=rgb("#8C96A0"),
         line_width=0.75,
         line_style=1,
     )
@@ -257,8 +263,10 @@ def _panel(
             data.wave(spec.x).igor_path,
             mode=MODES[spec.style],
             marker=(8, 5, 6, 7, 22, 45, 48, 51)[i % 8],
-            marker_size=2.3 if x.size <= 60 else (1.2 if x.size <= 300 else 0.6),
-            line_width=1.45,
+            marker_size=2.1 if x.size <= 30 else (1.5 if x.size <= 80 else 0.85),
+            marker_thickness=0.85 if x.size <= 80 else 0.65,
+            opaque=spec.style == "line_points",
+            line_width=spec.line_width_pt or (1.4 if spec.style == "line_points" else 1.8),
             color_igor=rgb(spec.color or PALETTE[i % len(PALETTE)]),
             line_style=DASHES[spec.dash],
             offset=(0, spec.offset_y),
@@ -326,7 +334,7 @@ def _panel(
     style = (
         geometry(width, height, bottom=52 if show_x else 8, left=74 if show_y else 6)
         if not inset
-        else geometry(width, height, left=35, bottom=31, top=7, right=9, font_size=8, tick_count=3)
+        else geometry(width, height, left=35, bottom=31, top=7, right=9, font_size=9, tick_count=4)
     )
     x_axis = _axis(data, panel.name, panel.x, "bottom", x_bounds)
     y_axis = _axis(data, panel.name, panel.y, "left", y_bounds)
@@ -334,6 +342,22 @@ def _panel(
         y_axis = replace(y_axis, label_raw="", style=replace(y_axis.style, no_label=2))
     if not show_x:
         x_axis = replace(x_axis, label_raw="", style=replace(x_axis.style, no_label=2))
+    annotations = legend(entries, notes=panel.legend_notes)
+    if annotations:
+        # Keep the legend opposite the busier end of rising/falling data.
+        xl, xh = x_bounds
+        yl, yh = y_bounds
+        mid = np.sqrt(xl) * np.sqrt(xh) if panel.x.scale == "log" else (xl + xh) / 2
+        middle_y = np.sqrt(yl) * np.sqrt(yh) if log_y else (yl + yh) / 2
+        balance = 0
+        for spec in panel.traces:
+            x = data.numeric(spec.x)
+            y = data.numeric(spec.y) + spec.offset_y
+            upper = y < middle_y if panel.y.reverse else y > middle_y
+            balance += int(np.count_nonzero(upper & (x > mid)) - np.count_nonzero(upper & (x < mid)))
+        if (-balance if panel.x.reverse else balance) > 0:
+            item = annotations[0]
+            annotations = (replace(item, style=replace(item.style, anchor="LT", x_percent=3)),)
     return PxpGraph(
         panel.name,
         tuple(traces),
@@ -342,7 +366,7 @@ def _panel(
             y_axis,
         ),
         style=style,
-        annotations=legend(entries, notes=panel.legend_notes),
+        annotations=annotations,
         drawings=tuple(drawing(g.axis, g.value) for g in panel.guides),
     )
 

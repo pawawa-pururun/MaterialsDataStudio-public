@@ -42,6 +42,9 @@ def test_native_standard_figure(kind: TemplateKind):
     assert not doc.current.graphs
     doc.current = state
     assert doc.graph(name)
+    for graph in state.graphs:
+        assert all(trace.line_style == 0 for trace in graph.traces)
+        assert all(guide.line_style and guide.layer == "UserBack" for guide in graph.drawings)
     if kind in {"bands", "xps"}:
         assert len(doc.graph(name).layout_items) == 2
     if kind == "bands":
@@ -54,6 +57,9 @@ def test_native_standard_figure(kind: TemplateKind):
         assert main.style.height_points == 280 and residual.style.height_points == 86
         assert main.axes[0].style.reverse and residual.drawings
         assert "Total model" in main.annotations[0].raw
+        assert main.traces[0].mode == 3 and main.traces[1].mode == 0
+        assert main.traces[1].line_width == 1.5
+        assert residual.traces[0].line_width == 1.25
     if kind in {"mr", "hall", "mh"}:
         assert len(doc.graph(name).drawings) == 2
     if kind == "sticks":

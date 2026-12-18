@@ -242,7 +242,7 @@ All 27 templates are available on first launch. On Windows and Linux choose **Gr
 
 - XRD condition maps use Viridis for nonnegative intensity. When a large residual would compress the Rietveld profile, the residual axis shows its vertical magnification relative to the profile as “ΔI ×…”. The stored difference remains observed minus calculated.
 - Resistivity, carrier density and mobility use a logarithmic Y axis when every series is positive and the overall maximum is at least 1,000 times the minimum. You can change the scale in the axis settings.
-- Dense XY curves omit markers while retaining every sample. The ZFC and FC legends show the field for each series only when it is constant.
+- Comparison curves use solid lines. Faint dashed lines mark references such as zero. XY curves with more than 80 samples connect every point without markers. Scatter plots and observations overlaid on models keep their markers. The ZFC and FC legends show the field for each series only when it is constant.
 
 | Figure | Inputs and processing |
 |---|---|

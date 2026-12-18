@@ -75,6 +75,18 @@ def test_long_table_condition_map_keeps_the_input_grid(tmp_path: Path):
     np.testing.assert_array_equal(wave.data, [[1, 3], [2, 4]])
 
 
+def test_signed_xrd_map_centers_diverging_colors_on_zero():
+    doc = empty_document()
+    name, doc.current = add_template(doc, TemplateRequest("xrd_map", {
+        "angle": binding("angle", [10, 20, 10, 20], "deg"),
+        "condition": binding("temperature", [10, 10, 20, 20], "K"),
+        "intensity": binding("intensity", [-2, 0, 1, 8], "count"),
+    }), Event())
+    image = doc.graph(name).images[0]
+    assert image.color_table == "ColdWarm"
+    assert image.color_range == (-8, 8)
+
+
 def test_xrd_reference_cif_uses_selected_file_and_wavelength(tmp_path: Path):
     path = tmp_path / "synthetic.cif"
     path.write_text(_SMOKE_CIF, encoding="utf-8")
@@ -204,18 +216,21 @@ def test_transport_scale_considers_every_series(minimum, log):
     graph = doc.graph(name)
     assert graph.axes[1].style.log == log
     assert graph.axes[0].limits and graph.axes[0].limits[0] == 0
-    assert graph.traces[0].line_style != graph.traces[1].line_style
+    assert graph.traces[0].line_style == graph.traces[1].line_style == 0
+    assert graph.traces[0].color_igor != graph.traces[1].color_igor
+    assert graph.traces[0].marker != graph.traces[1].marker
     assert len(graph.annotations[0].raw.splitlines()) == 2
 
 
-def test_dense_xy_keeps_all_samples_and_omits_markers():
+@pytest.mark.parametrize("count, mode", [(30, 4), (80, 4), (81, 0), (500, 0)])
+def test_xy_density_keeps_all_samples(count, mode):
     doc = empty_document()
-    values = np.arange(500)
+    values = np.arange(count)
     name, doc.current = add_template(doc, TemplateRequest("xy", {
         "x": binding("x", values, "1"), "y": binding("y", values, "1"),
     }), Event())
     trace = doc.graph(name).traces[0]
-    assert trace.mode == 0
+    assert trace.mode == mode
     wave = doc.render_source().wave(trace.y_wave)
     assert wave is not None
     np.testing.assert_array_equal(wave.data, values)

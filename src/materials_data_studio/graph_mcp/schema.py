@@ -137,6 +137,7 @@ class Trace(XY):
     label: Text | None = None
     color: Color | None = None
     style: Literal["line", "points", "line_points", "sticks"] = "line"
+    line_width_pt: Annotated[FiniteFloat, Field(ge=0.25, le=12)] | None = None
     dash: Literal["solid", "dashed", "dotted"] = "solid"
     offset_y: FiniteFloat = 0
     error_y: Id | None = Field(
