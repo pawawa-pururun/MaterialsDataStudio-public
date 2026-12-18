@@ -27,6 +27,12 @@ DOC_FILES = {"index.md", "installation.md", "installation_ja.md", "reference_dat
              "graph_editor_baselines/exploratory-v1/reproducibility/build_suite.py",
              "graph_editor_baselines/solid-state-v2/reproducibility/build_domain_baseline.py",
              "graph_editor_baselines/solid-state-v2/reproducibility/replay_domain_case.py"}
+DOC_FILES.update({"template_gallery/README.md", "template_gallery/README_ja.md", "template_gallery/render.py"})
+DOC_FILES.update(f"template_gallery/{name}.png" for name in (
+    "xy", "lines", "scatter", "sticks", "xrd_stack", "xrd_parent", "xrd_map", "xrd_rietveld",
+    "mpms_zfc_fc", "inverse_chi", "mh", "cp_t", "ppms_cp", "rho_t", "mr", "hall", "arrhenius",
+    "vrh", "carrier", "mobility", "bands", "phonon", "nyquist", "raman", "xps", "tauc", "tauc_indirect",
+))
 FIXTURES = {"docs/igor_audit/evidence/mds/native_wave_reference.json", "docs/igor_audit/evidence/igor/rainbow.tsv",
             "docs/igor_audit/evidence/igor/top-axis.txt", "docs/igor_audit/evidence/igor/mixed.txt",
             "docs/igor_audit/evidence/igor/analysis-info.txt", "docs/igor_audit/evidence/igor/analysis-waves.tsv",

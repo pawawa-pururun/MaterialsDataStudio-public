@@ -234,6 +234,8 @@ The template preserves axes, traces, error-bar references, annotations, insets a
 
 ### Standard templates
 
+[Compare all 27 templates in the figure gallery](template_gallery/README.md)
+
 All 27 templates are available on first launch. On Windows and Linux choose **Graph > Create Graph from Template…** and select a graph template. On Mac import waves into the document and open **Figure Templates > Standard Templates**. Confirm the displayed units, which are used when wave units are blank. Edit the result and save it under a new name to create a personal template.
 
 **Reading the figure**
