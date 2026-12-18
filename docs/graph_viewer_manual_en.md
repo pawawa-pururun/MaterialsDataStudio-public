@@ -236,6 +236,12 @@ The template preserves axes, traces, error-bar references, annotations, insets a
 
 All 27 templates are available on first launch. On Windows and Linux choose **Graph > Create Graph from Template…** and select a graph template. On Mac import waves into the document and open **Figure Templates > Standard Templates**. Confirm the displayed units, which are used when wave units are blank. Edit the result and save it under a new name to create a personal template.
 
+**Reading the figure**
+
+- XRD condition maps use Viridis for nonnegative intensity. When a large residual would compress the Rietveld profile, the residual axis shows its vertical magnification relative to the profile as “ΔI ×…”. The stored difference remains observed minus calculated.
+- Resistivity, carrier density and mobility use a logarithmic Y axis when every series is positive and the overall maximum is at least 1,000 times the minimum. You can change the scale in the axis settings.
+- Dense XY curves omit markers while retaining every sample. The ZFC and FC legends show the field for each series only when it is constant.
+
 | Figure | Inputs and processing |
 |---|---|
 | XRD parent comparison | Add reference peak positions and relative intensities or a CIF and measured wavelength (Å) to your 2θ and intensity data. |

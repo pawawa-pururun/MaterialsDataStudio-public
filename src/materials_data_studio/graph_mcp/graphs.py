@@ -202,6 +202,7 @@ def _panel(
     height: float,
     inset: bool = False,
     show_x: bool = True,
+    show_y: bool = True,
 ) -> PxpGraph:
     if inset and (panel.legend_notes or any(trace.label for trace in panel.traces)):
         raise PlotError(
@@ -255,8 +256,8 @@ def _panel(
             data.wave(spec.y).igor_path,
             data.wave(spec.x).igor_path,
             mode=MODES[spec.style],
-            marker=8,
-            marker_size=2.3,
+            marker=(8, 5, 6, 7, 22, 45, 48, 51)[i % 8],
+            marker_size=2.3 if x.size <= 60 else (1.2 if x.size <= 300 else 0.6),
             line_width=1.45,
             color_igor=rgb(spec.color or PALETTE[i % len(PALETTE)]),
             line_style=DASHES[spec.dash],
@@ -303,6 +304,11 @@ def _panel(
             y_bounds = 1 / upper, 1 / lower
         else:
             y_bounds = padded(y_data, top_fraction=legend_space(count, height), logarithmic=log_y)
+    if not panel.y.limits and all(t.style == "sticks" for t in panel.traces):
+        if y_data[0] == 0:
+            y_bounds = 0.0, y_bounds[1]
+        elif y_data[1] == 0:
+            y_bounds = y_bounds[0], 0.0
     if panel.equal_units:
         if panel.x.scale != "linear" or panel.y.scale != "linear" or inset:
             raise PlotError(
@@ -318,11 +324,14 @@ def _panel(
                 "The limits yield an impractical plot height at equal-unit scale. Adjust the axis limits.",
             )
     style = (
-        geometry(width, height, bottom=52 if show_x else 8)
+        geometry(width, height, bottom=52 if show_x else 8, left=74 if show_y else 6)
         if not inset
         else geometry(width, height, left=35, bottom=31, top=7, right=9, font_size=8, tick_count=3)
     )
     x_axis = _axis(data, panel.name, panel.x, "bottom", x_bounds)
+    y_axis = _axis(data, panel.name, panel.y, "left", y_bounds)
+    if not show_y:
+        y_axis = replace(y_axis, label_raw="", style=replace(y_axis.style, no_label=2))
     if not show_x:
         x_axis = replace(x_axis, label_raw="", style=replace(x_axis.style, no_label=2))
     return PxpGraph(
@@ -330,7 +339,7 @@ def _panel(
         tuple(traces),
         (
             x_axis,
-            _axis(data, panel.name, panel.y, "left", y_bounds),
+            y_axis,
         ),
         style=style,
         annotations=legend(entries, notes=panel.legend_notes),
@@ -401,6 +410,7 @@ def xy_graphs(data: Data, plot: XYPlot) -> tuple[str, list[PxpGraph]]:
             panel,
             width=width,
             height=height,
+            show_y=shared != "y" or index == 0,
             show_x=shared != "x" or index == len(plot.panels) - 1,
         )
         for index, (panel, width, height) in enumerate(

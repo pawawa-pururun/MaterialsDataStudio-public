@@ -160,7 +160,7 @@ def test_xrd_parent_cif_preserves_scan_data_and_aligned_plot(tmp_path: Path, bas
     figure, canvas = render(document, "figure")
     main, first, last = figure.axes
     assert len(main.get_yticks()) == 0 and len(main.get_yticks(minor=True)) == 0
-    assert [ax.get_ylabel() for ax in figure.axes] == ["Intensity / arb. units", "", ""]
+    assert [ax.get_ylabel() for ax in figure.axes] == ["Intensity (arb. units)", "", ""]
     assert all(not ax.get_title() for ax in figure.axes)
     np.testing.assert_allclose(
         [tick for tick in last.get_xticks() if 10 <= tick <= 80], np.arange(10, 81, 10)
@@ -278,7 +278,7 @@ def test_xrd_map_orientation_and_color(
     figure, _ = render(document, name)
     main, colorbar = figure.axes
     assert main.get_xlabel() == "2θ (degree)" and main.get_ylabel() == label
-    assert main.get_yticks().size and colorbar.get_ylabel() == "Intensity / arb. units"
+    assert main.get_yticks().size and colorbar.get_ylabel() == "Intensity (arb. units)"
     mesh = main.collections[0]
     low, high = mesh.cmap(0.0), mesh.cmap(1.0)
     assert low[2] > low[0] and high[0] > high[2]

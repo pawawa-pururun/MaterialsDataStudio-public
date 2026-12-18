@@ -44,6 +44,21 @@ def test_native_standard_figure(kind: TemplateKind):
     assert doc.graph(name)
     if kind in {"bands", "xps"}:
         assert len(doc.graph(name).layout_items) == 2
+    if kind == "bands":
+        bands, dos = (doc.graph(item.graph) for item in doc.graph(name).layout_items)
+        assert bands.style.width_points == 360 and dos.style.width_points == 120
+        assert bands.axes[1].limits == dos.axes[1].limits and dos.axes[1].style.no_label == 2
+        assert bands.traces[0].mode == 0
+    if kind == "xps":
+        main, residual = (doc.graph(item.graph) for item in doc.graph(name).layout_items)
+        assert main.style.height_points == 280 and residual.style.height_points == 86
+        assert main.axes[0].style.reverse and residual.drawings
+        assert "Total model" in main.annotations[0].raw
+    if kind in {"mr", "hall", "mh"}:
+        assert len(doc.graph(name).drawings) == 2
+    if kind == "sticks":
+        bounds = doc.graph(name).axes[1].limits
+        assert bounds and bounds[0] == 0
     expected = {
         "mr": [100, 0, 200], "hall": [-1, 0, 1], "nyquist": [-1, -2, -3],
         "tauc": [1, 16, 81], "tauc_indirect": [1, 2, 3], "inverse_chi": [1, 0.5, 1 / 3],

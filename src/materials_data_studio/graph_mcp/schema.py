@@ -234,6 +234,7 @@ class XrdRietveld(Request):
     kind: Literal["xrd_rietveld"]
     observed: XY
     calculated: XY
+    residual_scale: Literal["shared", "adaptive"] = "shared"
     phases: list[Reference] = Field(min_length=1, max_length=6)
     angle_limits_deg: Limits | None = None
     angle_tolerance_deg: float = Field(default=1e-8, ge=0, le=0.1)

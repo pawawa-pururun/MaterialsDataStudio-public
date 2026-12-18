@@ -56,7 +56,7 @@ from materials_data_studio.tools.pxp_model import (
 )
 
 ANGLE_LABEL = "2θ (degree)"
-INTENSITY_LABEL = "Intensity / arb. units"
+INTENSITY_LABEL = "Intensity (arb. units)"
 
 
 def _angles(data: Data, name: str) -> Array:
@@ -271,7 +271,7 @@ def _reference_graphs(
 
 def _phase_margin(refs: list[Reference], *, simulation: bool = False) -> float:
     return max(
-        76, max((7.5 * (len(ref.label) + (7 if simulation else 0)) + 16 for ref in refs), default=0)
+        76, max((6 * len(ref.label) + (42 if simulation else 14) for ref in refs), default=0)
     )
 
 
@@ -389,15 +389,23 @@ def rietveld_graphs(
         top_fraction=legend_space(2, height),
     )
     maximum = float(np.max(np.abs(residual[(lo <= x) & (x <= hi)])))
-    span = max(profile_bounds[1] - profile_bounds[0], 2.25 * maximum * height / residual_height)
-    profile_bounds = limits((profile_bounds[0], profile_bounds[0] + span), "plot.observed.y")
-    half_range = span * residual_height / height / 2
+    span = profile_bounds[1] - profile_bounds[0]
+    required = 2.25 * maximum * height / residual_height
+    residual_label = "Obs. − calc."
+    if required > span and plot.residual_scale == "adaptive":
+        # Keep the wave unscaled. Label the relative display magnification.
+        residual_label = f"ΔI ×{span / required:.3g}"
+        half_range = 1.125 * maximum
+    else:
+        span = max(span, required)
+        profile_bounds = limits((profile_bounds[0], profile_bounds[0] + span), "plot.observed.y")
+        half_range = span * residual_height / height / 2
     xr, xc_path = data.wave(plot.observed.x).igor_path, data.wave(plot.calculated.x).igor_path
     calc = _trace("calculated", xc_path, data.wave(plot.calculated.y).igor_path, PALETTE[1])
     obs = replace(
         _trace("observed", xr, data.wave(plot.observed.y).igor_path, PALETTE[5], mode=3),
-        marker_size=1.05,
-        marker_thickness=0.45,
+        marker_size=0.45 if observed.size > 500 else 1.05,
+        marker_thickness=0.5,
     )
     main = PxpGraph(
         "profile",
@@ -409,7 +417,7 @@ def rietveld_graphs(
     bottom = PxpGraph(
         "residual",
         (_trace("difference", xr, residual_path, PALETTE[0], width=0.85),),
-        _axes(bounds, (-half_range, half_range), y_label="Obs. − calc."),
+        _axes(bounds, (-half_range, half_range), y_label=residual_label),
         style=geometry(width, residual_height, left=left, top=8),
         drawings=(drawing("y", 0),),
     )
@@ -539,10 +547,10 @@ def map_graphs(data: Data, plot: XrdMap) -> tuple[str, list[PxpGraph]]:
             images=(
                 PxpImage(
                     pixels,
-                    color_table="ColdWarm",
+                    color_table="ColdWarm" if color_bounds[0] < 0 < color_bounds[1] else "Viridis",
                     color_range=color_bounds,
                     colorbar_visible=True,
-                    colorbar_label_raw=INTENSITY_LABEL,
+                    colorbar_label_raw=f"Intensity ({unit})" if unit != "1" else "Intensity",
                     x_wave=xy_paths[0],
                     y_wave=xy_paths[1],
                     colorbar_style=PxpAnnotationStyle(
