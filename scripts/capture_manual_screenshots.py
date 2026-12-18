@@ -197,7 +197,7 @@ def scroll_by(root: QWidget, target: QWidget, pixels: int) -> None:
 
 
 def group(root: QWidget, title: str) -> QGroupBox:
-    return next(item for item in root.findChildren(QGroupBox) if item.title() == title)
+    return next(item for item in root.findChildren(QGroupBox) if title in (item.title(), item.property("sectionSource")))
 
 
 def select_dataset(dataset_list, display_name: str) -> Dataset:  # type: ignore[no-untyped-def]
@@ -335,7 +335,7 @@ def capture_xrd(
     xrd.dataset_list._apply_palette()  # type: ignore[attr-defined]
     xrd.stacking.setCurrentIndex(xrd.stacking.findData("constant"))  # type: ignore[attr-defined]
     xrd.stacking_offset.setValue(115.0)  # type: ignore[attr-defined]
-    ensure_visible(xrd, group(xrd, "Axis"))
+    ensure_visible(xrd, group(xrd, "Radiation and calibration"))
     xrd.refresh_plot()  # type: ignore[attr-defined]
     view_all(xrd.plot_widget)  # type: ignore[attr-defined]
     save_widget(window, "01_main_window.png", size=WINDOW_SIZE)
@@ -467,7 +467,6 @@ def capture_mpms(window: MainWindow, mpms: QWidget) -> None:
     mpms.chi0.setValue(0.0004)  # type: ignore[attr-defined]
     mpms._run_fit()  # type: ignore[attr-defined]
     wait_for(lambda: "curie_weiss_fit" in mt.analysis_results)
-    mpms.residual_group.setChecked(True)  # type: ignore[attr-defined]
     ensure_visible(mpms, group(mpms, "M–T and Curie-Weiss"))
     save_widget(window, "08_mpms_curie_weiss.png", size=WINDOW_SIZE)
 
@@ -478,13 +477,11 @@ def capture_mpms(window: MainWindow, mpms: QWidget) -> None:
     mpms._calculate_mass()  # type: ignore[attr-defined]
     mpms._apply_sample_information()  # type: ignore[attr-defined]
     mpms.tabs.setCurrentIndex(1)  # type: ignore[attr-defined]
-    mpms.residual_group.setChecked(False)  # type: ignore[attr-defined]
     mpms.residual_plot.clear()  # type: ignore[attr-defined]
     mpms.field_unit.setCurrentIndex(mpms.field_unit.findData("kOe"))  # type: ignore[attr-defined]
     mpms.magnetization_unit.setCurrentIndex(  # type: ignore[attr-defined]
         mpms.magnetization_unit.findData("emu/g")  # type: ignore[attr-defined]
     )
-    ensure_visible(mpms, group(mpms, "M–H Sweeps"))
     mpms.refresh_plot()  # type: ignore[attr-defined]
     save_widget(window, "09_mpms_mh.png", size=WINDOW_SIZE)
 
@@ -613,7 +610,6 @@ def capture_resistivity(window: MainWindow, ppms: QWidget) -> None:
         resistivity.display_mode.findData("normal")
     )
     resistivity.plot_tabs.setCurrentIndex(0)
-    ensure_visible(resistivity, group(resistivity, "Bridge Controls"))
     resistivity.refresh_plot()
     save_widget(window, "13_resistivity_rho_t.png", size=WINDOW_SIZE)
 
@@ -670,7 +666,6 @@ def capture_resistivity(window: MainWindow, ppms: QWidget) -> None:
                             if dataset.metadata.get("measurement_branch", {}).get("mode") == "rho_h"
                             and dataset.metadata["measurement_branch"]["bridge"] == 1)
         resistivity.dataset_list.list_widget.setCurrentItem(resistivity.dataset_list._items[field_branch.dataset_id])
-    ensure_visible(resistivity, group(resistivity, "Sweep and Plot"))
     resistivity.refresh_plot()
     save_widget(window, "16_resistivity_rho_h.png", size=WINDOW_SIZE)
 

@@ -4,7 +4,7 @@ File open, save, and folder pickers start in the last folder selected anywhere i
 
 [English](user_manual_en.md) | [日本語](user_manual.md) · [Documentation / 文書一覧](index.md)
 
-**Applies to:** Current development branch (based on v0.16.1)
+**Applies to:** v0.18.4
 
 **Updated:** 2026-11-29
 
@@ -53,6 +53,13 @@ Editing range controls alone does not change a previous fit's extent; run the fi
 In Custom Plot, right-click a dataset filename and select **Manually configure branches…** to define named inclusive, zero-based row intervals while inspecting the raw table and preview.
 Choose **Apply** to commit, then select child branches to configure their styles and fits. **Cancel** leaves definitions unchanged.
 Original file data is retained and branch definitions are stored in the session.
+
+## Working with v0.18.4
+
+- Graph Editor includes 27 built-in figure templates. Choose **Graph → Create Graph from Template…**, assign columns or waves, and check units and row ranges before plotting.
+- Save a graph or layout as a reusable figure template, or apply just the fonts, lines, markers and axes with **Graph Style Templates**. Review fixed axis limits and sample names in annotations when changing datasets.
+- Apple Silicon Macs now use a SwiftUI workspace for analysis, graph editing and document recovery. Install this version from the DMG. Future update checks use the latest official stable release.
+- Windows and Linux use MDS blue for primary actions and gray for hover and selection. Windows Explorer uses distinct icons for .mdss, .mdsg, .xy, .ras and .rasx when MDS is selected as the default app.
 
 ## 1. Starting and Closing
 
@@ -115,8 +122,7 @@ under a new name with `Save Session As`.
 
 On macOS, open **Materials Data Studio → Settings… → General → Software Update**.
 You can also choose **Check for Updates…** from the application menu.
-Checks are manual. The app looks for newer SwiftUI releases from the repository
-that distributed your copy. Stable builds stay on the stable channel.
+Checks are manual. Only the latest official stable release is offered, and only when it is newer than your installed version.
 
 Choose **Download Update** to download and verify the package. Save all open
 documents and close any other copies of the app. Choose **Install and Restart…**

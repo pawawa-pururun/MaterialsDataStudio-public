@@ -2,7 +2,7 @@
 
 [English](graph_viewer_manual_en.md) | [日本語](graph_viewer_manual.md) · [Documentation / 文書一覧](index.md)
 
-**Applies to:** Current development branch (based on v0.18.3)
+**Applies to:** v0.18.4
 
 **Updated:** 2026-12-13
 
@@ -220,6 +220,8 @@ The template preserves axes, traces, error-bar references, annotations, insets a
 3. Edit the graph and save under the same name to update the template or a new name to make a copy. Use **Delete Saved Style…** to remove a template. Templates live in your local user settings.
 
 ### Standard templates
+
+![Choosing a figure template and assigning input columns](screenshots/112_graph_templates.png)
 
 All 27 templates are available on first launch. On Windows and Linux choose **Graph > Create Graph from Template…** and select a graph template. On Mac import waves into the document and open **Figure Templates > Standard Templates**. Confirm the displayed units, which are used when wave units are blank. Edit the result and save it under a new name to create a personal template.
 
