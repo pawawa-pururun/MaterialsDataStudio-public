@@ -145,3 +145,28 @@ Windows 11の導入版では、タスクバーへピン留めした各タスク�
   recalculations, apart from render work already required to draw the plot.
 - Save compatibility and performance evidence separately from user instructions. Keep
   public screenshots reproducible from shipped demo data or visibly synthetic fixtures.
+
+## SwiftUI workspace
+
+All Apple Silicon bundles use SwiftUI and AppKit. The private executable runs
+`macos_worker.py` over stdio. Shared workflows produce the plot specifications,
+exports and document revisions without creating a window or loading Qt.
+The mounted bundle must pass the native launcher and component checks.
+The in-app updater uses the same checks and offers only releases marked
+`<!-- mds-macos-native-v1 -->` from the installed app's repository.
+
+A single SwiftUI horizontal split sizes the sidebar, canvas and inspector together.
+The sidebar list owns row selection and keeps its filter above the scrolling content.
+macOS supplies the window materials and accent colors. The scientific preview is
+opaque and zoom uses a system control
+group. Follow the [BAMA macOS design skill](https://github.com/daveebbelaar/bama)
+and [Apple Design skill](https://github.com/dickwu/apple-design-skill) when reviewing
+toolbar placement, interaction states, and visual hierarchy. Additional references
+[Sketch Copenhagen](https://www.sketch.com/blog/a-tour-of-copenhagen/),
+[Sketch on Refero Styles](https://styles.refero.design/style/4caadb3c-3865-4a4d-9e1a-46478ac71078),
+and [Apple's macOS design updates](https://developer.apple.com/videos/play/wwdc2026/289/).
+
+Run `uv run python -m scripts.check_macos_workspace` on Apple Silicon with
+Xcode 26 or later to build and capture populated SwiftUI workspaces. The focused
+workflow uses the macOS 27 runner and retains only PNGs generated from repository
+demo data. Each PNG needs review before inclusion in the public manuals.

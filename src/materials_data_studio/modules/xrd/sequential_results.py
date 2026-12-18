@@ -112,6 +112,13 @@ def series_rows(sequence: Sequence, datasets: dict[str, Dataset]) -> list[dict[s
     return rows
 
 
+def trend_sequences(active: Sequence, sequences: list[Sequence], compare: bool) -> list[Sequence]:
+    selected = [active]
+    if compare:
+        selected.extend(s for s in sequences if s is not active and (s.variable, s.unit) == (active.variable, active.unit))
+    return selected
+
+
 def trends(sequences: list[Sequence], datasets: dict[str, Dataset], metric: str, show_review: bool) -> PlotSpec:
     curves = []
     active = sequences[0]
@@ -238,6 +245,17 @@ def pattern_curves(fit, label):
     return curves, [residual]
 
 
+def preview_curves(fit, label):
+
+    curves, residual = pattern_curves(fit, label)
+    ticks = np.array([group.fitted_two_theta_deg for group in fit.groups if group.enabled and math.isfinite(group.fitted_two_theta_deg)])
+    if len(ticks):
+        floor = float(np.nanmin(fit.observed))
+        curves.append(CurveSpec(ticks, np.full_like(ticks, floor), label("Reflections"),
+                                PlotStyle(color="#357ACC", line_style="none", marker="|", marker_size=6)))
+    return curves, residual
+
+
 def pattern_snapshot(fit):
     from dataclasses import replace
 
@@ -281,4 +299,63 @@ def graph_snapshot(sequence: Sequence, rows: list[dict[str, Any]], plot: PlotSpe
     table_columns = tuple(wave.igor_path for wave in (document.current.waves or ()) if wave.igor_path.startswith("root:Data:Sequence:"))
     if table_columns:
         document.current.tables = (*(document.current.tables or ()), PxpTable("Sequence results", table_columns))
+    return document
+
+
+def map_edges(x):
+    if len(x) == 1:
+        return np.array([x[0] - .5, x[0] + .5])
+    return np.r_[x[0] - (x[1] - x[0]) / 2, (x[1:] + x[:-1]) / 2, x[-1] + (x[-1] - x[-2]) / 2]
+
+def map_levels(z, field):
+    finite = z[np.isfinite(z)]
+    levels = (float(np.min(finite)), float(np.max(finite))) if finite.size else (0., 1.)
+    if field == "Residual":
+        limit = max(abs(levels[0]), abs(levels[1]), 1e-12)
+        levels = (-limit, limit)
+    if levels[0] == levels[1]:
+        levels = levels[0] - .5, levels[1] + .5
+    return levels
+
+
+def map_rows(sequence, branch, order_axis):
+    for order, row in enumerate(sequence.patterns, 1):
+        if row.enabled and (not branch or row.branch == branch):
+            coordinate = float(order) if order_axis else row.condition
+            if coordinate is not None:
+                yield row, coordinate
+
+def map_snapshot(data, axis, label, tracks, field, levels=None):
+    from materials_data_studio.tools.graph_waves import empty_document, make_wave
+    from materials_data_studio.tools.graph_workflows import from_plot_spec
+    from materials_data_studio.tools.pxp_model import (
+        PxpAnnotationStyle,
+        PxpAxis,
+        PxpGraph,
+        PxpGraphStyle,
+        PxpImage,
+    )
+
+    x, y, z = data
+    document = from_plot_spec(PlotSpec(axis, label, tracks)) if tracks else empty_document()
+    overlay = document.current.graphs[0] if document.current.graphs else None
+    x_edges = make_wave("DiffractionCoordinateEdges", map_edges(x))
+    y_edges = make_wave("ConditionEdges", map_edges(y))
+    intensity = make_wave("Diffraction", z.T.copy())
+    document.current.waves = (
+        *(document.current.waves or ()), x_edges, y_edges, intensity,
+        make_wave("DiffractionCoordinate", x.copy()), make_wave("Condition", y.copy())
+    )
+    residual = field == "Residual"
+    levels = map_levels(z, field) if levels is None else levels
+    document.current.graphs = (
+        PxpGraph("Diffraction map", traces=overlay.traces if overlay else (),
+                 axes=(PxpAxis("bottom", axis), PxpAxis("left", label)),
+                 legend_raw=overlay.legend_raw if overlay else "",
+                 style=PxpGraphStyle(margins=(("right", 72.),)),
+                 images=(PxpImage(intensity.igor_path, x_wave=x_edges.igor_path, y_wave=y_edges.igor_path,
+                                  color_table="ColdWarm" if residual else "Viridis", color_range=levels,
+                                  colorbar_visible=True,
+                                  colorbar_style=PxpAnnotationStyle(anchor="LC", x_percent=103, width=10.)),)),
+    )
     return document

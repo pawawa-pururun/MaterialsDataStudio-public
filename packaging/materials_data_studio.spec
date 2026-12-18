@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import ast
 import os
 import re
 import runpy
@@ -95,19 +96,31 @@ for license_file in igor2_distribution.files or ():
         continue
     datas.append((str(igor2_distribution.locate_file(license_file)), "licenses/igor2"))
 
+native_mac = sys.platform == "darwin"
+mac_exclusions = [
+    "PySide2", "PyQt5", "PyQt6",
+    "materials_data_studio.app", "materials_data_studio.bootstrap", "materials_data_studio.ui.main_window",
+    "materials_data_studio.tools.launcher", "materials_data_studio.tools.graph_history", "materials_data_studio.tools.graph_drawing",
+    "materials_data_studio.tools.graph_anova_power", "materials_data_studio.tools.graph_export",
+    "materials_data_studio.modules.xrd.widget", "materials_data_studio.modules.xrd.phase_window",
+    "materials_data_studio.modules.xrd.peak_fitting.fitting_window",
+    "materials_data_studio.modules.mpms.widget", "materials_data_studio.modules.ppms.widget",
+    "matplotlib.backends.backend_qt", "matplotlib.backends.backend_qtagg", "matplotlib.backends.qt_compat",
+] if native_mac else []
+
 a = Analysis(
-    [os.path.join(source_root, "materials_data_studio", "__main__.py")],
+    [os.path.join(source_root, "materials_data_studio", "macos_worker.py" if native_mac else "__main__.py")],
     pathex=[source_root],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
-    hooksconfig={},
+    hooksconfig={"matplotlib": {"backends": ["Agg"]}} if native_mac else {},
     runtime_hooks=[],
     # Optional visualization, notebook, test, and OpenGL trees are not used by
     # the desktop application. Explicit exclusions prevent transitive imports
     # in pymatgen/pyqtgraph from restoring hundreds of MiB removed above.
-    excludes=[
+    excludes=mac_exclusions + [
         "tkinter",
         "pytest",
         "_pytest",
@@ -120,6 +133,21 @@ a = Analysis(
     ],
     noarchive=False,
 )
+if native_mac:
+    for name, source, kind in a.pure:
+        if any(name == item or name.startswith(item + ".") for item in mac_exclusions):
+            raise ValueError("Unexpected desktop UI module: " + name)
+        # Catch future imports of desktop-only views through optional helpers.
+        if name.startswith("materials_data_studio.") and source and source.endswith(".py"):
+            for node in ast.parse(Path(source).read_bytes()).body:
+                if isinstance(node, ast.ImportFrom):
+                    roots = [(node.module or "").split(".")[0]]
+                elif isinstance(node, ast.Import):
+                    roots = [alias.name.split(".")[0] for alias in node.names]
+                else:
+                    continue
+                if set(roots).intersection(mac_exclusions):
+                    raise ValueError("Unexpected UI dependency in " + name)
 pyz = PYZ(a.pure)
 platform_options = {}
 if sys.platform == "win32":
@@ -150,8 +178,12 @@ coll = COLLECT(
     name="MaterialsDataStudio",
 )
 if sys.platform == "darwin":
+    from materials_data_studio.integrations.macos_release import UPDATE_REPOSITORY_KEY, build_update_repository
+
     with open(os.path.join(source_root, "materials_data_studio", "version.py"), encoding="utf-8") as stream:
         app_version = re.search(r'__version__\s*=\s*"([^"]+)"', stream.read()).group(1)
+    release_version = os.environ.get("MDS_MAC_RELEASE_VERSION", app_version)
+    app_version = release_version.split("-", 1)[0]
     bundle = BUNDLE(
         coll,
         name="Materials Data Studio.app",
@@ -162,6 +194,8 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleShortVersionString": app_version,
             "CFBundleVersion": app_version,
+            "MDSReleaseVersion": release_version,
+            UPDATE_REPOSITORY_KEY: build_update_repository(),
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": os.environ.get("MACOSX_DEPLOYMENT_TARGET", "13.0"),
             "CFBundleDocumentTypes": [

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "materials-data-studio"
-version = "0.18.3"
+version = "0.18.4"
 description = "Desktop tools for plotting and analyzing solid-state experimental data"
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
@@ -39,6 +39,11 @@ mp-builder = [
   "pyarrow>=19,<27",
   "deltalake>=1.5,<2",
 ]
+qt-tests = [
+  "PySide6-Essentials>=6.11.2,<7",
+  "pyqtgraph>=0.13.7,<0.15",
+  "pytest-qt>=4.4,<5",
+]
 dev = [
   "setuptools>=84.2.1",
   "hatchling>=1.27",
@@ -66,7 +71,6 @@ path = "packaging/hatch_build.py"
 addopts = "--strict-markers --strict-config --import-mode=importlib"
 pythonpath = ["src", "."]
 testpaths = ["tests"]
-qt_api = "pyside6"
 
 [tool.ruff]
 target-version = "py312"

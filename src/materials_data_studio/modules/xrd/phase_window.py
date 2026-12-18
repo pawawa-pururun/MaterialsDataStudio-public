@@ -5,7 +5,6 @@ import copy
 import json
 import math
 from contextlib import suppress
-from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Event
 from typing import Any, cast
@@ -32,19 +31,12 @@ from materials_data_studio.core.exceptions import InvalidAxisConversionError
 from materials_data_studio.core.logging_config import user_data_directory
 from materials_data_studio.core.models import Dataset, ModuleType, PlotStyle
 from materials_data_studio.core.project_state import ProjectState
-from materials_data_studio.modules.xrd.mp_database import MaterialsProjectBackend, MPDatabaseManager
-from materials_data_studio.modules.xrd.phase_detection import (
-    DOUBLET,
-    DetectionSettings,
-    analyze_peaks,
-)
 from materials_data_studio.modules.xrd.phase_forms import SearchForm, fill_peaks, fill_table, table
-from materials_data_studio.modules.xrd.phase_models import CalculationSettings, Candidate
+from materials_data_studio.modules.xrd.phase_models import Candidate
 from materials_data_studio.modules.xrd.phase_overlays import (
     above_peaks,
     annotation_dataset,
     peak_owners,
-    phase_color,
     phase_key,
     phase_label,
     prepare_annotation_parent,
@@ -58,12 +50,12 @@ from materials_data_studio.modules.xrd.phase_search import (
     PhaseSearchService,
     experimental_data,
     experimental_signature,
-    overlay_dataset,
     stick_segments,
 )
 from materials_data_studio.modules.xrd.phase_store import PhaseStore
 from materials_data_studio.modules.xrd.qualx_database import ReferenceDatabaseManager
 from materials_data_studio.modules.xrd.reference_dialog import ReferenceDatabaseDialog
+from materials_data_studio.modules.xrd.search_workflow import SearchWorkflow
 from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
@@ -84,7 +76,7 @@ from materials_data_studio.ui.localization import StatusLabel, tr
 from materials_data_studio.ui.tasks import run_task
 
 
-class PhaseSearchWindow(QDialog):
+class PhaseSearchWindow(QDialog, SearchWorkflow):
     progress = Signal(str)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -366,9 +358,6 @@ class PhaseSearchWindow(QDialog):
             self.dataset_combo.setCurrentIndex(found)
         self.dataset_combo.blockSignals(False)
 
-    def dataset(self) -> Dataset:
-        return next(d for d in self.state.datasets if d.dataset_id == self.dataset_combo.currentData())
-
     def dataset_changed(self) -> None:
         if self._restoring:
             return
@@ -412,33 +401,12 @@ class PhaseSearchWindow(QDialog):
             raise ValueError(tr("No usable measured 2θ interval is available."))
         return lower, upper
 
-    def use_measured_range(self) -> None:
-        try:
-            measured = self._measured_range(self.dataset(), self.form.numeric["wavelength"].value())
-            lower, upper = self._editable_range(measured)
-            self.form.numeric["lower"].setValue(lower)
-            self.form.numeric["upper"].setValue(upper)
-        except (ValueError, StopIteration, InvalidAxisConversionError):
-            pass  # Missing TOF calibration is explained when detection is requested.
-
     def settings_changed(self) -> None:
         if not self._restoring:
             if self._step1_ready and not self.detection_current():
                 self.begin_workflow()
             self.changed()
             self.queue_preview()
-
-    def current_results(self, signature: str | None = None) -> bool:
-        try:
-            return bool(self.results) and self.detection_current(signature) and self.matched_peaks == self.peaks and asdict(CalculationSettings(**self.results[0]["settings"])) == asdict(self.form.settings()) and self.matched_signature == (signature if signature is not None else experimental_signature(self.dataset()))
-        except (ValueError, StopIteration):
-            return False
-
-    def detection_current(self, signature: str | None = None) -> bool:
-        if not self.analysis:
-            return True  # Imported/manual fitted peaks have no detector settings.
-        settings = DetectionSettings(**self.form.detection_values(), doublet=self.form.radiation.currentText() == DOUBLET)
-        return self.analysis.get("settings") == asdict(settings) and self.analysis.get("wavelength") == self.form.numeric["wavelength"].value() and self.analysis.get("signature") == (signature if signature is not None else experimental_signature(self.dataset()))
 
     def _buttons(self, signature: str | None = None) -> None:
         result = self.selected_result()
@@ -535,24 +503,6 @@ class PhaseSearchWindow(QDialog):
         render_plot(self.plot, PlotSpec("2θ (deg)", tr("Relative intensity"), []))
         super().closeEvent(event)
 
-    def detect(self) -> None:
-        try:
-            dataset = self.dataset()
-            x, y = experimental_data(dataset, self.form.settings().wavelength)
-            settings = DetectionSettings(**self.form.detection_values(), doublet=self.form.radiation.currentText() == DOUBLET)
-            signature = experimental_signature(dataset)
-            wavelength = self.form.settings().wavelength
-            from materials_data_studio.core.immutable_json import prepare_revision, thaw
-            def analyze(stop):
-                analysis = analyze_peaks(x, y, settings, stop=stop)
-                return prepare_revision({**analysis, "signature": signature, "wavelength": wavelength})
-            def accept(analysis):
-                self.analysis = analysis
-                self._peaks_ready(thaw(analysis["peaks"]))
-            self._job("Background subtraction and peak fitting", analyze, accept, dataset=dataset)
-        except Exception as exc:
-            self.status.setText(str(exc))
-
     def _peaks_ready(self, peaks) -> None:
         self.peaks = peaks
         self._step1_ready = any(p.get("included", True) for p in peaks)
@@ -596,14 +546,6 @@ class PhaseSearchWindow(QDialog):
             from itertools import islice
             paths = list(islice((p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() == ".cif"), 1001))
             self.register(paths)
-
-    def register(self, paths: list[Path]) -> None:
-        if paths:
-            self._job("Register local CIF library", lambda stop: self.service.store.register(paths, stop), self._registered)
-
-    def _registered(self, outcome) -> None:
-        self.refresh_library()
-        self.status.setText(f"{len(outcome[0])} local CIFs registered. " + "\n".join(outcome[1]))
 
     def refresh_library(self) -> None:
         self.library = self.service.store.library()
@@ -692,22 +634,6 @@ class PhaseSearchWindow(QDialog):
         except Exception as exc:
             self.status.setText(str(exc))
 
-    def _ranked(self, outcome, peaks, conditions, signature):
-        self.candidates, self.results, errors = outcome
-        self.matched_peaks, self.matched_signature, self.search_conditions = peaks, signature, conditions
-        self.engine_metrics = copy.deepcopy(self.engine.last_metrics) if any(r.get("database") for r in self.results) else {}
-        threshold = self.form.numeric["min_score"]
-        eligible = sorted((r["match"]["score"] for r in self.results if r["match"]["assignments"] and r["match"]["score"] > 0), reverse=True)
-        target = min(10, len(eligible))
-        old_threshold = threshold.value()
-        if target and sum(score >= old_threshold for score in eligible) < target:
-            # Lower only the display cutoff; never change scores or chemical filters.
-            threshold.setValue(float(np.floor(eligible[target - 1] * 10) / 10))
-        self.refilter()
-        adjustment = f"Minimum match score automatically relaxed: {old_threshold:g} → {threshold.value():g}. " if threshold.value() < old_threshold else ""
-        self.status.setText(adjustment + f"Scored {self.engine_metrics.get('scored', len(self.results))}/{len(self.candidates)} candidates; {len(self.display_candidates)} matched above threshold. " + "\n".join(errors))
-        self.changed()
-
     def refilter(self) -> None:
         checked = set(self._checked_phases)
         self._candidate_rows()
@@ -775,10 +701,6 @@ class PhaseSearchWindow(QDialog):
             self.candidate_table.blockSignals(False)
         self._buttons()
 
-    def result_color(self, result) -> str:
-        key = phase_key(result)
-        return phase_color(next((i for i, value in enumerate(self.results) if phase_key(value) == key), 0))
-
     def _candidate_checked(self, item) -> None:
         if item.column() != 0 or self._selecting_phases:
             return
@@ -814,16 +736,6 @@ class PhaseSearchWindow(QDialog):
             self.candidate_table.blockSignals(False)
             self._selecting_phases = False
         self.queue_preview()
-
-    def _result_for_row(self, row):
-        if not 0 <= row < len(self.display_candidates):
-            return None
-        c = self.display_candidates[row]
-        return next((result for result in self.results if result["candidate"]["source"] == c.source and result["candidate"]["identity"] == c.identity), None)
-
-    def selected_results(self) -> list[dict[str, Any]]:
-        visible = {c.source + ":" + c.identity for c in self.display_candidates}
-        return [result for result in self.results if phase_key(result) in self._checked_phases & visible]
 
     def selected_candidate(self) -> Candidate | None:
         row = self.candidate_table.currentRow()
@@ -911,65 +823,6 @@ class PhaseSearchWindow(QDialog):
         self._summarize_candidate(self.current_results(signature))
         self._buttons(signature)
 
-    def add_overlay(self) -> None:
-        selected = self.selected_results()
-        if not selected or not self.current_results():
-            return
-        from materials_data_studio.core.immutable_json import thaw
-        results = thaw(selected)
-        colors = [self.result_color(result) for result in selected]
-        def work(stop):
-            from materials_data_studio.modules.xrd.cif_backend import (
-                CifDocument,
-                extract_cif_tables,
-                update_cif_tables,
-            )
-            from materials_data_studio.modules.xrd.simulation import simulate_cif
-            overlays = []
-            for result, color in zip(results, colors, strict=True):
-                if stop.is_set():
-                    raise InterruptedError("Calculation stopped")
-                candidate = Candidate(**result["candidate"])
-                if not result.get("cif"):
-                    if candidate.source == "Materials Project":
-                        info = MPDatabaseManager(self.service.store).configuration()
-                        reference = result.get("database", {})
-                        if not info or info.get("snapshot") != candidate.revision or info.get("content_hash") != reference.get("content_hash"):
-                            raise ValueError("Install the original MP index to simulate this saved structure")
-                        backend = MaterialsProjectBackend(info, stop)
-                        try:
-                            text = backend.cif(candidate.identity)
-                        finally:
-                            backend.close()
-                    else:
-                        text = self.service.cod.cif(candidate, stop)
-                    settings = result["settings"]
-                    document = CifDocument(Path("phase.cif"), text, text)
-                    scale = result.get("lattice_scale", 1.)
-                    if scale != 1:
-                        cell, sites, _warnings = extract_cif_tables(document)
-                        update_cif_tables(document, replace(cell, a=cell.a * scale, b=cell.b * scale, c=cell.c * scale), sites)
-                    calculated = simulate_cif(document, wavelength_a=settings["wavelength"],
-                                               two_theta_range=(settings["lower"], settings["upper"]), occupancy_preview=False)
-                    positions = calculated.two_theta_deg
-                    result["cif"] = document.edited_text
-                    result["pattern"] = {"positions": positions.tolist(), "intensities": calculated.intensity.tolist(),
-                                         "d": calculated.d_spacing_a.tolist() if calculated.d_spacing_a is not None else [],
-                                         "hkl": calculated.hkl_labels or []}
-                dataset = overlay_dataset(result)
-                dataset.plot_style.color = color
-                overlays.append(dataset)
-            if stop.is_set():
-                raise InterruptedError("Calculation stopped")
-            return overlays
-        def accept(overlays):
-            for dataset in overlays:
-                self.state.add_dataset(dataset)
-            self.refresh_callback()
-            self.status.setText("Calculated phase added to XRD as a separate dataset. Use its checkbox to show/hide it.")
-            self.changed()
-        self._job("Simulate selected phase profiles", work, accept, dataset=self.dataset())
-
     def add_annotations(self, kind: str) -> None:
         results = self.selected_results()
         if not results or not self.current_results():
@@ -1008,37 +861,6 @@ class PhaseSearchWindow(QDialog):
         elif c is not None and c.source == "Materials Project" and c.identity.startswith("mp-"):
             QDesktopServices.openUrl(QUrl("https://materialsproject.org/materials/" + c.identity))
 
-    def view_cif(self) -> None:
-        result = self.selected_result()
-        if result is None:
-            return
-        if not result.get("cif"):
-            candidate = Candidate(**result["candidate"])
-            if candidate.source == "Materials Project":
-                def read_structure(stop):
-                    info = MPDatabaseManager(self.service.store).configuration()
-                    if not info or info.get("snapshot") != candidate.revision or info.get("content_hash") != result.get("database", {}).get("content_hash"):
-                        raise ValueError("Install the original MP index to view this saved structure")
-                    backend = MaterialsProjectBackend(info, stop)
-                    try:
-                        return backend.cif(candidate.identity)
-                    finally:
-                        backend.close()
-                def show_mp(text):
-                    # Preserve the reference hash; CIF rendering is a separate representation.
-                    self._show_cif({**result, "cif": text})
-                self._job("Read selected MP structure", read_structure, show_mp, dataset=self.dataset())
-                return
-            def accept(text):
-                updated = {**result, "cif": text,
-                    "cif_provenance": {"source": "COD selected CIF", "content_hash": candidate.content_hash, "retrieved_at": candidate.retrieved_at}}
-                self.results = [updated if row is result else row for row in self.results]
-                self.changed()
-                self._show_cif(updated)
-            self._job("Fetch selected CIF from COD", lambda stop: self.service.cod.cif(candidate, stop), accept, dataset=self.dataset())
-            return
-        self._show_cif(result)
-
     def _show_cif(self, result) -> None:
         dialog = QDialog(self)
         dialog.setWindowTitle("CIF snapshot / structure information")
@@ -1059,16 +881,6 @@ class PhaseSearchWindow(QDialog):
         layout.addWidget(export)
         layout.addWidget(text)
         dialog.exec()
-
-    def serialize_state(self) -> dict[str, Any]:
-        try:
-            dataset = self.dataset()
-            identity = {"dataset_id": dataset.dataset_id, "source_hash": dataset.source_hash}
-        except StopIteration:
-            identity = {}
-        return {**identity, "form": self.form.state(), "peaks": copy.deepcopy(self.peaks), "matched_peaks": copy.deepcopy(self.matched_peaks), "matched_signature": self.matched_signature,
-                "checked_phases": sorted(self._checked_phases),
-                "analysis": copy.deepcopy(self.analysis), "engine_metrics": copy.deepcopy(self.engine_metrics), "stick_scale": self.stick_scale, "candidates": [c.to_dict() for c in self.candidates], "results": copy.deepcopy(self.results), "search_conditions": copy.deepcopy(self.search_conditions)}
 
     def restore(self, saved: dict[str, Any]) -> None:
         try:

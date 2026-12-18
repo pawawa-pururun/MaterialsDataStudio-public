@@ -13,7 +13,7 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from scripts.prepare_corresponding_sources import ROOT, digest, source_manifest
+from scripts.prepare_corresponding_sources import ROOT, build_sources, digest
 
 LEGAL = re.compile(r"(?:^|[._ -])(?:licen[cs]e(?:ref|s)?|copying|copyright|notice|authors)(?:[._ -]|$)", re.I)
 QT_MODULES = {"qtbase", "qtsvg", "qtwayland"}
@@ -46,10 +46,7 @@ def source_notices(archive: Path):
 
 def collect(destination: Path) -> dict:
     destination.mkdir(parents=True, exist_ok=True)
-    records = [
-        record for record in source_manifest()
-        if record["project"] != "velopack" or sys.platform == "win32"
-    ]
+    records = build_sources()
     for record in records:
         projects = ("PySide6-Essentials",) if record["project"] in QT_MODULES else record["project"].split("+")
         for project in projects:

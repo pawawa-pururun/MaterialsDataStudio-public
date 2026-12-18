@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox
 from shiboken6 import isValid
 
 from materials_data_studio.tools.graph_waves import (
+    append_itx_waves,
     delete_wave,
     empty_document,
     make_wave,
@@ -92,16 +93,7 @@ def import_itx(window: GraphEditorWindow, path: Path | None = None) -> None:
         ensure_document(window)
         assert window.editor is not None
         document = window.editor.document
-        occupied = {w.igor_path.casefold() for w in document.render_source().waves}
-        imported = []
-        for wave in waves:
-            reference, sequence = wave.igor_path, 1
-            while reference.casefold() in occupied:
-                sequence += 1
-                reference = f"{wave.igor_path}_{sequence}"
-            occupied.add(reference.casefold())
-            imported.append(replace(wave, igor_path=reference, name=reference.rsplit(":", 1)[-1]))
-        window.editor.commit(document.current, put_waves(document, imported), "Load Igor Text waves")
+        window.editor.commit(document.current, append_itx_waves(document, waves), "Load Igor Text waves")
     except InterruptedError:
         return
     except (OSError, ValueError, RuntimeError) as exc:
@@ -496,6 +488,13 @@ def install_menus(window: GraphEditorWindow) -> None:
     statistics_menu.addAction("ANOVA Power…", lambda: show_power(window))
     graph = window.menuBar().addMenu("Graph")
     graph.addAction(window.template_action)
+    from materials_data_studio.tools.graph_figure_templates import save_figure
+    graph.addAction("Save Figure as Template…", lambda: save_figure(window))
+    from materials_data_studio.tools.graph_style_templates import manage_style
+    styles = graph.addMenu("Graph Style Templates")
+    styles.addAction("Save Current Style…", lambda: manage_style(window, "save"))
+    styles.addAction("Apply Saved Style…", lambda: manage_style(window, "apply"))
+    styles.addAction("Delete Saved Style…", lambda: manage_style(window, "delete"))
     for title, operation in (("Load General Text…", "load"), ("Make Wave…", "make"), ("Edit Wave…", "edit"),
         ("Duplicate Wave…", "duplicate"), ("Rename Wave…", "rename"), ("Delete Wave…", "delete"),
         ("Change Wave Scaling…", "scaling"), ("Redimension Wave…", "redimension"), ("Insert Points…", "insert"),

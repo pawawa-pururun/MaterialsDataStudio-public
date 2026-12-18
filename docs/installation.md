@@ -30,13 +30,15 @@ build list `MaterialsDataStudio-v<version>-macos-arm64.dmg`.
 2. Open the DMG and copy **Materials Data Studio.app** to **Applications**.
 3. Try opening the copied app. The Mac build has no Developer ID signature or Apple notarization. If macOS blocks it because it cannot verify the developer, follow Apple's per-app **System Settings → Privacy & Security → Open Anyway** instructions after confirming the source and checksum. Managed Macs may restrict this option. [Apple Support](https://support.apple.com/en-us/102445)
 
-To update, save your work, quit MDS, and replace the app in **Applications** with
-the copy from the new DMG. This is a manual update.
+For v0.18.3 or earlier, make the first upgrade by replacing the app in
+**Applications** with the copy from a newer DMG. Use a writable folder such as
+**Applications** or **~/Applications** for in-app updates.
 
 ## Starting MDS
 
 The default Welcome Screen opens either workspace and lists recent documents.
-Use **On startup** on Welcome or **Preferences → Startup** to choose Welcome,
+On macOS choose **Settings… → General → On Startup**. Use **File → Workspaces** to return to Welcome.
+On Windows and Linux use **On startup** on Welcome or **Preferences → Startup** to choose Welcome,
 direct startup, the last active workspace, or restoration of the previous workspace
 windows and saved documents. Recovery Center handles interrupted work separately.
 
@@ -70,10 +72,19 @@ to intentionally launch a separate process.
 | `release-manifest.json` | SHA-256 checksums for release assets |
 | `...full.nupkg` / `releases.win.json` | Maintainer/updater files; do not run them as installers |
 
-For example, `Get-FileHash -Algorithm SHA256 .\MaterialsDataStudio-v0.16.1-Setup.exe`.
+For example, `Get-FileHash -Algorithm SHA256 .\MaterialsDataStudio-v0.18.4-Setup.exe`.
 Compare the result with the matching asset’s `sha256` field in `release-manifest.json`.
 
 ## In-app updates
+
+On macOS, open **Materials Data Studio → Settings… → General → Software Update**.
+You can also choose **Check for Updates…** from the application menu.
+Checks are manual. Only the latest official stable release is offered, and only when it is newer than your installed version.
+
+Choose **Download Update** to download and verify the package. Save all open
+documents and close any other copies of the app. Choose **Install and Restart…**
+and confirm to finish. If your copy has no Software Update section, install the
+new DMG manually once.
 
 On installed Windows copies, MDS checks for updates at startup and shows release notes when a newer version is available. Choose **Download update**, then **Restart and update**; unsaved sessions and graphs are confirmed before applying. **Later** leaves the current version running. Disable automatic checks using **Do not check for updates at startup**, and restore them through **Help → Check for updates at startup**. **Help → Check for updates…** always remains available in both the main window and Graph Editor. Downloads and installation require confirmation; startup never silently applies a downloaded package.
 

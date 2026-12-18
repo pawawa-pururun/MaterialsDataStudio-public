@@ -93,7 +93,8 @@ jobs:
       - name: Verify Apple Silicon runner
         run: test "$(uname -m)" = arm64
       - run: rustup toolchain install 1.95.0 --profile minimal
-      - run: uv sync --frozen --extra dev --extra mcp
+      # This job also regression-tests Windows and Linux widgets. DMG jobs use only dev.
+      - run: uv sync --frozen --extra dev --extra mcp --extra qt-tests
       - run: uv run --no-sync python scripts/build_native_xrd.py
       - name: Cocoa, desktop integration and plot reproducibility
         if: '!inputs.platform'

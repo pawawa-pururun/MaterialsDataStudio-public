@@ -111,3 +111,119 @@ def test_template_uses_existing_waves_and_keeps_them_after_undo(qtbot, tmp_path:
     result = document.render_source().wave(graph.traces[0].y_wave)
     assert result is not None
     np.testing.assert_array_equal(result.data, [50, 60, 70])
+
+
+def test_user_style_template_round_trip(qtbot, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    from materials_data_studio.core.settings import create_settings
+    from materials_data_studio.tools.graph_style_templates import KEY, manage_style
+    from materials_data_studio.tools.pxp_model import PxpAxis, PxpGraph, PxpTrace
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    window = GraphEditorWindow()
+    qtbot.addWidget(window)
+    window._discard_approved = True
+    document = empty_document()
+    document.current = put_waves(document, [make_wave("signal", [1, 2, 3])])
+    graph = PxpGraph("Sample", (PxpTrace("signal", "root:signal", color_igor=(500, 0, 0)),),
+                     (PxpAxis("left", "Signal", (0, 5)),))
+    document.current.graphs = (graph,)
+    window.bind_graph_document(document)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: (" 図１ ", True))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *args: (args[3][0], True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+    manage_style(window, "save")
+    assert "signal" not in str(create_settings().value(KEY))
+    changed = replace(graph, traces=(replace(graph.traces[0], color_igor=None),),
+                      axes=(PxpAxis("left", "New", (0, 10)),))
+    window.editor.edit_graph(changed, "Edit")
+    manage_style(window, "apply")
+    assert window.graph() == replace(changed, traces=graph.traces)
+    window.undo_action.trigger()
+    assert window.graph() == changed
+    manage_style(window, "save")
+    manage_style(window, "delete")
+    assert create_settings().value(KEY) == "{}"
+
+
+def test_saved_series_template_matches_reordered_columns(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    from materials_data_studio.core.settings import create_settings
+    from materials_data_studio.tools.graph_template_dialog import PRESETS
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("Compare", True))
+    first, second = tmp_path / "original.csv", tmp_path / "new.csv"
+    first.write_text("time,A,B\n1,2,3\n2,4,5\n")
+    second.write_text("B,time,A\n6,1,7\n8,2,9\n")
+    for kind in ("lines", "scatter", "sticks"):
+        dialog = GraphTemplateDialog(empty_document(), None)
+        qtbot.addWidget(dialog)
+        dialog.kind.setCurrentIndex(dialog.kind.findData(kind))
+        dialog.load_files([first])
+        assert dialog.scan_count.value() == 2
+        dialog.controls["scan_1"].legend.setText("Alpha")
+        if kind == "lines":
+            dialog.save_preset()
+            assert first.name not in create_settings().value(PRESETS)
+        dialog.make_graph()
+        assert dialog.result_edit, dialog.status.text()
+        assert len(dialog.result_edit[1].graphs[0].traces) == 2
+    other = GraphTemplateDialog(empty_document(), None)
+    qtbot.addWidget(other)
+    other.preset.setCurrentIndex(1)
+    other.load_files([second])
+    request = other.request()
+    assert request.kind == "lines"
+    assert request.scan_labels == ("Alpha", "B")
+    assert [request.bindings[k].column.index for k in ("x", "scan_1", "scan_2")] == [1, 2, 0]
+    other.make_graph()
+    assert other.result_edit, other.status.text()
+
+
+def test_stacked_scans_and_parent_cif_in_one_drop(qtbot, tmp_path):
+    from materials_data_studio.core.packaging_smoke import _SMOKE_CIF
+
+    scans = [tmp_path / f"sample{i}.xy" for i in (1, 2)]
+    for scan in scans:
+        scan.write_text("10 20\n40 40\n80 30\n")
+    parent = tmp_path / "parent.cif"
+    parent.write_text(_SMOKE_CIF)
+    dialog = GraphTemplateDialog(empty_document(), None)
+    qtbot.addWidget(dialog)
+    dialog.kind.setCurrentIndex(dialog.kind.findData("xrd_stack"))
+    dialog.load_files([*scans, parent])
+    assert dialog.scan_count.value() == 2, dialog.status.text()
+    assert dialog.phase_count.value() == 1
+    dialog.phase_rows[0].wavelength.setText("1.540598")
+    assert dialog.request().scan_labels == ("sample1", "sample2")
+    dialog.make_graph()
+    assert dialog.result_edit, dialog.status.text()
+    assert any(graph.name == "reference_1" for graph in dialog.result_edit[1].graphs)
+
+
+def test_saved_cif_template_prompts_for_new_measurement(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("Parent", True))
+    dialog = GraphTemplateDialog(empty_document(), None)
+    qtbot.addWidget(dialog)
+    dialog.kind.setCurrentIndex(dialog.kind.findData("xrd_stack"))
+    dialog.load_files([tmp_path / "original.cif"])
+    dialog.phase_rows[0].wavelength.setText("1.54")
+    dialog.normalize.setChecked(True)
+    dialog.save_preset()
+    dialog.kind.setCurrentIndex(dialog.kind.findData("xy"))
+    dialog.preset.setCurrentIndex(1)
+    assert dialog.normalize.isChecked()
+    assert dialog.phase_rows[0].expect_cif
+    assert not dialog.phase_rows[0].wavelength.text()
+    assert dialog.phase_rows[0].cif is None
+    dialog.load_files([tmp_path / "new.cif"])
+    assert len(dialog.phase_rows) == 1
+    assert dialog.phase_rows[0].cif == tmp_path / "new.cif"

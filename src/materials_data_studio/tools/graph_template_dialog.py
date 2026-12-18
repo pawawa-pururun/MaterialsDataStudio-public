@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,7 +11,7 @@ from threading import Event
 from typing import cast
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -21,8 +22,10 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QTableWidget,
@@ -32,9 +35,13 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from materials_data_studio.core.settings import create_settings
 from materials_data_studio.graph_mcp.inputs import MAX_CELLS
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
+from materials_data_studio.tools.graph_figure_templates import PRESETS, create_figure, figure_slots
 from materials_data_studio.tools.graph_templates import (
+    SERIES_STYLES,
+    STANDARD,
     TEMPLATE_NAMES,
     Binding,
     InputColumn,
@@ -53,10 +60,22 @@ from materials_data_studio.tools.pxp_model import PxpWave
 from materials_data_studio.ui.localization import tr, translate_tree
 from materials_data_studio.ui.tasks import blocking_task
 
+SERIES_HELP = "Choose a shared X and one Y per series. Check the units and legend labels."
 DATA_FILES = "Measurement files (*.csv *.tsv *.txt *.dat *.xy *.rasx);;All files (*)"
 DESCRIPTIONS: dict[TemplateKind, str] = {
+    **dict.fromkeys(STANDARD, "Check the listed quantities and units before plotting."),
+    "inverse_chi": "Supply background-corrected susceptibility. The optional fit must already be in inverse units.",
+    "mr": "Select a single sweep with exactly one positive resistance at zero field.",
+    "hall": "Pair H and −H values row by row. Use the same units for each pair.",
+    "nyquist": "Enter Im Z with its original sign. The vertical axis displays −Im Z.",
+    "arrhenius": "Enter T in K and resistivity in Ω cm. The logarithm uses 1 Ω cm as reference.",
+    "vrh": "Enter T in K and resistivity in Ω cm. The logarithm uses 1 Ω cm as reference.",
+    "lines": SERIES_HELP,
+    "scatter": SERIES_HELP,
+    "sticks": SERIES_HELP,
     "xy": "Select X and Y. Blank values can appear as gaps.",
-    "xrd_stack": "Scans are stacked from bottom to top in the listed order.",
+    "xrd_stack": "Add scans from bottom to top. For comparison, drop a parent CIF and enter the measured wavelength (Å).",
+    "xrd_parent": "Add scans and a parent CIF with wavelength, or assign reference peak positions and intensities.",
     "xrd_map": "Use a long table with angle, condition and intensity columns on a common angle grid.",
     "xrd_rietveld": "Use supplied calculations and at least one phase. The template plots the residual.",
     "mpms_zfc_fc": "Enter the sample conditions. For separate sweeps, select the FC temperature and field too.",
@@ -80,6 +99,7 @@ class ColumnControls:
 class PhaseControls(QWidget):
     def __init__(self, number: int, changed: Callable[[], None], parent: QWidget) -> None:
         super().__init__(parent)
+        self.expect_cif = False
         self.cif: Path | None = None
         self.label = QLineEdit(f"Phase {number}")
         self.label.setPlaceholderText(tr("Phase label"))
@@ -104,6 +124,9 @@ class PhaseControls(QWidget):
             self.set_cif(Path(name).resolve())
 
     def set_cif(self, path: Path | None) -> None:
+        if path and (self.label.text().startswith("Phase ") or (self.cif and self.label.text() == self.cif.stem)):
+            self.label.setText(clean_label(path.stem))
+        self.expect_cif = False
         self.cif = path
         self.choose.setText(path.name if path else tr("Select CIF…"))
         self.wavelength.setVisible(path is not None)
@@ -111,6 +134,8 @@ class PhaseControls(QWidget):
         self.changed()
 
     def value(self) -> Phase:
+        if self.expect_cif:
+            raise ValueError(tr("Select reference CIF"))
         wave = self.wavelength.text().strip()
         wavelength = None
         if self.cif is not None:
@@ -143,9 +168,10 @@ def _match_column(slot: Slot, candidates: list[tuple[int, InputColumn]]) -> int:
 
 
 class GraphTemplateDialog(QDialog):
-    def __init__(self, document: EditableGraphDocument, parent: QWidget) -> None:
+    def __init__(self, document: EditableGraphDocument, parent: QWidget | None) -> None:
         super().__init__(parent)
         self.document = document
+        self.figure: dict | None = None
         self.tables: list[LoadedTable] = []
         self.columns: list[InputColumn] = []
         self.controls: dict[str, ColumnControls] = {}
@@ -164,6 +190,10 @@ class GraphTemplateDialog(QDialog):
             self.kind.addItem(tr(title), key)
         filters.addRow(tr("Graph template"), self.kind)
         layout.addLayout(filters)
+        self.install_presets(layout)
+        self.description = QLabel()
+        self.description.setWordWrap(True)
+        layout.addWidget(self.description)
 
         inputs = QHBoxLayout()
         self.add_files = QPushButton(tr("Add data files…"))
@@ -198,6 +228,9 @@ class GraphTemplateDialog(QDialog):
         for widget in (self.scans_label, self.scan_count, self.phases_label, self.phase_count,
                        self.normalize, self.mass_label, self.mass, self.molar_label, self.molar):
             options.addWidget(widget)
+        self.add_cif = QPushButton(tr("Add reference CIF…"))
+        self.add_cif.clicked.connect(self.choose_cifs)
+        options.addWidget(self.add_cif)
         options.addStretch()
         layout.addLayout(options)
 
@@ -205,9 +238,6 @@ class GraphTemplateDialog(QDialog):
         self.phase_layout = QVBoxLayout(self.phase_panel)
         self.phase_layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.phase_panel)
-        self.description = QLabel()
-        self.description.setWordWrap(True)
-        layout.addWidget(self.description)
 
         self.binding_table = QTableWidget(0, 5)
         self.binding_table.setHorizontalHeaderLabels([tr(text) for text in (
@@ -218,9 +248,11 @@ class GraphTemplateDialog(QDialog):
         self.binding_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         header = self.binding_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.binding_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.binding_table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.binding_table.setColumnWidth(2, 110)
-        self.binding_table.setColumnWidth(3, 95)
+        self.binding_table.setColumnWidth(3, 120)
         self.binding_table.setColumnWidth(4, 140)
         rows_header = self.binding_table.horizontalHeaderItem(3)
         if rows_header is not None:
@@ -232,7 +264,14 @@ class GraphTemplateDialog(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        layout.addWidget(self.buttons)
+        footer = QHBoxLayout()
+        self.guide = QLabel()
+        self.guide.setWordWrap(True)
+        footer.addWidget(self.guide, 1)
+        footer.addWidget(self.buttons)
+        layout.addLayout(footer)
+        self.mass.textChanged.connect(self.update_guide)
+        self.molar.textChanged.connect(self.update_guide)
         self.create_button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.create_button.setText(tr("Create Graph"))
         self.create_button.setProperty("primary", True)
@@ -250,8 +289,190 @@ class GraphTemplateDialog(QDialog):
         self.change_template()
         translate_tree(self)
 
+    def install_presets(self, layout: QVBoxLayout) -> None:
+        row = QHBoxLayout()
+        self.preset = QComboBox()
+        self.preset.setProperty("mdsLiteralData", True)
+        self.preset.addItem(tr("My templates"))
+        self.preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.preset.setMinimumContentsLength(16)
+        self.saved = {}
+        try:
+            saved = json.loads(str(create_settings().value(PRESETS, "{}")))
+            if isinstance(saved, dict):
+                self.saved = saved
+        except (TypeError, ValueError):
+            pass
+        for name in sorted(self.saved):
+            self.preset.addItem(name, name)
+        self.preset.currentIndexChanged.connect(self.load_preset)
+        row.addWidget(self.preset, 1)
+        save = QPushButton(tr("Save template…"))
+        save.clicked.connect(self.save_preset)
+        row.addWidget(save)
+        self.delete = QPushButton(tr("Delete template"))
+        self.delete.setEnabled(False)
+        self.delete.clicked.connect(self.delete_preset)
+        row.addWidget(self.delete)
+        layout.addLayout(row)
+
+    def input_key(self, column: InputColumn) -> tuple[int, str]:
+        source = column.source
+        if isinstance(source, PxpWave):
+            return -1, source.igor_path
+        return next(i for i, table in enumerate(self.tables) if table is source), column.title
+
+    def store_presets(self, values: dict) -> bool:
+        settings = create_settings()
+        settings.setValue(PRESETS, json.dumps(values, ensure_ascii=False))
+        settings.sync()
+        if isinstance(settings, QSettings) and settings.status() != QSettings.Status.NoError:
+            self.status.setText(tr("Could not save templates."))
+            return False
+        self.saved = values
+        return True
+
+    def save_preset(self) -> None:
+        name, ok = QInputDialog.getText(self, tr("Save template…"), tr("Template name"),
+                                        text=self.preset.currentText() if self.preset.currentIndex() else "")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in self.saved and QMessageBox.question(
+            self, name, tr("Overwrite this template?"), defaultButton=QMessageBox.StandardButton.No
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        fields = {}
+        for key, row in self.controls.items():
+            column = row.column.currentData()
+            if isinstance(column, InputColumn):
+                fields[key] = [*self.input_key(column), row.unit.text(), row.rows.text(),
+                               row.legend.text() if row.legend else ""]
+            elif not row.slot.required:
+                fields[key] = None
+        recipe = dict(kind=self.current_kind(), count=self.scan_count.value(), normalize=self.normalize.isChecked(),
+                      phases=[bool(row.cif or row.expect_cif) for row in self.phase_rows], fields=fields)
+        if self.figure is not None:
+            recipe = dict(figure=self.figure, fields=fields)
+        if not self.store_presets({**self.saved, name: recipe}):
+            return
+        self.preset.blockSignals(True)
+        if self.preset.findData(name) < 0:
+            self.preset.addItem(name, name)
+        self.preset.setCurrentIndex(self.preset.findData(name))
+        self.preset.blockSignals(False)
+        self.delete.setEnabled(True)
+
+    def delete_preset(self) -> None:
+        name = self.preset.currentText()
+        if QMessageBox.question(self, name, tr("Delete this template?"),
+                                defaultButton=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        if self.store_presets({k: v for k, v in self.saved.items() if k != name}):
+            index = self.preset.currentIndex()
+            self.preset.setCurrentIndex(0)
+            self.preset.removeItem(index)
+
+    def load_preset(self, index: int) -> None:
+        self.delete.setEnabled(index > 0)
+        if not index:
+            if self.figure is not None:
+                self.figure = None
+                self.kind.setCurrentIndex(0)
+                self.refresh_sources()
+            return
+        recipe = self.saved[self.preset.currentText()]
+        self.preset.blockSignals(True)
+        try:
+            previous = self.figure
+            self.figure = None
+            if "figure" in recipe:
+                self.kind.blockSignals(True)
+                self.kind.setCurrentIndex(0)
+                self.kind.blockSignals(False)
+                self.change_template()
+                self.figure = recipe["figure"]
+                self.kind.setPlaceholderText(tr("Saved figure"))
+                self.kind.blockSignals(True)
+                self.kind.setCurrentIndex(-1)
+                self.kind.blockSignals(False)
+                self.preset.setCurrentIndex(index)
+                self.description.setText(tr("Assign each input once. For matrices and text, select a document wave."))
+                self.controls.clear()
+                self.refresh_sources()
+                return
+            if previous is not None:
+                self.preset.setCurrentIndex(0)
+                self.controls.clear()
+                self.refresh_sources()
+            kind = self.kind.findData(recipe["kind"])
+            if kind < 0:
+                raise ValueError
+            self.kind.blockSignals(True)
+            self.kind.setCurrentIndex(kind)
+            self.kind.blockSignals(False)
+            self.preset.setCurrentIndex(0)
+            self.phase_count.setValue(self.phase_count.minimum())
+            self.change_template()
+            self.mass.clear()
+            self.molar.clear()
+            self.custom_scan_count = True
+            self.scan_count.setValue(recipe["count"])
+            self.normalize.setChecked(recipe["normalize"])
+            self.phase_count.setValue(len(recipe["phases"]))
+            for i, phase in enumerate(self.phase_rows):
+                phase.set_cif(None)
+                phase.label.setText(f"Phase {i+1}")
+                phase.wavelength.clear()
+                phase.expect_cif = recipe["phases"][i]
+                if phase.expect_cif:
+                    phase.choose.setText(tr("Select reference CIF"))
+            self.preset.setCurrentIndex(index)
+            self.controls.clear()
+            self.rebuild_bindings()
+        except (KeyError, IndexError, TypeError, ValueError):
+            self.preset.setCurrentIndex(0)
+            self.delete.setEnabled(False)
+            self.figure = None
+            self.kind.setCurrentIndex(0)
+            self.refresh_sources()
+            self.status.setText(tr("Could not load template."))
+        finally:
+            self.preset.blockSignals(False)
+
+    def restore_fields(self) -> None:
+        fields = self.saved[self.preset.currentText()]["fields"]
+        matches = {}
+        for i, column in enumerate(self.columns, 1):
+            matches.setdefault(self.input_key(column), []).append(i)
+        for key, row in self.controls.items():
+            if row.edited or key not in fields:
+                continue
+            field = fields[key]
+            row.column.setCurrentIndex(0)
+            if field is None:
+                continue
+            source, heading, unit, span, label = field
+            indices = matches.get((source, heading), [])
+            if self.figure is not None and source == -1 and self.tables:
+                spec = self.figure["inputs"][key]
+                if spec["ndim"] == 1 and not spec["text"]:
+                    suggested = self.suggested_index(row.slot)
+                    indices = [suggested] if suggested else []
+            if len(indices) == 1:
+                row.column.setCurrentIndex(indices[0])
+                row.unit.setText(self.columns[indices[0]-1].unit or unit)
+            row.rows.setText(span)
+            if row.legend:
+                row.legend.setText(label)
+
     def current_kind(self) -> TemplateKind:
-        return cast(TemplateKind, self.kind.currentData())
+        return cast(TemplateKind, self.kind.currentData() or "xy")
+
+    def choose_cifs(self) -> None:
+        names, _ = QFileDialog.getOpenFileNames(self, tr("Select reference CIF"), "", "CIF (*.cif *.CIF)")
+        if names:
+            self.load_files([Path(name) for name in names])
 
     def choose_files(self) -> None:
         names, _filter = QFileDialog.getOpenFileNames(self, tr("Select measurement files"), "", DATA_FILES)
@@ -273,6 +494,22 @@ class GraphTemplateDialog(QDialog):
 
     def load_files(self, paths: list[Path]) -> None:
         if self.busy:
+            return
+        cifs = [path.resolve() for path in paths if path.suffix.lower() == ".cif"]
+        paths = [path for path in paths if path.suffix.lower() != ".cif"]
+        if cifs and self.current_kind() not in {"xrd_stack", "xrd_parent", "xrd_rietveld"}:
+            self.status.setText(tr("Choose XRD stacked scans or Rietveld before adding CIF files."))
+            return
+        available = [row for row in self.phase_rows if row.expect_cif]
+        for i, row in enumerate(self.phase_rows, 1):
+            if row.cif or row.expect_cif:
+                continue
+            if not any(key.startswith(f"phase_{i}_") and control.column.currentIndex() > 0
+                       for key, control in self.controls.items()):
+                available.append(row)
+        extra = max(0, len(cifs) - len(available))
+        if len(self.phase_rows) + extra > self.phase_count.maximum():
+            self.status.setText(tr("Too many reference phases."))
             return
         self.busy = True
         self.status.clear()
@@ -298,8 +535,14 @@ class GraphTemplateDialog(QDialog):
             return items
 
         try:
-            self.tables.extend(blocking_task(self, tr("Read template data"), read, cancelled=stop))
-            self.refresh_sources(select_last=True)
+            if paths:
+                self.tables.extend(blocking_task(self, tr("Read template data"), read, cancelled=stop))
+                self.refresh_sources(select_last=True)
+            if extra:
+                self.phase_count.setValue(len(self.phase_rows) + extra)
+                available.extend(self.phase_rows[-extra:])
+            for row, path in zip(available, cifs, strict=False):
+                row.set_cif(path)
         except InterruptedError:
             pass
         except (OSError, RuntimeError, ValueError) as error:
@@ -307,7 +550,7 @@ class GraphTemplateDialog(QDialog):
         finally:
             self.busy = False
             if isValid(self):
-                self.create_button.setEnabled(bool(self.columns))
+                self.create_button.setEnabled(self.has_inputs())
 
     def remove_selected_file(self) -> None:
         if self.busy:
@@ -322,7 +565,7 @@ class GraphTemplateDialog(QDialog):
         self.source.clear()
         self.columns.clear()
         waves = [wave for wave in self.document.render_source().waves
-                 if len(wave.shape) == 1 and np.dtype(wave.dtype).kind in "biuf"]
+                 if self.figure is not None or (len(wave.shape) == 1 and np.dtype(wave.dtype).kind in "biuf")]
         if waves:
             self.source.addItem(tr("Waves in this document"))
             self.columns.extend(
@@ -366,10 +609,17 @@ class GraphTemplateDialog(QDialog):
         ))
 
     def change_template(self, *_args) -> None:
+        if self.figure is not None:
+            self.figure = None
+            self.preset.setCurrentIndex(0)
+            self.refresh_sources()
         kind = self.current_kind()
-        stacked, rietveld = kind == "xrd_stack", kind == "xrd_rietveld"
+        stacked, rietveld = kind in {"xrd_stack", "xrd_parent"}, kind == "xrd_rietveld"
+        self.preset.setCurrentIndex(0)
+        self.add_cif.setVisible(stacked or rietveld)
+        self.scans_label.setText(tr("Series" if kind in SERIES_STYLES else "Scans"))
         for widget in (self.scans_label, self.scan_count):
-            widget.setVisible(stacked)
+            widget.setVisible(stacked or kind in SERIES_STYLES)
         for widget in (self.phases_label, self.phase_count):
             widget.setVisible(stacked or rietveld)
         for widget in (self.mass_label, self.mass, self.molar_label, self.molar):
@@ -378,8 +628,8 @@ class GraphTemplateDialog(QDialog):
         self.normalize.setText(tr("Normalize each scan to 100" if stacked else "Normalize to global maximum"))
         self.normalize.setChecked(False)
         self.phase_count.blockSignals(True)
-        self.phase_count.setRange(1 if rietveld else 0, 6 if rietveld else 5)
-        self.phase_count.setValue(1 if rietveld else 0)
+        self.phase_count.setRange(1 if rietveld or kind == "xrd_parent" else 0, 6 if rietveld else 5)
+        self.phase_count.setValue(1 if rietveld or kind == "xrd_parent" else 0)
         self.phase_count.blockSignals(False)
         self.description.setText(tr(DESCRIPTIONS[kind]))
         self.status.clear()
@@ -392,7 +642,12 @@ class GraphTemplateDialog(QDialog):
         return 1 < len(self.tables) <= 8 and all(len(item.table.headings) == 2 for item in self.tables)
 
     def set_scan_defaults(self) -> None:
-        if self.current_kind() != "xrd_stack" or self.custom_scan_count:
+        if self.current_kind() in SERIES_STYLES and not self.custom_scan_count:
+            self.scan_count.blockSignals(True)
+            self.scan_count.setValue(max(1, len(self.tables[0].table.headings) - 1) if len(self.tables) == 1 else 1)
+            self.scan_count.blockSignals(False)
+            return
+        if self.current_kind() not in {"xrd_stack", "xrd_parent"} or self.custom_scan_count:
             return
         count = 1
         if self.uses_separate_scans():
@@ -422,16 +677,44 @@ class GraphTemplateDialog(QDialog):
             row.deleteLater()
         while len(self.phase_rows) < count:
             row = PhaseControls(len(self.phase_rows) + 1, self.rebuild_bindings, self.phase_panel)
+            row.wavelength.textChanged.connect(self.update_guide)
             self.phase_rows.append(row)
             self.phase_layout.addWidget(row)
         self.phase_panel.setVisible(bool(count))
         self.rebuild_bindings()
 
     def suggested_index(self, slot: Slot) -> int:
+        if self.figure is not None:
+            spec = self.figure["inputs"][slot.key]
+            matches = []
+            for i, column in enumerate(self.columns, 1):
+                source = column.source
+                if isinstance(source, LoadedTable):
+                    if spec["ndim"] != 1 or spec["text"]:
+                        continue
+                else:
+                    if len(source.shape) != spec["ndim"] or (np.dtype(source.dtype).kind in "SU") != spec["text"]:
+                        continue
+                    if self.tables and spec["ndim"] == 1 and not spec["text"]:
+                        continue
+                    if source.igor_path == slot.key:
+                        return i
+                if column.title.casefold() == spec["name"].casefold():
+                    matches.append(i)
+            return matches[0] if len(matches) == 1 else 0
         candidates = list(enumerate(self.columns, 1))
         if self.tables:
             candidates = [(i, source) for i, source in candidates if isinstance(source.source, LoadedTable)]
-        if self.current_kind() == "xrd_stack" and self.uses_separate_scans():
+        if self.current_kind() in SERIES_STYLES:
+            if len(self.tables) > 1 or not candidates:
+                return 0
+            x = _match_column(template_slots("xy")[0], candidates) or candidates[0][0]
+            if slot.key == "x":
+                return x
+            ys = [i for i, _ in candidates if i != x]
+            index = int(slot.key.split("_")[1]) - 1
+            return ys[index] if index < len(ys) else 0
+        if self.current_kind() in {"xrd_stack", "xrd_parent"} and self.uses_separate_scans():
             scan = re.fullmatch(r"(angle|scan)_([1-8])", slot.key)
             if slot.key == "angle" or scan is not None:
                 index = int(scan[2]) - 1 if scan else 0
@@ -472,15 +755,15 @@ class GraphTemplateDialog(QDialog):
             self.input_model.appendRow(item)
             indices[_key(choice)] = i
         kind = self.current_kind()
-        slots = template_slots(kind, self.scan_count.value(),
-                               tuple(i for i, phase in enumerate(self.phase_rows, 1) if phase.cif is None))
-        self.binding_table.setColumnHidden(4, kind != "xrd_stack")
+        slots = figure_slots(self.figure) if self.figure is not None else template_slots(kind, self.scan_count.value(),
+                               tuple(i for i, phase in enumerate(self.phase_rows, 1) if phase.cif is None and not phase.expect_cif))
+        self.binding_table.setColumnHidden(4, kind not in {"xrd_stack", "xrd_parent"} and kind not in SERIES_STYLES)
         self.binding_table.setRowCount(len(slots))
         for index, slot in enumerate(slots):
             combo = QComboBox()
             combo.setModel(self.input_model)
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(12)
+            combo.setMinimumContentsLength(24)
             role = tr(slot.label)
             if not slot.required:
                 role += " " + tr("(optional)")
@@ -511,10 +794,45 @@ class GraphTemplateDialog(QDialog):
                 self.set_default_unit(controls)
             combo.currentIndexChanged.connect(lambda _index, row=controls: self.set_default_unit(row))
             combo.activated.connect(controls.mark_edited)
+            combo.currentTextChanged.connect(combo.setToolTip)
+            combo.setToolTip(combo.currentText())
             for field in (unit, rows, legend):
                 if field is not None:
                     field.textEdited.connect(controls.mark_edited)
-        self.create_button.setEnabled(bool(self.columns) and not self.busy)
+        if self.preset.currentIndex() > 0:
+            self.restore_fields()
+        for row in self.controls.values():
+            row.column.currentIndexChanged.connect(self.update_guide)
+            row.unit.textChanged.connect(self.update_guide)
+        self.update_guide()
+        self.create_button.setEnabled(self.has_inputs() and not self.busy)
+
+    def has_inputs(self) -> bool:
+        return bool(self.columns) or (self.figure is not None and not self.controls)
+
+    def update_guide(self, *_args) -> None:
+        role = ""
+        for row in self.controls.values():
+            if row.slot.required and row.column.currentIndex() <= 0:
+                role = tr(row.slot.label)
+                break
+            if row.column.currentIndex() > 0 and not row.unit.text().strip():
+                role = f"{tr(row.slot.label)} · {tr('Unit')}"
+                break
+        if not role and self.current_kind() in {"mpms_zfc_fc", "ppms_cp"}:
+            if not self.mass.text().strip():
+                role = tr("Sample mass (mg)")
+            elif not self.molar.text().strip():
+                role = tr("Molar mass (g/mol)")
+        for phase in self.phase_rows:
+            if role:
+                break
+            if phase.expect_cif:
+                role = tr("Select reference CIF")
+            elif phase.cif and not phase.wavelength.text().strip():
+                role = tr("Wavelength (Å)")
+        self.guide.setText(tr("Next input: {role}").format(role=role) if role else
+                           tr("Review the assignments, then create the graph."))
 
     def set_default_unit(self, controls: ColumnControls) -> None:
         # Rebuilding the shared model can notify combos pending deletion.
@@ -525,7 +843,7 @@ class GraphTemplateDialog(QDialog):
             controls.unit.clear()
             return
         unit = chosen.unit or controls.slot.unit
-        if not unit and self.current_kind() == "xy":
+        if not unit and (self.current_kind() == "xy" or self.current_kind() in SERIES_STYLES):
             unit = self.controls["y"].unit.text() if controls.slot.key == "sigma" else "1"
         controls.unit.setText(unit)
 
@@ -549,7 +867,7 @@ class GraphTemplateDialog(QDialog):
                 rows = int(match[1]) - 1, int(match[2])
             bindings[key] = Binding(chosen, unit, rows)
             if row.legend is not None:
-                title = chosen.title
+                title = chosen.source.path.stem if self.current_kind() in {"xrd_stack", "xrd_parent"} and self.uses_separate_scans() and isinstance(chosen.source, LoadedTable) else chosen.title
                 if not title and isinstance(chosen.source, LoadedTable):
                     title = chosen.source.path.stem
                 if title in labels and isinstance(chosen.source, LoadedTable):
@@ -578,15 +896,21 @@ class GraphTemplateDialog(QDialog):
         try:
             request = self.request()
             stop = Event()
-            self.result_edit = blocking_task(self, tr("Create template figure"),
-                                             lambda: add_template(self.document, request, stop), cancelled=stop)
+            figure = self.figure
+
+            def build():
+                if figure is not None:
+                    return create_figure(self.document, figure, dict(request.bindings), stop)
+                return add_template(self.document, request, stop)
+
+            self.result_edit = blocking_task(self, tr("Create template figure"), build, cancelled=stop)
         except InterruptedError:
             return
-        except (ValueError, RuntimeError) as error:
+        except (ValueError, RuntimeError, KeyError, TypeError, IndexError) as error:
             self.status.setText(tr(str(error)))
             return
         finally:
             self.busy = False
             if isValid(self):
-                self.create_button.setEnabled(bool(self.columns))
+                self.create_button.setEnabled(self.has_inputs())
         self.accept()

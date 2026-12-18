@@ -44,7 +44,8 @@ def test_source_worker_exits_without_qt_or_network():
             "assert 'PySide6.QtWidgets' not in sys.modules; raise SystemExit(result)")
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["value"] == {"supported": False, "plan": None}
+    empty = {"plans": []} if sys.platform == "darwin" else {"plan": None}
+    assert json.loads(result.stdout)["value"] == {"supported": False, **empty}
 
 
 def test_installed_manager_uses_only_public_full_windows_feed(monkeypatch):
@@ -109,3 +110,19 @@ def test_restart_arms_graceful_exit_not_immediate_termination(plan, monkeypatch)
     monkeypatch.setattr(updates, "installed_manager", lambda *_a, **_k: manager)
     updates.arm_restart(plan, [])
     assert calls == [(pending, False, True, [])]
+
+
+def test_worker_passes_explicit_repository_only_to_macos_check(monkeypatch, capsys):
+    from materials_data_studio.integrations import macos_release, macos_updates
+
+    fork = macos_release.OFFICIAL_REPOSITORY
+    selected = []
+    monkeypatch.setattr(macos_updates, "check", lambda repository: selected.append(repository) or {"plans": []})
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert updates.worker_main(["check", fork]) == 0
+    assert selected == [fork]
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert updates.worker_main(["check", fork]) == 1
+    assert selected == [fork]
+    assert '"event": "error"' in capsys.readouterr().out

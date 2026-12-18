@@ -66,6 +66,9 @@ jobs:
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: uv sync --frozen --extra dev
       - run: uv run --no-sync python -m scripts.publication_check
+      - name: Test the native workspace and updater
+        if: runner.os == 'macOS'
+        run: uv run --no-sync pytest -q tests/integrations/test_macos_updates.py tests/gui/test_macos_workspace.py
       - name: Build native application and run frozen smoke checks
         shell: bash
         run: |

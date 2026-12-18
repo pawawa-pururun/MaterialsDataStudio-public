@@ -28,7 +28,8 @@ Qtの第三者コードもソースツリーに保持します。ソース内の
 `source-manifest.json`／`packaging/corresponding_sources.json` に版、公式URL、SHA-256を固定し、
 Releaseの `release-manifest.json` で配布物を検証できます。有償サポートへの申込みは不要です。
 配布バイナリと同じ版のソースを提供し、受領者が対応する部品を再ビルドできるようにします。
-Linux・macOS のビルドも固定した公式ソースとビルド環境から告知を収録します。Qt Wayland と psutil の告知を含みます。
+Linux・macOS のビルドも固定した公式ソースとビルド環境から告知を収録します。Linux版ではQt Waylandの告知も収録します。
+SwiftUI版のDMGとアプリ内更新には、画面外描画用のQt、PySide6、shiboken6、pyqtgraphが含まれます。ビルド時にこれらの告知と対応ソースも収集します。
 [ネイティブビルド手順](cross_platform.md)
 
 旧版のソースは、最新版のReleaseにある `SourceArchive-01.zip` などを展開し、使用している版のソースZIPを選んでください。

@@ -29,7 +29,7 @@ from materials_data_studio.tools.graph_document import (
     load_graph_document,
     save_graph_document,
 )
-from materials_data_studio.tools.graph_export import GraphicsSettings, save_graphics
+from materials_data_studio.tools.graph_export_core import GraphicsSettings, save_graphics
 from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
 from materials_data_studio.tools.graph_waves import empty_document, put_waves, validate_references
 from materials_data_studio.tools.pxp_model import PxpGraph, PxpWave

@@ -139,76 +139,9 @@ class MeasurementTree(QWidget):
         DatasetList._tag_selected(cast(Any, self))
 
     def _duplicate(self) -> None:
-        import copy
-        import uuid
+        from materials_data_studio.core.measurement_branches import duplicate_measurements
 
-        from materials_data_studio.core.measurement_branches import apply_branches
-
-        selected = self.selected_datasets()
-        root_ids = {
-            dataset.dataset_id
-            for dataset in selected
-            if dataset.metadata.get("measurement_container")
-        }
-        for dataset in selected:
-            parent_id = dataset.metadata.get("measurement_parent")
-            if parent_id in root_ids:
-                continue
-            if parent_id:
-                root = root_dataset(self.state, dataset)
-                definition = copy.deepcopy(dataset.metadata["measurement_branch"])
-                definition.update(id=str(uuid.uuid4()), name=dataset.display_name + " copy")
-                apply_branches(self.state, root, [*root.metadata["branch_definitions"], definition])
-                child = next(
-                    item
-                    for item in self.state.datasets
-                    if item.metadata.get("measurement_branch", {}).get("id") == definition["id"]
-                )
-                child.plot_style = copy.deepcopy(dataset.plot_style)
-                child.plot_style.legend_text = definition["name"]
-                child.metadata = copy.deepcopy(dataset.metadata)
-                child.metadata.update(
-                    measurement_parent=root.dataset_id, measurement_branch=definition
-                )
-                child.analysis_results = copy.deepcopy(dataset.analysis_results)
-                child.processed_data = {
-                    key: value.copy() for key, value in dataset.processed_data.items()
-                }
-            else:
-                duplicate = dataset.duplicate()
-                self.state.add_dataset(duplicate)
-                definitions = copy.deepcopy(dataset.metadata.get("branch_definitions", []))
-                originals = {
-                    item.metadata["measurement_branch"]["id"]: item
-                    for item in self.state.datasets
-                    if item.metadata.get("measurement_parent") == dataset.dataset_id
-                }
-                mapping = {}
-                for definition in definitions:
-                    original = originals.get(definition["id"])
-                    definition["id"] = str(uuid.uuid4())
-                    mapping[definition["id"]] = original
-                apply_branches(self.state, duplicate, definitions)
-                for child in self.state.datasets:
-                    if child.metadata.get("measurement_parent") == duplicate.dataset_id:
-                        original = mapping.get(child.metadata["measurement_branch"]["id"])
-                        if original is not None:
-                            definition = child.metadata["measurement_branch"]
-                            child.metadata = copy.deepcopy(original.metadata)
-                            child.metadata.update(
-                                measurement_parent=duplicate.dataset_id,
-                                measurement_branch=definition,
-                            )
-                            child.plot_style = copy.deepcopy(original.plot_style)
-                            child.analysis_results = copy.deepcopy(original.analysis_results)
-                            child.processed_data = {
-                                key: value.copy() for key, value in original.processed_data.items()
-                            }
-                            child.visible = original.visible
-                            if "branch_analysis_controls" in original.metadata:
-                                child.metadata["branch_analysis_controls"] = copy.deepcopy(
-                                    original.metadata["branch_analysis_controls"]
-                                )
+        duplicate_measurements(self.state, self.selected_datasets())
         self.refresh()
         self.datasets_changed.emit()
 
@@ -402,20 +335,10 @@ class MeasurementTree(QWidget):
             return
         self._updating = True
         if dataset is not None:
-            old_name = dataset.display_name
-            dataset.display_name = item.text(0).strip() or dataset.display_name
-            if dataset.plot_style.legend_text.endswith(" · " + old_name):
-                dataset.plot_style.legend_text = (
-                    dataset.plot_style.legend_text[: -len(old_name)] + dataset.display_name
-                )
+            from materials_data_studio.core.measurement_branches import rename_measurement
+
+            rename_measurement(self.state, dataset, item.text(0))
             dataset.visible = item.checkState(0) == Qt.CheckState.Checked
-            definition = dataset.metadata.get("measurement_branch")
-            if definition:
-                definition["name"] = dataset.display_name
-                root = root_dataset(self.state, dataset)
-                for stored in root.metadata.get("branch_definitions", []):
-                    if stored["id"] == definition["id"]:
-                        stored["name"] = dataset.display_name
 
         def descendants(parent: QTreeWidgetItem) -> None:
             for index in range(parent.childCount()):
@@ -474,28 +397,9 @@ class MeasurementTree(QWidget):
                 self._items[dataset.dataset_id].setText(0, name.strip())
 
     def _remove(self) -> None:
-        from materials_data_studio.core.measurement_branches import apply_branches
+        from materials_data_studio.core.measurement_branches import remove_measurements
 
-        selected = self.selected_datasets()
-        for dataset in selected:
-            if not any(value is dataset for value in self.state.datasets):
-                continue
-            root = root_dataset(self.state, dataset)
-            if dataset is root:
-                self.state.datasets = [
-                    item
-                    for item in self.state.datasets
-                    if item is not root
-                    and item.metadata.get("measurement_parent") != root.dataset_id
-                ]
-            else:
-                definitions = [
-                    value
-                    for value in root.metadata["branch_definitions"]
-                    if value["id"] != dataset.metadata["measurement_branch"]["id"]
-                ]
-                apply_branches(self.state, root, definitions)
-        self.state.modified = True
+        remove_measurements(self.state, self.selected_datasets())
         self.refresh()
         self.datasets_changed.emit()
 

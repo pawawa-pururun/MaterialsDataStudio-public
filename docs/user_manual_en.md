@@ -4,7 +4,7 @@ File open, save, and folder pickers start in the last folder selected anywhere i
 
 [English](user_manual_en.md) | [日本語](user_manual.md) · [Documentation / 文書一覧](index.md)
 
-**Applies to:** Current development branch (based on v0.16.1)
+**Applies to:** v0.18.4
 
 **Updated:** 2026-11-29
 
@@ -53,6 +53,13 @@ Editing range controls alone does not change a previous fit's extent; run the fi
 In Custom Plot, right-click a dataset filename and select **Manually configure branches…** to define named inclusive, zero-based row intervals while inspecting the raw table and preview.
 Choose **Apply** to commit, then select child branches to configure their styles and fits. **Cancel** leaves definitions unchanged.
 Original file data is retained and branch definitions are stored in the session.
+
+## Working with v0.18.4
+
+- Graph Editor includes 27 built-in figure templates. Choose **Graph → Create Graph from Template…**, assign columns or waves, and check units and row ranges before plotting.
+- Save a graph or layout as a reusable figure template, or apply just the fonts, lines, markers and axes with **Graph Style Templates**. Review fixed axis limits and sample names in annotations when changing datasets.
+- Apple Silicon Macs now use a SwiftUI workspace for analysis, graph editing and document recovery. Install this version from the DMG. Future update checks use the latest official stable release.
+- Windows and Linux use MDS blue for primary actions and gray for hover and selection. Windows Explorer uses distinct icons for .mdss, .mdsg, .xy, .ras and .rasx when MDS is selected as the default app.
 
 ## 1. Starting and Closing
 
@@ -113,6 +120,15 @@ under a new name with `Save Session As`.
 
 ### Software updates
 
+On macOS, open **Materials Data Studio → Settings… → General → Software Update**.
+You can also choose **Check for Updates…** from the application menu.
+Checks are manual. Only the latest official stable release is offered, and only when it is newer than your installed version.
+
+Choose **Download Update** to download and verify the package. Save all open
+documents and close any other copies of the app. Choose **Install and Restart…**
+and confirm to finish. If your copy has no Software Update section, install the
+new DMG manually once.
+
 On installed Windows copies, MDS checks for updates at startup and shows release notes when a newer version is available. Choose **Download update**, then **Restart and update**; unsaved sessions and graphs are confirmed before applying. **Later** leaves the current version running. Disable automatic checks using **Do not check for updates at startup**, and restore them through **Help → Check for updates at startup**. **Help → Check for updates…** always remains available in both the main window and Graph Editor. Downloads and installation require confirmation; startup never silently applies a downloaded package.
 
 Versions before 0.15.0 do not have this feature: install the latest version once with Setup. Source/portable copies also use Setup. Settings, saved files and reference databases are retained; MDS does not send measurement data when checking for updates.
@@ -126,6 +142,8 @@ On Apple Silicon, copy the app from the DMG to Applications.
 Both platforms support analysis, editing and exports, as well as viewing, editing
 and converting Procedure source. Python Procedure execution uses Windows isolation.
 See [native build requirements](cross_platform_en.md).
+For the SwiftUI build, see [the Mac workspace guide](cross_platform_en.md#swiftui-workspace-on-apple-silicon)
+for sequential Le Bail refinement, dataset comparison and Settings (⌘,).
 
 ### 1.2 Starting from a development checkout
 
@@ -246,6 +264,15 @@ In the default `Mouse mode: 3 button`, left-drag pans, the wheel zooms, and
 right-drag zooms to a rectangular region. Right-click and choose `View All` to
 auto-scale both axes. `Plot Options > Legends` toggles the legend. Top and right
 spines and inward ticks are visible by default.
+
+On Mac, use **Data and Branches…** to inspect measurement rows, branch boundaries and editable custom columns. See the [Mac workflow guide](cross_platform_en.md#comparing-datasets-and-refining-xrd-series-on-mac).
+
+Mac and Windows use the same analysis plots. Figure export uses the current axis limits.
+On Mac, pinch to zoom or use the wheel. Right-click or open **Plot Options** to choose the active
+axes, grid lines, legend and cursor. **View All** restores the initial range. On supported plots,
+choose **Set fit range** and drag horizontally. Hover over a CIF peak to see its Miller indices and spacing. In Peak Fitting, hover near a reflection to compare calculated and fitted 2θ and spacing, calculated intensity and fitted area.
+During XRD refinement, **Fit log** lists Rwp,
+individual parameter changes and the largest parameter and area changes for each Le Bail cycle.
 
 The main **View** menu also shows the active Interactive Plot's options,
 including axis range, mouse mode, and export. Under **Plot Options**, enable
@@ -891,10 +918,10 @@ For all detailed instructions, open the viewer's **Help > Graph Editor Manual (E
 
 ## 9. Sessions
 
-The Windows distribution registers MDS as an available handler for `.mdss` sessions and `.mdsg` graph documents.
+The Windows distribution registers MDS as an available handler for `.mdss` sessions, `.mdsg` graph documents, and `.xy`, `.ras`, and `.rasx` data files.
 Choose Materials Data Studio for each extension in Windows Settings → Apps → Default apps.
 Preferences → Applications → `Register MDS / open Windows Default Apps` also opens this setup.
-After selecting the defaults, double-click files in Explorer to open them. The S and G icons distinguish the document types.
+After selecting the defaults, double-click files in Explorer to open them. Each file type has a distinct icon.
 If you move the application folder, launch MDS from its new location to update registration.
 
 

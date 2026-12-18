@@ -269,3 +269,14 @@ def test_menu_blurs_the_mds_backdrop_instead_of_showing_a_sharp_edge(qapp, qtbot
         qapp.setPalette(palette)
         qapp.setProperty("materialsTheme", previous)
         qapp.setStyleSheet(stylesheet)
+
+
+def test_logo_blue_and_neutral_interaction_fills():
+    for theme in (LIGHT, DARK):
+        assert theme.primary == "#2563EB"
+        assert theme.on_primary == "#FFFFFF"
+        assert theme.selection != theme.hover
+        for fill in (theme.selection, theme.hover):
+            channels = bytes.fromhex(fill[1:])
+            assert len(set(channels)) == 1
+            assert channels[0] < min(bytes.fromhex(theme.background[1:]))

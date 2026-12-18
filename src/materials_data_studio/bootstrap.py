@@ -57,6 +57,9 @@ def main() -> int:
     if sys.argv[1:2] == ["--mds-update-worker"]:
         from materials_data_studio.integrations.updates import worker_main
         return worker_main(sys.argv[2:])
+    if sys.platform == "darwin" and sys.argv[1:2] == ["--mds-macos-update-apply"]:
+        from materials_data_studio.integrations.macos_updates import apply_main
+        return apply_main(sys.argv[2:])
     hooks = {"--veloapp-install", "--veloapp-updated", "--veloapp-obsolete", "--veloapp-uninstall"}
     if sys.platform == "win32" and (
         getattr(sys, "frozen", False) or any(arg in hooks for arg in sys.argv[1:])

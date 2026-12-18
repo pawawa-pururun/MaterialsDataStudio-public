@@ -171,9 +171,10 @@ def main() -> int:
                     manager.recovery(parent)
         QTimer.singleShot(0, manager, offer_recovery)
 
-    if sys.platform == "win32" and getattr(sys, "frozen", False):
+    if sys.platform in {"win32", "darwin"} and getattr(sys, "frozen", False):
         from materials_data_studio.ui.updates import controller
         QTimer.singleShot(1500, manager, lambda: controller().check(application.activeWindow(), automatic=True))
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
         QTimer.singleShot(3000, manager, register_files_safely)
         manager.refresh_shell(delay=3000)
     return application.exec()

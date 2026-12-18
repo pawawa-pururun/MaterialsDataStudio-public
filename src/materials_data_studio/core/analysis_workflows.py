@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import csv
 import dataclasses
 import json
 import os
@@ -18,6 +19,7 @@ from materials_data_studio.version import __version__
 
 OPERATIONS = ("settings", "background", "clear_background", "derive_column", "recalculate_columns", "expression_fit", "low_temperature", "debye_einstein", "arrhenius", "mott_vrh", "curie_weiss")
 SETTINGS = {"normalization", "scale", "offset", "wavelength_a", "manual_split_index", "selected_segment", "formula", "sample_mass_mg", "sample_weight_mg", "molar_mass_g_mol", "sample_moles", "atoms_per_formula_unit"}
+RESULT_FIELDS: tuple[str, ...] = ("dataset", "sample", "method", "parameter", "value", "standard_error", "unit", "status", "conditions", "input_sha256")
 
 
 def validate_recipe(value: Any) -> dict[str, Any]:
@@ -317,3 +319,33 @@ def result_rows(datasets: list[Dataset], *, include_stale: bool = False) -> list
                     rows.append({"dataset": dataset.display_name, "sample": dataset.metadata.get("sample_id", ""), "method": method, "parameter": key, "value": value, "standard_error": error, "unit": units.get(key, ""), "status": status,
                                  "conditions": json.dumps({k: v for k, v in result.items() if k in {"point_count", "excluded_count", "minimum_k", "maximum_k", "t_min", "t_max", "branch", "segment_id", "converged", "covariance_warning", "fix_gamma_zero"}}, ensure_ascii=False), "input_sha256": dataset.source_hash})
     return rows
+
+
+def write_result_rows(path: Path, rows: list[dict[str, Any]]) -> None:
+    descriptor, temporary = tempfile.mkstemp(prefix=".mds-results-", suffix=".csv", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=RESULT_FIELDS)
+            writer.writeheader()
+            writer.writerows(rows)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def comparison_plot(datasets: list[Dataset], method: str, parameter: str, field: str):
+    from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
+
+    pairs = []
+    for dataset in datasets:
+        matching = [row for row in result_rows([dataset]) if row["method"] == method and row["parameter"] == parameter]
+        conditions = {**dataset.metadata, **dataset.metadata.get("measurement_conditions", {})}
+        if matching and field in conditions:
+            pairs.append((float(conditions[field]), float(matching[0]["value"])))
+    if not pairs:
+        raise ValueError("No matching finite parameter/condition pairs. Add scalar measurement conditions in Sample Registry first.")
+    pairs.sort()
+    x, y = np.array(pairs, dtype=float).T
+    return PlotSpec(field, parameter, [CurveSpec(x, y, method)])

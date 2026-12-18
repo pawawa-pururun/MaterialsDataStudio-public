@@ -336,6 +336,9 @@ def verify_retained_sources(expected: dict, retained: tuple[str, ...]) -> None:
 
 
 def render_release_notes(template: str, version: str, repository: str, desktop: tuple[str, ...]) -> str:
+    if "macos" in desktop:
+        from materials_data_studio.integrations.macos_release import NATIVE_MARKER
+        template = NATIVE_MARKER + "\n\n" + template
     release = f"https://github.com/{repository}/releases/download/v{version}"
     packages = desktop_package_names(version)
     instructions = {

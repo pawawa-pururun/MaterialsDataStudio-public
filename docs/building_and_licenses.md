@@ -36,7 +36,9 @@ that are not in the runtime application.
 The release's `release-manifest.json` lists the SHA-256 of both archives. For earlier versions, open the latest Release's `SourceArchive-01.zip` and any additional parts to find the original versioned source ZIPs. Supply these sources with
 distributed binaries so recipients can rebuild the exact components. Native
 Linux and macOS builds collect licenses from the pinned source archives and
-the build environment, including Qt Wayland and psutil notices.
+the build environment. The Linux package includes Qt Wayland notices.
+The SwiftUI DMG and in-app update include Qt, PySide6, shiboken6 and pyqtgraph
+for offscreen plotting. The build collects their notices and corresponding sources.
 [Native build instructions](cross_platform_en.md)
 
 ## Rebuild MDS or replace a library

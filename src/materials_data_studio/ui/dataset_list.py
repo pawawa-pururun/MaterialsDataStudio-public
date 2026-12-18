@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from materials_data_studio.core.models import Dataset, ModuleType
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.plotting.colors import color_code, qt_color
-from materials_data_studio.plotting.palettes import PALETTE_STOPS, gradient_colors
+from materials_data_studio.plotting.palettes import PALETTE_STOPS, apply_palette, gradient_colors
 from materials_data_studio.ui.action_layout import (
     DATASET_SUBTITLE,
     DatasetRowDelegate,
@@ -327,24 +327,14 @@ class DatasetList(QWidget):
         if current is None:
             return
         ids = [dataset.dataset_id for dataset in self.datasets()]
-        index = ids.index(current.dataset_id)
-        target = index + direction
-        if 0 <= target < len(ids):
-            ids[index], ids[target] = ids[target], ids[index]
-            self._store_order(ids)
+        if self.state.move_in_subset(ids, current.dataset_id, direction):
+            self.datasets_changed.emit()
             self.refresh()
 
     def _apply_palette(self) -> None:
         datasets = self.datasets()
         stops = self._palette_stops()
-        for dataset, color in zip(datasets, gradient_colors(stops, len(datasets)), strict=True):
-            dataset.plot_style.color = color
-            dataset.plot_style.marker_edge_color = None
-            for branch in ("zfc_style", "fc_style"):
-                stored = dataset.metadata.get(branch)
-                if isinstance(stored, dict):
-                    stored["color"] = color
-                    stored["marker_edge_color"] = None
+        apply_palette(datasets, stops)
         self.state.modified = bool(datasets) or self.state.modified
         self.refresh_style_indicators()
         self.datasets_changed.emit()
@@ -382,15 +372,7 @@ class DatasetList(QWidget):
         self._store_order(module_ids)
 
     def _store_order(self, module_ids: list[str]) -> None:
-        shown_ids = set(module_ids)
-        reordered = iter(module_ids)
-        all_ids = [
-            dataset.dataset_id
-            for dataset in sorted(self.state.datasets, key=lambda item: item.plot_order)
-        ]
-        self.state.reorder(
-            [next(reordered) if dataset_id in shown_ids else dataset_id for dataset_id in all_ids]
-        )
+        self.state.reorder_subset(module_ids)
         self.datasets_changed.emit()
 
     def _duplicate(self) -> None:

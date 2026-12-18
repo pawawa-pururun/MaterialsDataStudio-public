@@ -914,7 +914,7 @@ wheels = [
 
 [[package]]
 name = "materials-data-studio"
-version = "0.18.3"
+version = "0.18.4"
 source = { editable = "." }
 dependencies = [
     { name = "certifi" },
@@ -955,6 +955,11 @@ mp-builder = [
     { name = "deltalake" },
     { name = "pyarrow" },
 ]
+qt-tests = [
+    { name = "pyqtgraph" },
+    { name = "pyside6-essentials" },
+    { name = "pytest-qt" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -977,18 +982,21 @@ requires-dist = [
     { name = "pymatgen", specifier = ">=2025.1" },
     { name = "pypdf", marker = "extra == 'mcp'", specifier = ">=6,<7" },
     { name = "pyqtgraph", specifier = ">=0.13.7,<0.15" },
+    { name = "pyqtgraph", marker = "extra == 'qt-tests'", specifier = ">=0.13.7,<0.15" },
     { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1.390,<2" },
     { name = "pyside6-essentials", specifier = ">=6.11.2,<7" },
+    { name = "pyside6-essentials", marker = "extra == 'qt-tests'", specifier = ">=6.11.2,<7" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3,<10" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6,<8" },
     { name = "pytest-qt", marker = "extra == 'dev'", specifier = ">=4.4,<5" },
+    { name = "pytest-qt", marker = "extra == 'qt-tests'", specifier = ">=4.4,<5" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.9,<1" },
     { name = "scipy", specifier = ">=1.14,<2" },
     { name = "setuptools", marker = "extra == 'dev'", specifier = ">=84.2.1" },
     { name = "urllib3", specifier = ">=2.8,<3" },
     { name = "velopack", marker = "sys_platform == 'win32'", specifier = "==1.2.161" },
 ]
-provides-extras = ["mcp", "mp-builder", "dev"]
+provides-extras = ["mcp", "mp-builder", "qt-tests", "dev"]
 
 [[package]]
 name = "matplotlib"

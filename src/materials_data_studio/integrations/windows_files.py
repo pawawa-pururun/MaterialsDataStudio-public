@@ -11,9 +11,14 @@ from pathlib import Path
 from materials_data_studio.core.resources import resource_root
 
 APP_REGISTRATION = r"Software\MaterialsDataStudio\Capabilities"
+# Shared measurement formats are opt-in only, even when HKCU has no default.
+NATIVE_EXTENSIONS = (".mdss", ".mdsg")
 DOCUMENT_TYPES = {
     ".mdss": ("MaterialsDataStudio.Session", "Materials Data Studio Session", "mdss.ico"),
     ".mdsg": ("MaterialsDataStudio.Graph", "Materials Data Studio Graph", "mdsg.ico"),
+    ".xy": ("MaterialsDataStudio.XY", "XY Data", "xy.ico"),
+    ".ras": ("MaterialsDataStudio.RAS", "Rigaku RAS Diffraction Data", "ras.ico"),
+    ".rasx": ("MaterialsDataStudio.RASX", "Rigaku RASX Diffraction Data", "rasx.ico"),
 }
 
 
@@ -70,7 +75,8 @@ def register_document_types() -> None:
             if existing != value:
                 winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
                 changed = True
-    for extension, (progid, _description, _icon) in DOCUMENT_TYPES.items():
+    for extension in NATIVE_EXTENSIONS:
+        progid = DOCUMENT_TYPES[extension][0]
         with winreg.CreateKeyEx(
             winreg.HKEY_CURRENT_USER,
             rf"Software\Classes\{extension}",
@@ -126,12 +132,13 @@ def unregister_document_types() -> None:
     removals = [
         (path, name, value)
         for path, name, value in entries
-        if any(progid in path or progid in (value, name) for progid in owned)
+        if any(progid in path.split("\\") or progid in (value, name) for progid in owned)
     ]
-    for extension, (progid, _description, _icon) in DOCUMENT_TYPES.items():
+    for extension in NATIVE_EXTENSIONS:
+        progid = DOCUMENT_TYPES[extension][0]
         if progid in owned:
             removals.append((rf"Software\Classes\{extension}", "", progid))
-    # The shared application entry is ours only if both document handlers are.
+    # The shared application entry is ours only if all handlers are.
     if len(owned) == len(DOCUMENT_TYPES):
         removals.extend(
             (path, name, value)

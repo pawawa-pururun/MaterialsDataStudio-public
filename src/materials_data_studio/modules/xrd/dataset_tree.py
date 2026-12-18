@@ -142,25 +142,16 @@ class XrdDatasetTree(MeasurementTree):
 
     def _duplicate(self) -> None:
         selected = self.selected_datasets()
-        mapping = {}
-        copies = []
-        for dataset in selected:
-            duplicate = dataset.duplicate()
-            mapping[dataset.dataset_id] = duplicate.dataset_id
-            copies.append(duplicate)
-        for duplicate in copies:
-            parent = duplicate.metadata.get("phase_parent")
-            if parent in mapping:
-                duplicate.metadata["phase_parent"] = mapping[parent]
-            self.state.add_dataset(duplicate)
+        from materials_data_studio.modules.xrd.phase_overlays import duplicate_patterns
+
+        duplicate_patterns(self.state, selected)
         self.refresh()
         self.datasets_changed.emit()
 
     def _remove(self) -> None:
-        ids = {dataset.dataset_id for dataset in self.selected_datasets()}
-        self.state.datasets[:] = [dataset for dataset in self.state.datasets
-                                  if dataset.dataset_id not in ids and dataset.metadata.get("phase_parent") not in ids]
-        self.state.modified = True
+        from materials_data_studio.modules.xrd.phase_overlays import remove_patterns
+
+        remove_patterns(self.state, self.selected_datasets())
         self.refresh()
         self.datasets_changed.emit()
 

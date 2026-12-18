@@ -54,6 +54,27 @@ class ProjectState:
                 return removed
         raise KeyError(dataset_id)
 
+    def reorder_subset(self, module_ids: list[str]) -> None:
+        """Keep other modules in their original slots."""
+        shown_ids = set(module_ids)
+        reordered = iter(module_ids)
+        all_ids = [
+            dataset.dataset_id
+            for dataset in sorted(self.datasets, key=lambda item: item.plot_order)
+        ]
+        self.reorder(
+            [next(reordered) if dataset_id in shown_ids else dataset_id for dataset_id in all_ids]
+        )
+
+    def move_in_subset(self, ids: list[str], dataset_id: str, direction: int) -> bool:
+        index = ids.index(dataset_id)
+        target = index + direction
+        if 0 <= target < len(ids):
+            ids[index], ids[target] = ids[target], ids[index]
+            self.reorder_subset(ids)
+            return True
+        return False
+
     def reorder(self, ordered_ids: list[str]) -> None:
         """Reorder datasets while rejecting missing or duplicate UUIDs."""
         by_id = {dataset.dataset_id: dataset for dataset in self.datasets}

@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TEXT_SUFFIXES = {".py", ".md", ".json", ".toml", ".lock", ".yml", ".yaml", ".txt", ".ps1", ".spec", ".ipf", ".tsv", ".csv", ".xy", ".dat", ".svg"}
+TEXT_SUFFIXES = {".py", ".md", ".json", ".toml", ".lock", ".yml", ".yaml", ".txt", ".ps1", ".spec", ".ipf", ".tsv", ".csv", ".xy", ".dat", ".svg", ".swift", ".strings"}
 ALLOWED_FIXTURES = {"tests/reference_igor/v10_03_discovery/labels.h5xp", "tests/reference_igor/v10_03_p2/mds_generated.h5xp"}
 FIXTURE_HASHES = {
     "tests/reference_igor/v10_03_discovery/labels.h5xp": "328b7def73246e3a8ab177f4b0d89e4bf9f0474492caa92fac4b965845f846bb",

@@ -8,7 +8,6 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Any, cast
-from uuid import uuid4
 
 import numpy as np
 import pyqtgraph as pg
@@ -42,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from materials_data_studio.core.models import Dataset, PlotStyle
+from materials_data_studio.core.models import PlotStyle
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.sequential import (
     FAILURES,
@@ -53,8 +52,6 @@ from materials_data_studio.modules.xrd.sequential import (
     Strategy,
     configuration,
     execution_order,
-    is_pattern,
-    is_phase,
     previous_records,
     read_fit,
     reference_record,
@@ -77,18 +74,17 @@ from materials_data_studio.modules.xrd.sequential_results import (
     diffraction_map,
     graph_snapshot,
     parse_hkl_overlays,
-    pattern_curves,
     pattern_snapshot,
     reflection_tracks,
     series_rows,
     trends,
 )
+from materials_data_studio.modules.xrd.sequential_workflow import SequentialWorkflow
 from materials_data_studio.plotting.colors import qt_color
 from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
-    link_residual_plot,
     render_plot,
 )
 from materials_data_studio.ui.action_layout import ActionBar, action_row, set_feedback
@@ -128,7 +124,7 @@ class _PatternDelegate(QStyledItemDelegate):
         return size
 
 
-class SequentialLeBailWindow(QMainWindow):
+class SequentialLeBailWindow(QMainWindow, SequentialWorkflow):
     progress = Signal(int, str)
 
     def __init__(self, xrd: XrdWidget, saved: dict[str, Any]):
@@ -438,20 +434,6 @@ class SequentialLeBailWindow(QMainWindow):
         self.inspector.setProperty("sidebarPanel", True)
         splitter.addWidget(self.inspector)
 
-    @property
-    def datasets(self) -> dict[str, Dataset]:
-        return {ds.dataset_id: ds for ds in self.state.datasets if is_pattern(ds)}
-
-    @property
-    def phases(self) -> dict[str, Dataset]:
-        return {ds.dataset_id: ds for ds in self.state.datasets if is_phase(ds)}
-
-    def serialize(self) -> dict[str, Any]:
-        return {"active": self.sequence.sequence_id, "sequences": [s.state() for s in self.sequences]}
-
-    def dirty(self):
-        self.state.modified = True
-
     def selected(self) -> str:
         item = self.patterns.currentItem()
         return str(item.data(Qt.ItemDataRole.UserRole)) if item is not None else ""
@@ -703,16 +685,6 @@ class SequentialLeBailWindow(QMainWindow):
             self.refresh()
         return True
 
-    def _measured_range(self, dataset: Dataset | None) -> tuple[float, float] | None:
-        if dataset is None:
-            return None
-        x = np.asarray(dataset.raw_data["x"], dtype=float)
-        finite = x[np.isfinite(x)]
-        if finite.size < 2:
-            return None
-        lower, upper = float(np.min(finite)), float(np.max(finite))
-        return (lower, upper) if lower < upper else None
-
     def _refresh_fit_range(self) -> None:
         options = self.sequence.strategy
         self.fit_range.set_range(options.fit_range, self._measured_range(self.datasets.get(self.selected())))
@@ -724,81 +696,6 @@ class SequentialLeBailWindow(QMainWindow):
         if lower < upper:
             self.fit_range.set_range((float(lower), float(upper)))
             self.strategy_changed()
-
-    def _draw_fit_range(self, dataset: Dataset | None) -> None:
-        if dataset is None:
-            return
-        row = next((row for row in self.sequence.patterns if row.dataset_id == dataset.dataset_id), None)
-        measured = self._measured_range(dataset)
-        if row is None or measured is None:
-            return
-        options = self.sequence.effective(row)
-        values = tuple(options.fit_range) if options.fit_range is not None else measured
-        override = "fit_range" in row.overrides or "fit_range" in self.sequence.segments.get(row.segment, {})
-        within_data = measured[0] - 1e-8 <= values[0] < values[1] <= measured[1] + 1e-8
-        movable = within_data and not (override or self.task or self.queue)
-        for plot, can_move in ((self.pattern_plot, movable), (self.residual_plot, False)):
-            region = pg.LinearRegionItem(values, movable=can_move, brush=pg.mkBrush(37, 99, 235, 18), pen=pg.mkPen("#2563EB"))
-            region.setZValue(-20)
-            if can_move:
-                region.setBounds(measured)
-                region.sigRegionChangeFinished.connect(lambda region=region: self._range_dragged(region))
-            item = cast(Any, plot.getPlotItem())
-            item.addItem(region, ignoreBounds=True)
-            for lower, upper in options.excluded:
-                excluded = pg.LinearRegionItem((lower, upper), movable=False,
-                                               brush=pg.mkBrush(220, 38, 38, 35), pen=pg.mkPen(None))
-                excluded.setZValue(-10)
-                item.addItem(excluded, ignoreBounds=True)
-
-    def mark_stale(self, keys=None):
-        invalid = set()
-        for key, row in list(self.sequence.results.items()):
-            if (keys is None or key in keys) and row.get("fit") and row["status"] != "Stale":
-                self.sequence.results[key] = {**row, "status": "Stale"}
-                invalid.add(row["revision"])
-        self.sequence.invalidate(invalid)
-        self.sync_workbench()
-
-    def sync_workbench(self):
-        method = "Sequential Le Bail · " + self.sequence.sequence_id
-        patterns = {row.dataset_id: row for row in self.sequence.patterns if row.enabled}
-        for key, dataset in self.datasets.items():
-            result = self.sequence.results.get(key)
-            if not result or result["status"] != "Accepted" or key not in patterns:
-                dataset.analysis_results.pop(method, None)
-                continue
-            row = patterns[key]
-            dataset.analysis_results[method] = {
-                "parameters": result["values"], "standard_errors": result["errors"], "sequence_name": self.sequence.name,
-                "sequence_id": self.sequence.sequence_id, "revision": result["revision"], "independent_variable": self.sequence.variable,
-                "condition": row.condition, "unit": self.sequence.unit, "branch": row.branch, "segment_id": row.segment,
-                "phase": result["phase_id"], "source_sha256": result["checksum"], "strategy": result["strategy"],
-            }
-
-    def inputs(self, row):
-        dataset = self.datasets.get(row.dataset_id)
-        options = self.sequence.effective(row)
-        phase = self.phases.get(options.phase_id)
-        if dataset is None or phase is None:
-            raise ValueError("Select an experimental pattern and a valid CIF phase.")
-        return dataset, phase, options
-
-    def validate_saved(self):
-        invalid = set()
-        by_id = {row.dataset_id: row for row in self.sequence.patterns}
-        for key, record in self.sequence.results.items():
-            if not record.get("fit") or record["status"] == "Stale":
-                continue
-            try:
-                row = by_id[key]
-                if source_checksum(*self.inputs(row)) != record["checksum"]:
-                    invalid.add(key)
-            except (ValueError, KeyError):
-                invalid.add(key)
-        if invalid:
-            self.mark_stale(invalid)
-            self.dirty()
 
     def preflight(self):
         if not self.strategy_changed():
@@ -852,9 +749,6 @@ class SequentialLeBailWindow(QMainWindow):
     def preflight_done(self):
         self.task = None
         self.controls()
-
-    def run(self):
-        self.run_scope("all")
 
     def run_scope(self, scope):
         if not self.strategy_changed():
@@ -921,26 +815,6 @@ class SequentialLeBailWindow(QMainWindow):
         self.task.finished.connect(self.finished)
         self.refresh()
 
-    def record_error(self, message):
-        self.received = True
-        self.store({"revision": uuid4().hex, "status": "Failed", "warnings": [message]})
-
-    def store(self, record):
-        self.sequence.commit(self.current, record)
-        self.sync_workbench()
-        self.dirty()
-
-    def finished(self):
-        self.task = None
-        if not self.received or self.cancel.is_set() or self.state.generation != self.generation:
-            if (self.cancel.is_set() and self.state.generation == self.generation and
-                    self.current and self.current not in self.sequence.results):
-                self.store({"revision": uuid4().hex, "status": "Cancelled", "warnings": []})
-            self.queue.clear()
-            self.refresh()
-            return
-        self.advance()
-
     def advance(self):
         record = self.sequence.results[self.current]
         row = next(r for r in self.sequence.patterns if r.dataset_id == self.current)
@@ -978,17 +852,6 @@ class SequentialLeBailWindow(QMainWindow):
         elif self.task is None:
             self.review_pause = ""
             self.begin_next()
-        self.controls()
-
-    def continue_remaining(self):
-        self.continue_after_review = True
-        self.pause()
-
-    def stop(self):
-        self.review_pause = ""
-        self.cancel.set()
-        self.queue.clear()
-        self.paused = False
         self.controls()
 
     def select_key(self, key):
@@ -1056,36 +919,6 @@ class SequentialLeBailWindow(QMainWindow):
             self.begin_next()
         else:
             self.run_scope("selected")
-
-    def set_reference(self):
-        self.sequence.reference_id = self.selected()
-        if self.sequence.strategy.mode == "Reference-centered":
-            self.mark_stale()
-        self.dirty()
-        self.refresh()
-
-    def set_status(self, status):
-        key = self.selected()
-        self.validate_saved()
-        before = self.sequence.results.get(key, {})
-        if status in ("Accepted", "Rejected") and (not before.get("fit") or before.get("status") == "Stale"):
-            return
-        self.sequence.commit(key, {**before, "revision": uuid4().hex, "status": status})
-        if status == "Skipped" and key in self.queue:
-            self.queue.remove(key)
-        self.sync_workbench()
-        self.dirty()
-        self.refresh()
-
-    def remove_pattern(self):
-        key = self.selected()
-        self.mark_stale({key})
-        self.sequence.results.pop(key, None)
-        self.sequence.patterns = [row for row in self.sequence.patterns if row.dataset_id != key]
-        if self.sequence.reference_id == key:
-            self.sequence.reference_id = ""
-        self.dirty()
-        self.refresh()
 
     def edit_override(self):
         row = next((r for r in self.sequence.patterns if r.dataset_id == self.selected()), None)
@@ -1174,27 +1007,17 @@ class SequentialLeBailWindow(QMainWindow):
             self.pattern_review_reason.hide()
         curves, residual = [], []
         if fit is not None:
-            curves, residual = pattern_curves(fit, tr)
-            ticks = np.array([group.fitted_two_theta_deg for group in fit.groups if group.enabled and math.isfinite(group.fitted_two_theta_deg)])
-            if len(ticks):
-                floor = float(np.nanmin(fit.observed))
-                curves.append(CurveSpec(ticks, np.full_like(ticks, floor), tr("Reflections"),
-                                        PlotStyle(color="#357ACC", line_style="none", marker="|", marker_size=6)))
+            from materials_data_studio.modules.xrd.sequential_results import preview_curves
+
+            curves, residual = preview_curves(fit, tr)
         elif dataset:
             curves = [CurveSpec(np.asarray(dataset.raw_data["x"], dtype=float), np.asarray(dataset.raw_data["intensity"], dtype=float), tr("Observed"), PlotStyle(color="#397DAF"))]
         render_plot(self.pattern_plot, PlotSpec("2θ (deg)", tr("Intensity"), curves, legend_enabled=len(curves) > 1))
         render_plot(self.residual_plot, PlotSpec("2θ (deg)", tr("Residual"), residual, legend_enabled=False))
-        self._draw_fit_range(dataset)
-        link_residual_plot(self.pattern_plot, self.residual_plot)
-        residual_axis = cast(Any, self.residual_plot.getPlotItem()).getAxis("left")
-        residual_axis.enableAutoSIPrefix(False)
-        residual_axis.setStyle(maxTickLevel=0)
-        residual_axis.setTickDensity(.45)
-        show_residual = bool(residual)
-        self.residual_plot.setVisible(show_residual)
-        pattern_axis = cast(Any, self.pattern_plot.getPlotItem()).getAxis("bottom")
-        pattern_axis.setStyle(showValues=not show_residual)
-        pattern_axis.label.setVisible(not show_residual and pattern_axis.label.isVisible())
+        from materials_data_studio.plotting.analysis_overlays import mark_sequence
+
+        mark_sequence(self, dataset, self.pattern_plot, self.residual_plot, bool(residual), self._range_dragged)
+        self.residual_plot.setVisible(bool(residual))
         parameters = [item for item in fit.parameters.values() if item.name in PARAMETERS] if fit else []
         self.parameters.setRowCount(len(parameters))
         for i, item in enumerate(parameters):

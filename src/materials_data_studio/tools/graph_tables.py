@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
-import numpy as np
 from PySide6.QtCore import QAbstractTableModel, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -22,6 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from materials_data_studio.tools.graph_cells import column_title, table_waves
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_wave_dialogs import WaveTableModel
 from materials_data_studio.tools.graph_waves import put_waves
@@ -38,19 +37,9 @@ class TableModel(QAbstractTableModel):
         self.models: dict[str, WaveTableModel] = {}
         self.columns: list[tuple[WaveTableModel, int]] = []
         self.readonly_columns: set[int] = set()
-        for reference in table.columns:
-            mode = reference[-2:] if reference.endswith((".i", ".l", ".d")) else ""
-            wave = document.render_source().wave(reference[:-2] if mode else reference)
-            if wave is None or wave.data.ndim not in {1, 2}:
-                continue
-            if mode in {".i", ".l"}:
-                if mode == ".i":
-                    data = wave.coordinate(0)
-                else:
-                    labels = wave.dimension_labels[0] if wave.dimension_labels else ()
-                    data = np.asarray([labels[i] if i < len(labels) else "" for i in range(wave.shape[0])])
+        for wave, readonly in table_waves(document, table):
+            if readonly:
                 self.readonly_columns.add(len(self.columns))
-                wave = replace(wave, igor_path=reference, name=wave.name+mode, data=data, shape=data.shape, dtype=str(data.dtype), data_units=wave.dimension_units[0] if mode == ".i" else "")
             model = self.models.setdefault(wave.igor_path, WaveTableModel(wave))
             self.columns.extend((model, index) for index in range(model.columnCount()))
 
@@ -103,11 +92,7 @@ class TableModel(QAbstractTableModel):
                     return wave.dimension_labels[0][section]
             return str(section)
         model, column = self.columns[section]
-        from materials_data_studio.tools.igor_wave_ops import dimension_label
-        label = dimension_label(model.wave, 1, column) if model.wave.data.ndim > 1 else ""
-        from materials_data_studio.tools.igor_graph_extensions import table_styles
-        unit = f" ({model.wave.data_units})" if table_styles(self.table, model.wave.igor_path).get("showunits") and model.wave.data_units else ""
-        return table_styles(self.table, model.wave.igor_path).get("title", model.wave.name) + (f"[{label or column}]" if model.columnCount() > 1 else "") + unit
+        return column_title(self.table, model.wave, column)
 
     def flags(self, index: Any) -> Qt.ItemFlag:
         result = super().flags(index)

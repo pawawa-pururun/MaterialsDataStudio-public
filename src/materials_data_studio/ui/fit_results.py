@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from math import isfinite
-from typing import NamedTuple
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -17,21 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from materials_data_studio.core.fit_results import ResultRow, _display
 from materials_data_studio.ui.localization import tr
-
-
-class ResultRow(NamedTuple):
-    parameter: str
-    value: str | float | None
-    error: float | None = None
-    unit: str = ""
-    state: str = ""
-
-
-def _display(value: str | float | None, digits: int) -> str:
-    if isinstance(value, str):
-        return value
-    return format(value, f".{digits}g") if value is not None and isfinite(value) else "—"
 
 
 class FitResultTable(QWidget):
@@ -60,7 +45,7 @@ class FitResultTable(QWidget):
         rows = tuple(rows)
         self.table.setRowCount(len(rows))
         for index, row in enumerate(rows):
-            values = (tr(row.parameter), _display(row.value, 8), _display(row.error, 4), row.unit, row.state)
+            values = (tr(row.parameter), _display(row.value, 8), _display(row.error, 4), row.unit, tr(row.state) if row.state else "")
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 if value:

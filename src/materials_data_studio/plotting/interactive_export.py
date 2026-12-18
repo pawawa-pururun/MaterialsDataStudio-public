@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import csv
 import json
-from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -24,52 +22,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from materials_data_studio.core.export import sanitize_column_name
-from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
+from materials_data_studio.plotting.figure_export import _unique_curve_names as _unique_curve_names
+from materials_data_studio.plotting.figure_export import export_plot_curves as export_plot_curves
+from materials_data_studio.plotting.figure_export import figure_export_spec as figure_export_spec
+from materials_data_studio.plotting.plot_spec import PlotSpec
 from materials_data_studio.ui.numeric_inputs import FlexibleDoubleSpinBox
-
-
-def _unique_curve_names(curves: list[CurveSpec]) -> list[str]:
-    names: list[str] = []
-    counts: dict[str, int] = {}
-    for index, curve in enumerate(curves, start=1):
-        try:
-            base = sanitize_column_name(curve.style.legend_text or curve.label)
-        except ValueError:
-            base = f"Curve_{index}"
-        counts[base] = counts.get(base, 0) + 1
-        names.append(base if counts[base] == 1 else f"{base}_{counts[base]}")
-    return names
-
-
-def export_plot_curves(path: Path, spec: PlotSpec, selected_indices: list[int]) -> None:
-    """Write selected plotted curves as paired x/y columns, padding shorter curves."""
-    if path.suffix.lower() not in {".csv", ".tsv"}:
-        raise ValueError("Interactive data export supports CSV and TSV files.")
-    curves = [spec.curves[index] for index in selected_indices]
-    if not curves:
-        raise ValueError("Select at least one curve to export.")
-    names = _unique_curve_names(curves)
-    delimiter = "," if path.suffix.lower() == ".csv" else "\t"
-    from materials_data_studio.core.native_numeric_text import write_columns
-
-    row_count = max(len(curve.x) for curve in curves)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle, delimiter=delimiter, lineterminator="\n")
-        headers: list[str] = []
-        for name in names:
-            headers.extend((f"{name}_x", f"{name}_y"))
-        writer.writerow(headers)
-        if write_columns(handle, [column for curve in curves for column in (curve.x, curve.y)], delimiter):
-            return
-        for row in range(row_count):
-            values: list[str | float] = []
-            for curve in curves:
-                if row < len(curve.x):
-                    values.extend((float(curve.x[row]), float(curve.y[row])))
-                else:
-                    values.extend(("", ""))
-            writer.writerow(values)
 
 
 class InteractiveExportDialog(QDialog):

@@ -163,3 +163,12 @@ verification** が動きます。Linux x86_64アーカイブとApple Silicon用m
 DMGを、チェックサム付きのActions成果物として確認できます。WindowsではSetupを
 ビルドし、同梱ファイルを検証します。PRと正式配布用ビルドの両方で最終DMGをApple Silicon上で検証し、
 Release説明には検証済みの配布物へのリンクを日英で掲載します。
+
+## macOS updates / macOSの更新
+
+Only the official repository's latest stable release supplies updates. Include
+the current DMG and its verification data. Keep required corresponding sources
+but do not copy older installers or checksums into the latest release.
+
+更新元は公式リポジトリの最新の正式版に限定します。現行のDMGと検証情報を掲載し、
+必要な対応ソースを維持します。旧版のインストーラーやチェックサムは転載しません。

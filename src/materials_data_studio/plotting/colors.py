@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PySide6.QtGui import QColor
 
 
 def qt_color(value: str) -> QColor:
     """Qt reads eight-digit hex as ARGB, while plot styles store RGBA."""
     if len(value) == 9 and value.startswith("#"):
         value = "#" + value[7:] + value[1:7]
+    from PySide6.QtGui import QColor
     return QColor(value)
 
 

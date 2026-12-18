@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtGui import QColor
+from matplotlib.colors import to_rgba
 
-from materials_data_studio.plotting.colors import color_code, qt_color, rgb_channels
+from materials_data_studio.core.models import Dataset
 
 PALETTE_STOPS: dict[str, tuple[str, ...]] = {
     "Viridis": ("#440154", "#3B528B", "#21918C", "#5EC962", "#FDE725"),
@@ -24,14 +24,9 @@ def gradient_colors(stops: tuple[str, ...], count: int) -> list[str]:
         return []
     if not stops:
         raise ValueError("At least one gradient stop is required.")
-    if count == 1:
-        return [color_code(qt_color(stops[0]))]
     positions = np.linspace(0.0, len(stops) - 1, count)
     result: list[str] = []
-    parsed = [qt_color(value) for value in stops]
-    if not all(color.isValid() for color in parsed):
-        raise ValueError("Gradient stops must be valid colors.")
-    colors = [(*rgb_channels(color), color.alpha()) for color in parsed]
+    colors = [tuple(round(channel * 255) for channel in to_rgba(value)) for value in stops]
     for position in positions:
         lower = min(int(position), len(colors) - 1)
         upper = min(lower + 1, len(colors) - 1)
@@ -40,5 +35,16 @@ def gradient_colors(stops: tuple[str, ...], count: int) -> list[str]:
             round(start * (1 - fraction) + end * fraction)
             for start, end in zip(colors[lower], colors[upper], strict=True)
         )
-        result.append(color_code(QColor(red, green, blue, alpha)))
+        result.append(f"#{red:02x}{green:02x}{blue:02x}" + (f"{alpha:02x}" if alpha != 255 else ""))
     return result
+
+
+def apply_palette(datasets: list[Dataset], stops: tuple[str, ...]) -> None:
+    for dataset, color in zip(datasets, gradient_colors(stops, len(datasets)), strict=True):
+        dataset.plot_style.color = color
+        dataset.plot_style.marker_edge_color = None
+        for branch in ("zfc_style", "fc_style"):
+            stored = dataset.metadata.get(branch)
+            if isinstance(stored, dict):
+                stored["color"] = color
+                stored["marker_edge_color"] = None

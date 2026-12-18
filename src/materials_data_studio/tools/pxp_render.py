@@ -1541,7 +1541,7 @@ def _render_annotation(
 
 
 def _render_drawings(ax: Any, graph: PxpGraph, scale: float) -> None:
-    from materials_data_studio.tools.graph_drawing import DrawingArtist
+    from materials_data_studio.tools.drawing_artist import DrawingArtist
 
     for index, drawing in enumerate(graph.drawings):
         ax.add_artist(DrawingArtist(ax, drawing, scale, index))

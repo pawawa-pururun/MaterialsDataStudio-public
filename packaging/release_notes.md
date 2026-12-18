@@ -12,10 +12,10 @@
 
 ### Changes in v{{VERSION}}
 
-- Search–Match, Peak Fitting and Sequential Le Bail share plot controls for auto range, legend, cursor, export and plot focus. Search the local CIF library from its toolbar. Fits run in a separate window stay in that window for review and export.
-- Materials Analysis shows fit parameters in tables, includes `χT` in MPMS, and links residual plots to the main range. Saved fit curves follow compatible plot modes.
-- Graph Editor outlines selected traces and axes without changing their original colors. Use the arrow buttons to reorder traces, and choose No fill in drawing and annotation palettes.
-- Sequential Le Bail shows why a pattern requires review and supports excluded angular intervals. The bilingual Graph Editor manual includes refreshed screenshots.
+- Graph Editor includes 27 built-in figure templates. Choose **Graph → Create Graph from Template…**, assign columns or waves, and check units and row ranges before plotting.
+- Save a graph or layout as a reusable figure template, or apply just the fonts, lines, markers and axes with **Graph Style Templates**. Review fixed axis limits and sample names in annotations when changing datasets.
+- Apple Silicon Macs now use a SwiftUI workspace for analysis, graph editing and document recovery. Install this version from the DMG. Future update checks use the latest official stable release.
+- Windows and Linux use MDS blue for primary actions and gray for hover and selection. Windows Explorer uses distinct icons for .mdss, .mdsg, .xy, .ras and .rasx when MDS is selected as the default app.
 
 **Session compatibility.** Sessions saved with v0.15.2 or newer require a version that supports this format. Keep original copies when working with versions before v0.15.2.
 
@@ -55,10 +55,10 @@ MDS application code is MIT; dependencies and data retain their own licenses. MD
 
 ### v{{VERSION}}の変更点
 
-- Search–Match、Peak Fitting、Sequential Le Bailに、自動範囲、凡例、カーソル、出力、グラフ集中表示の共通操作を追加しました。Search–MatchのローカルCIFはツールバーから絞り込めます。別ウインドウで実行したフィットの結果は、実行した画面で確認・出力できます。
-- Materials Analysisのフィット結果を表で表示します。MPMSは`χT`に対応し、残差グラフはメインと横軸の範囲を共有します。保存したフィット曲線も対応する表示モードに追随します。
-- Graph Editorでは選択対象の元の色が見える輪郭を表示します。上下ボタンでトレースを並べ替え、図形と注釈のパレットから塗りつぶしなしを選べます。
-- Sequential Le Bailでは要確認の具体的な理由を表示し、解析から除外する角度範囲を指定できます。日英のGraph Editorマニュアルの画像も更新しました。
+- Graph Editorに27種類の標準作図テンプレートを追加しました。**グラフ → テンプレートから作図…** で列やwaveを割り当て、単位と使用行を確認して作図できます。
+- グラフやレイアウトを自作テンプレートとして保存できます。フォント・線・マーカー・軸だけを再利用するには **グラフ書式テンプレート** を使います。データを差し替えたら固定軸範囲と注釈中の試料名を確認してください。
+- Apple Silicon Macでは解析、作図、文書復元にSwiftUI版の画面を採用しました。今回はDMGから導入してください。今後の更新確認は公式の最新安定版が対象です。
+- Windows・Linuxの主要な操作にはMDSロゴの青、選択やホバーにはグレーを採用しました。WindowsでMDSを既定のアプリにすると、.mdss、.mdsg、.xy、.ras、.rasxを専用アイコンで区別できます。
 
 **セッションの互換性。** v0.15.2以降で保存したセッションは、この形式に対応する版で開いてください。v0.15.2より前の版を併用する場合は、元ファイルを保管してください。
 

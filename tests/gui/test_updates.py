@@ -14,8 +14,9 @@ from materials_data_studio.ui import updates
 from materials_data_studio.ui.localization import set_language
 
 
-def make_controller(qapp, qtbot):
+def make_controller(qapp, qtbot, *, macos=False):
     result = updates.UpdateController(qapp)
+    result.macos = macos
     dialog = result.show()
     qtbot.addWidget(dialog)
     return result
@@ -237,4 +238,104 @@ def test_synchronous_windows_start_failure_restores_retry_controls(qapp, qtbot, 
     c.check()
     assert c.process is None and c.dialog.action.isEnabled()
     assert c.dialog.progress.isHidden()
+    c.deleteLater()
+
+
+def mac_plans(repository=updates.macos_release.OFFICIAL_REPOSITORY):
+    versions = ["0.21.0"]
+    return [{
+        "repository": repository, "version": v, "release_tag": "v" + v, "filename": f"MaterialsDataStudio-v{v}-macos-arm64.dmg",
+        "size": 100, "sha256": "a" * 64, "notes": f"Notes for {v}",
+    } for v in versions]
+
+
+def test_macos_stable_install_offers_only_official_update(qapp, qtbot, monkeypatch):
+    monkeypatch.setattr(updates.updates, "__version__", "0.20.0")
+    c = make_controller(qapp, qtbot, macos=True)
+    c.offer_macos({"supported": True, "plans": mac_plans()})
+    versions = c.dialog.versions
+    assert versions is not None
+    assert versions.currentText() == "0.21.0"
+    assert versions.count() == 1
+    assert c.dialog.sources.isHidden()
+    assert "Notes for 0.21.0" in c.dialog.notes.toPlainText()
+    assert c.release_url().endswith("/releases/tag/v0.21.0")
+    assert c.dialog.action.isEnabled()
+    c.deleteLater()
+
+
+def test_macos_startup_only_offers_stable_and_requires_consent(qapp, qtbot, monkeypatch, tmp_path):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(updates.updates, "__version__", "0.20.0")
+    c = make_controller(qapp, qtbot, macos=True)
+    operations = []
+    monkeypatch.setattr(c, "start", operations.append)
+    c.automatic = True
+    c.offer_macos({"supported": True, "plans": mac_plans()})
+    assert c.plan is not None and c.plan["version"] == "0.21.0"
+    assert c.dialog.versions.isHidden()
+    assert c.dialog.recheck.text() == "Choose version…"
+    assert operations == []
+    c.dialog.action.click()
+    assert operations == ["download"]
+    c.cancel()
+    c.dialog.recheck.click()
+    assert c.dialog.versions.currentText() == "0.21.0"
+    c.dialog.versions.setCurrentIndex(0)
+    assert c.plan is not None and c.plan["version"] == "0.21.0"
+    assert operations == ["download"]
+    c.deleteLater()
+
+
+def test_macos_startup_offer_ignores_dev_builds_when_latest_stable_is_installed(qapp, qtbot, monkeypatch):
+    monkeypatch.setattr(updates.updates, "__version__", "0.21.0")
+    c = updates.UpdateController(qapp)
+    c.macos = c.automatic = True
+    c.offer_macos({"supported": True, "plans": mac_plans()})
+    assert c.dialog is None
+    c.deleteLater()
+
+
+def test_macos_source_setting_switches_catalog_clears_download_and_restores_default(qapp, qtbot, monkeypatch, tmp_path):
+    official = updates.macos_release.OFFICIAL_REPOSITORY
+    fork = "test-owner/MaterialsDataStudio-public"
+    monkeypatch.setattr(updates.macos_release, "UPDATE_REPOSITORIES", (updates.macos_release.OFFICIAL_REPOSITORY, fork))
+    monkeypatch.setattr(updates.macos_release, "application_update_repository", lambda: fork)
+    c = make_controller(qapp, qtbot, macos=True)
+    checked = []
+    monkeypatch.setattr(c, "start", lambda operation: checked.append((operation, c.mac_repository)))
+    sources = c.dialog.sources
+    assert sources is not None
+    assert sources.currentText() == "App default (test-owner)"
+    c.check()
+    assert checked == [("check", fork)]
+    c.offer_macos({"supported": True, "plans": mac_plans(fork)})
+    c.mac_download = tmp_path / "staged"
+    c.mac_download.mkdir()
+    c.ready = True
+
+    sources.setCurrentIndex(sources.findData(official))
+    assert checked[-1] == ("check", official)
+    assert updates.macos_repository_override() == official
+    assert c.plan is None and not c.ready and not (tmp_path / "staged").exists()
+    assert c.release_url() == f"https://github.com/{official}/releases"
+    c.offer_macos({"supported": True, "plans": mac_plans(fork)})
+    assert c.plan is None
+    c.offer_macos({"supported": True, "plans": mac_plans(official)})
+    assert c.release_url() == f"https://github.com/{official}/releases/tag/v0.21.0"
+
+    sources.setCurrentIndex(0)
+    assert updates.macos_repository_override() is None
+    assert checked[-1] == ("check", fork)
+    c.deleteLater()
+
+
+def test_macos_fork_without_stable_leaves_startup_silent(qapp, qtbot, monkeypatch):
+    fork = "test-owner/MaterialsDataStudio-public"
+    monkeypatch.setattr(updates.macos_release, "UPDATE_REPOSITORIES", (updates.macos_release.OFFICIAL_REPOSITORY, fork))
+    monkeypatch.setattr(updates.macos_release, "application_update_repository", lambda: fork)
+    c = updates.UpdateController(qapp)
+    c.macos = c.automatic = True
+    c.offer_macos({"supported": True, "plans": []})
+    assert c.dialog is None
     c.deleteLater()

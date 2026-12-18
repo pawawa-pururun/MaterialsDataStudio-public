@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -35,6 +34,8 @@ from materials_data_studio.modules.mpms.formula import calculate_molar_mass
 from materials_data_studio.plotting.palettes import gradient_colors
 from materials_data_studio.tools.rasx_converter import convert_rasx_file
 from materials_data_studio.tools.shannon import (
+    element_position,
+    element_values,
     roman_numeral_value,
     shannon_radii_for_element,
 )
@@ -265,13 +266,7 @@ class ShannonRadiiWindow(ToolWindow):
         self.color_mode.currentIndexChanged.connect(self.apply_element_colors)
         self.apply_element_colors(0)
 
-    @staticmethod
-    def element_values(element):
-        from pymatgen.analysis.molecule_structure_comparator import CovalentRadius
-
-        values = (element.atomic_radius, CovalentRadius.radius.get(element.symbol), element.data.get("X"))
-        return tuple(float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
-                     for value in values)
+    element_values = staticmethod(element_values)
 
     def apply_element_colors(self, mode: int) -> None:
         from pymatgen.core import Element
@@ -315,22 +310,7 @@ class ShannonRadiiWindow(ToolWindow):
 
         for atomic_number in range(1, 119):
             element = Element.from_Z(atomic_number)
-            if 57 <= atomic_number <= 71:
-                row, column = 8, atomic_number - 54
-            elif 89 <= atomic_number <= 103:
-                row, column = 9, atomic_number - 86
-            else:
-                group = element.group
-                if group is None:
-                    continue
-                row, column = int(element.row), int(group)
-            block = (
-                "f"
-                if 57 <= atomic_number <= 71 or 89 <= atomic_number <= 103
-                else "s"
-                if atomic_number == 2
-                else str(element.block)
-            )
+            row, column, block = element_position(element)
             button = QPushButton(f"{atomic_number}\n{element.symbol}")
             button.setFixedSize(50, 42)
             button.setCheckable(True)

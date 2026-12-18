@@ -50,6 +50,7 @@ from materials_data_studio.modules.xrd.sequential import (
     apply_preset,
     condition_from_filename,
 )
+from materials_data_studio.modules.xrd.sequential_actions import parse_range
 from materials_data_studio.ui.action_layout import (
     action_row,
     button_role,
@@ -105,18 +106,6 @@ def cell(control, row, column, value, *, editable=True, numeric=False):
 def text(control, row, col):
     item = control.item(row, col)
     return item.text().strip() if item is not None else ""
-
-
-def parse_range(text_: str) -> tuple[float, float] | None:
-    if not text_.strip():
-        return None
-    parts = text_.split(",")
-    if len(parts) != 2:
-        raise ValueError("Enter two limits separated by a comma.")
-    a, b = map(float, parts)
-    if not a < b or not all(map(math.isfinite, (a, b))):
-        raise ValueError("Range limits must be finite and increasing.")
-    return a, b
 
 
 class PhaseDelegate(QStyledItemDelegate):

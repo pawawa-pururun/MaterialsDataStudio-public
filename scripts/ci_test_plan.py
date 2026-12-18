@@ -13,7 +13,7 @@ from pathlib import Path
 SAFETY = (
     "tests/test_publication_safety.py", "tests/test_installer_bootstrap.py",
     "tests/integrations/test_updates.py", "tests/integrations/test_update_native.py",
-    "tests/gui/test_updates.py", "tests/tools/test_sandbox_paths.py",
+    "tests/integrations/test_macos_updates.py", "tests/gui/test_updates.py", "tests/tools/test_sandbox_paths.py",
     "tests/tools/test_procedure_interaction.py", "tests/tools/test_igor_realistic_profile.py",
     "tests/core/test_session.py", "tests/core/test_recovery.py", "tests/core/test_platform_support.py",
     "tests/xrd/test_reference_search.py", "tests/graph_mcp",
@@ -126,9 +126,9 @@ def api(repository: str, route: str):
     return json.loads(subprocess.check_output(["gh", "api", f"repos/{repository}/{route}"], encoding="utf-8"))
 
 
-def tag_has_pr_evidence(repository: str) -> bool:
-    commit = git("rev-parse", "HEAD")
-    tree = git("rev-parse", "HEAD^{tree}")
+def tag_has_pr_evidence(repository: str, ref: str = "HEAD") -> bool:
+    commit = git("rev-parse", ref)
+    tree = git("rev-parse", ref + "^{tree}")
     for pr in api(repository, f"commits/{commit}/pulls"):
         if (not pr["merged_at"] or pr["merge_commit_sha"] != commit or pr["base"]["ref"] != "main"
                 or pr["head"]["repo"]["full_name"] != repository):
@@ -138,8 +138,12 @@ def tag_has_pr_evidence(repository: str) -> bool:
         for run in runs["workflow_runs"]:
             if (run["head_sha"] != head or run["event"] != "pull_request" or run["conclusion"] != "success"
                     or run["head_repository"]["full_name"] != repository
-                    or run["path"].split("@")[0] != ".github/workflows/ci.yml"
-                    or (run["pull_requests"] and not any(item["number"] == pr["number"] for item in run["pull_requests"]))):
+                    or run["path"].split("@")[0] != ".github/workflows/ci.yml"):
+                continue
+            # GitHub can omit these links after a fork PR is merged. The
+            # exact PR head and the verified tree artifact still bind the run.
+            linked_prs = run["pull_requests"]
+            if linked_prs and not any(item["number"] == pr["number"] for item in linked_prs):
                 continue
             jobs = api(repository, f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs")["jobs"]
             passed = {job["name"] for job in jobs if job["conclusion"] == "success"}

@@ -1,4 +1,4 @@
-"""Consent-driven, installed-Windows updates from the public full-package feed."""
+"""Installed-Windows updates and the shared update worker protocol."""
 from __future__ import annotations
 
 import json
@@ -146,11 +146,18 @@ def arm_restart(plan: dict[str, Any], restart_args: list[str]) -> None:
 
 
 def worker_main(arguments: list[str]) -> int:
-    """Bounded JSON protocol; no URLs, paths, credentials or code from the caller."""
+    """Bounded JSON protocol with an allowlisted repository for macOS checks."""
     def emit(event: str, value: Any) -> None:
         print(json.dumps({"event": event, "value": value}, ensure_ascii=True), flush=True)
+    macos_backend = None
+    if sys.platform == "darwin":
+        from materials_data_studio.integrations import macos_updates
+
+        macos_backend = macos_updates
     try:
-        if arguments == ["check"]:
+        if macos_backend is not None and arguments[:1] == ["check"] and len(arguments) <= 2:
+            result = macos_backend.check(*arguments[1:])
+        elif arguments == ["check"]:
             result = check()
         elif arguments == ["download"]:
             raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
@@ -159,7 +166,8 @@ def worker_main(arguments: list[str]) -> int:
             plan = json.loads(raw)
             if not isinstance(plan, dict):
                 raise ValueError("Invalid request")
-            result = download(plan, lambda value: emit("progress", max(0, min(100, int(value)))))
+            download_update = macos_backend.download if macos_backend is not None else download
+            result = download_update(plan, lambda value: emit("progress", max(0, min(100, int(value)))))
         else:
             raise ValueError("Unknown operation")
         emit("result", result)

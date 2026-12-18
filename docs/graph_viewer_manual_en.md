@@ -2,7 +2,7 @@
 
 [English](graph_viewer_manual_en.md) | [日本語](graph_viewer_manual.md) · [Documentation / 文書一覧](index.md)
 
-**Applies to:** Current development branch (based on v0.18.3)
+**Applies to:** v0.18.4
 
 **Updated:** 2026-12-13
 
@@ -110,7 +110,7 @@ Double-clicking a column divider also restores column widths.
 
 ### Software updates
 
-On installed Windows copies, MDS checks for updates at startup and shows release notes when a newer version is available. Choose **Download update**, then **Restart and update**; unsaved sessions and graphs are confirmed before applying. **Later** leaves the current version running. Disable automatic checks using **Do not check for updates at startup**, and restore them through **Help → Check for updates at startup**. **Help → Check for updates…** always remains available in both the main window and Graph Editor. Downloads and installation require confirmation; startup never silently applies a downloaded package.
+On macOS, check for the latest stable release from the official repository. Save your work before updating.\n\nOn installed Windows copies, MDS checks for updates at startup and shows release notes when a newer version is available. Choose **Download update**, then **Restart and update**; unsaved sessions and graphs are confirmed before applying. **Later** leaves the current version running. Disable automatic checks using **Do not check for updates at startup**, and restore them through **Help → Check for updates at startup**. **Help → Check for updates…** always remains available in both the main window and Graph Editor. Downloads and installation require confirmation; startup never silently applies a downloaded package.
 
 Versions before 0.15.0 do not have this feature: install the latest version once with Setup. Source/portable copies also use Setup. Settings, saved files and reference databases are retained; MDS does not send measurement data when checking for updates.
 
@@ -203,6 +203,39 @@ Density normalization includes finite observations outside explicit bins, so a t
 
 ## 5. Creating graphs, traces and axes
 
+### Turn your own figure into a template
+
+On macOS, choose **Figure Templates > Save Figure as Template…** in the SwiftUI inspector. Import new data into the document, select the saved name from the same menu, check the wave assignments and click **Create Graph**. The steps below apply to Windows and Linux.
+
+1. Design any graph or layout in Graph Editor. Select it and choose **Graph > Save Figure as Template…**. Give it a name. You can use a design outside the built-in list.
+2. Choose **Graph > Create Graph from Template…** and select the name under **My templates**. Add files or select document waves. Assign each shared wave once, even across panels. Import matrices and text into the document first.
+3. Check the suggested columns, units and row ranges. Use **Save template…** to remember the assignments. **Create Graph** adds a new figure and preserves the original. To update the design, edit the figure and repeat step 1 under the same name.
+
+The template preserves axes, traces, error-bar references, annotations, insets and panel arrangements. Measurement arrays are excluded, but wave names and annotations may contain sample identifiers. Review fixed limits and annotations for the new data. Analysis steps are not replayed. Supply new fit curves or calculated results as inputs.
+
+### Graph style templates
+
+1. Edit the graph size, fonts, axes, lines and markers. Choose **Graph > Graph Style Templates > Save Current Style…** and enter a name.
+2. Select another graph and choose **Apply Saved Style…** from the same menu. Axes match by name and traces by order. Extra target traces retain their styles. Data, axis limits and label text stay intact. Undo reverses the application.
+3. Edit the graph and save under the same name to update the template or a new name to make a copy. Use **Delete Saved Style…** to remove a template. Templates live in your local user settings.
+
+### Standard templates
+
+![Choosing a figure template and assigning input columns](screenshots/112_graph_templates.png)
+
+All 27 templates are available on first launch. On Windows and Linux choose **Graph > Create Graph from Template…** and select a graph template. On Mac import waves into the document and open **Figure Templates > Standard Templates**. Confirm the displayed units, which are used when wave units are blank. Edit the result and save it under a new name to create a personal template.
+
+| Figure | Inputs and processing |
+|---|---|
+| XRD parent comparison | Add reference peak positions and relative intensities or a CIF and measured wavelength (Å) to your 2θ and intensity data. |
+| Inverse susceptibility, M–H | Supply background-corrected χ−χ₀ for inversion and an optional fit in inverse units. M–H preserves sweep order and adds an inset when at least two distinct fields lie within 10% of the maximum absolute field around zero. |
+| ρ–T, Cp–T, carrier density and mobility | Supply temperature (K) and converted values. Resistivity and molar heat capacity accept a second series. |
+| MR, Hall | MR uses one positive R(0) per sweep to compute the percentage change. Hall checks opposite fields row by row and halves the signal difference. |
+| Arrhenius, 3D Mott VRH | Supply T (K) and ρ (Ω cm) to plot ln(ρ / 1 Ω cm) against 1/T or T⁻¹⁄⁴. |
+| Bands + DOS, phonons | Supply path coordinates and energies relative to the Fermi level or frequencies. The DOS panel shares the energy axis. |
+| Nyquist, Raman, XPS | Supply Re Z and original Im Z for an equal-scale Nyquist plot. Raman offsets a second series. XPS reverses binding energy and plots measured minus supplied model below. Background and component curves are optional. |
+| Tauc | Supply photon energy (eV) and absorption coefficient (cm⁻¹). Choose direct (exponent 2) or indirect (exponent 1/2) according to the transition. |
+
 ### Create a graph from a template
 
 1. Open **Graph > Create Graph from Template…** and choose the figure type. The same button is available in an empty Graph Editor.
@@ -210,9 +243,14 @@ Density normalization includes finite observations outside explicit bins, so a t
 3. Use the preview to confirm the column and unit for each role. Recognizable headers are suggested. Leave **Data rows** blank to use every row, or enter `1:50` for the first 50 measurement rows, excluding headings and comments.
 4. Click **Create Graph** to add an editable figure and its plotting waves to the current document. Existing waves and graphs are retained. One Undo removes the entire addition. Edit, save as `.mdsg` or export as with other graphs.
 
+**To repeat a figure**, assign the inputs and choose **Save template…**. Next time, select the name under **My templates** and add files in the same order. The dialog matches column headings or document wave paths and reuses units, row ranges, series count, custom legend labels and normalization. Assign ambiguous or missing columns manually. Follow the prompt at the bottom and supply masses, CIFs and wavelengths again. Measurement data is excluded. Save under the same name to update a template.
+
+For **XRD stacked scans**, drop up to eight two-column measurements together with parent CIF files, or use **Add reference CIF…**. Check the bottom-to-top order and enter the measured wavelength for each phase.
+
 | Template | Inputs |
 |---|---|
 | XY plot | X and Y columns and units, with optional Y uncertainty. |
+| Line comparison, Scatter plot, Stick spectrum | A shared X column and up to eight Y series with the same unit. The series count is suggested for a single table. |
 | XRD stacked scans | 2θ and intensities for one or more scans. Select the 2θ column for each separate file. Set the legend labels, optional normalization and references. |
 | XRD condition map | Columns for 2θ, condition and intensity, and the condition unit. Conditions use the same angle grid. |
 | XRD Rietveld display | Observations, a supplied calculated profile on the same ordered 2θ grid and phase Bragg positions. The template also draws observed minus calculated. |

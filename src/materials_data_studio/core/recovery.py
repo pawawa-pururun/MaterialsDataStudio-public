@@ -176,3 +176,17 @@ def create_diagnostic_bundle(target: Path, *, log_directory: Path | None = None,
     finally:
         temporary.unlink(missing_ok=True)
     return target
+
+
+def recovery_summary(path: Path):
+    try:
+        with zipfile.ZipFile(path) as archive:
+            name = "session.json" if path.suffix == ".mdss" else "manifest.json"
+            if archive.getinfo(name).file_size > 2 * 1024**2:
+                return "Metadata too large to preview"
+            value = json.loads(archive.read(name))
+            if path.suffix == ".mdss":
+                return ", ".join(d.get("display_name", "") for d in value.get("datasets", [])[:6])
+            return f"Graph document {value.get('document_id', '')} · version {value.get('application_version', value.get('format_version', 'unknown'))}"
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        return "Unreadable metadata — retained; inspect before deleting"

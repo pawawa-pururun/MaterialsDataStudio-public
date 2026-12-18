@@ -173,11 +173,11 @@ def snapshot_transfer_context(workspace, datasets):
         unit = workspace.magnetization_unit.currentData()
         context.magnetization_unit = SimpleNamespace(currentData=lambda: unit)
     if hasattr(workspace, "_bridge_values"):
-        from materials_data_studio.modules.ppms.resistivity_widget import ResistivityWidget
+        from materials_data_studio.modules.ppms.transport_workflow import TransportWorkflow
         settings = {d.dataset_id: {str(i): copy.deepcopy(workspace._bridge_setting(d, i)) for i in range(1, 5)} for d in snapshots}
         context._bridge_setting = lambda d, i: settings[d.dataset_id][str(i)]
-        context._factor = MethodType(ResistivityWidget._factor, context)
-        context._bridge_values = MethodType(ResistivityWidget._bridge_values, context)
+        context._factor = MethodType(TransportWorkflow._factor, context)
+        context._bridge_values = MethodType(TransportWorkflow._bridge_values, context)
     if hasattr(workspace, "_molar_arrays"):
         for name in ("_averaged_arrays", "_data_array", "_molar_arrays"):
             setattr(context, name, MethodType(getattr(type(workspace), name), context))

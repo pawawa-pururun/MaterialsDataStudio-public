@@ -28,20 +28,13 @@ from materials_data_studio.tools.graph_waves import (
     reorder_traces,
     validate_references,
 )
+from materials_data_studio.tools.graph_waves import unique_name as unique_name
 from materials_data_studio.tools.pxp_model import (
     PxpAxis,
     PxpGraph,
     PxpGraphStyle,
     PxpImage,
 )
-
-
-def unique_name(base: str, names: list[str]) -> str:
-    candidate, count = base, 1
-    while candidate in names:
-        count += 1
-        candidate = f"{base}_{count}"
-    return candidate
 
 
 class NewGraphDialog(QDialog):

@@ -12,6 +12,7 @@ from typing import Literal
 import numpy as np
 
 from materials_data_studio.graph_mcp.data import Data, derive
+from materials_data_studio.graph_mcp.graphs import padded
 from materials_data_studio.graph_mcp.inputs import (
     MAX_INPUT_BYTES,
     Array,
@@ -23,11 +24,16 @@ from materials_data_studio.graph_mcp.inputs import (
 )
 from materials_data_studio.graph_mcp.schema import (
     XY,
+    Antisymmetrize,
     Axis,
     Binary,
     CifReference,
     Column,
     FigurePlot,
+    Guide,
+    Inset,
+    Log,
+    Magnetoresistance,
     MapLongTable,
     MolarCp,
     MolarSusceptibility,
@@ -49,11 +55,19 @@ from materials_data_studio.tools.graph_document import EditableGraphDocument, Gr
 from materials_data_studio.tools.graph_waves import put_waves, validate_references
 from materials_data_studio.tools.pxp_model import PxpWave
 
-TemplateKind = Literal["xy", "xrd_stack", "xrd_map", "xrd_rietveld", "mpms_zfc_fc", "ppms_cp"]
+TemplateKind = Literal["xy", "lines", "scatter", "sticks", "xrd_stack", "xrd_parent", "xrd_map", "xrd_rietveld", "mpms_zfc_fc", "ppms_cp",
+    "inverse_chi", "mh", "rho_t", "cp_t", "mr", "hall", "arrhenius", "vrh", "carrier", "mobility",
+    "bands", "phonon", "nyquist", "raman", "xps", "tauc", "tauc_indirect"]
+
+SERIES_STYLES: dict[str, Literal["line", "points", "sticks"]] = {"lines": "line", "scatter": "points", "sticks": "sticks"}
 
 TEMPLATE_NAMES: dict[TemplateKind, str] = {
     "xy": "XY plot",
+    "lines": "Line comparison",
+    "scatter": "Scatter plot",
+    "sticks": "Stick spectrum",
     "xrd_stack": "XRD stacked scans",
+    "xrd_parent": "XRD · Parent structure comparison",
     "xrd_map": "XRD condition map",
     "xrd_rietveld": "XRD Rietveld display",
     "mpms_zfc_fc": "MPMS ZFC / FC molar susceptibility",
@@ -76,9 +90,141 @@ TEMPERATURE = Slot("temperature", "Temperature", "K", ("temperature", "temp", "t
 FIELD = Slot("field", "Field", "Oe", ("magnetic_field", "field", "field_oe"))
 
 
+def quantity(key: str, label: str, unit: str, *aliases: str, optional: bool = False) -> Slot:
+    return Slot(key, label, unit, (key, *aliases), not optional)
+
+
+H = quantity("field", "Magnetic field", "T", "H", "B")
+RHO = quantity("rho", "Resistivity", "Ω cm", "resistivity")
+KPATH = quantity("kpath", "Path coordinate", "1", "k", "q")
+STANDARD: dict[TemplateKind, tuple[str, tuple[Slot, ...]]] = {
+    "inverse_chi": ("MPMS · Curie–Weiss", (TEMPERATURE, quantity("chi", "χ − χ₀", "emu/(Oe mol)", "chi_corrected"),
+                                          quantity("fit", "Curie–Weiss fit", "Oe mol/emu", optional=True))),
+    "mh": ("MPMS · M–H", (H, quantity("moment", "Magnetization", "μB/f.u.", "M", "magnetization"))),
+    "rho_t": ("PPMS · ρ–T", (TEMPERATURE, RHO, quantity("rho2", "ρ₂", "Ω cm", optional=True))),
+    "cp_t": ("PPMS · Cp–T", (TEMPERATURE, quantity("cp", "Molar heat capacity", "J/(mol K)"),
+                               quantity("cp2", "Cp₂", "J/(mol K)", optional=True))),
+    "mr": ("Magnetoresistance", (H, quantity("resistance", "Resistance", "Ω", "R"))),
+    "hall": ("Hall · ±H", (H, quantity("raw", "Hall (+H)", "Ω", "hall"),
+                          quantity("opposite", "−H", "T"), quantity("other", "Hall (−H)", "Ω"))),
+    "arrhenius": ("Arrhenius", (TEMPERATURE, RHO)),
+    "vrh": ("3D Mott VRH", (TEMPERATURE, RHO)),
+    "carrier": ("Carrier density", (TEMPERATURE, quantity("density", "Carrier density", "cm⁻³", "n"))),
+    "mobility": ("Carrier mobility", (TEMPERATURE, quantity("mobility", "Carrier mobility", "cm²/(V s)"))),
+    "bands": ("Bands + DOS", (KPATH, quantity("band", "E − EF", "eV", "energy"),
+                             quantity("band2", "E₂ − EF", "eV", optional=True),
+                             quantity("dos", "DOS", "states/eV"), quantity("energy_dos", "DOS · E − EF", "eV"))),
+    "phonon": ("Phonon dispersion", (KPATH, quantity("frequency", "Frequency", "THz"),
+                                     quantity("frequency2", "Frequency 2", "THz", optional=True))),
+    "nyquist": ("Nyquist", (quantity("real", "Re Z", "Ω", "zreal"), quantity("imag", "Im Z", "Ω", "zimag"))),
+    "raman": ("Raman", (quantity("shift", "Raman shift", "cm⁻¹"), INTENSITY,
+                        quantity("intensity2", "Intensity 2", "count", optional=True))),
+    "xps": ("XPS", (quantity("energy", "Binding energy", "eV"), INTENSITY,
+                    quantity("model", "Total model", "count"), quantity("background", "Background", "count", optional=True),
+                    quantity("component", "Component", "count", optional=True))),
+    "tauc": ("Tauc · direct", (quantity("energy", "Photon energy", "eV"), quantity("alpha", "α", "cm⁻¹"))),
+    "tauc_indirect": ("Tauc · indirect", (quantity("energy", "Photon energy", "eV"), quantity("alpha", "α", "cm⁻¹"))),
+}
+TEMPLATE_NAMES.update({key: title for key, (title, _) in STANDARD.items()})
+
+
+def standard_plot(kind: TemplateKind, data: Data) -> XYPlot:
+    slots = STANDARD[kind][1]
+    x, y = slots[0].key, slots[1].key
+    xlabel, ylabel = slots[0].label, slots[1].label
+    guides = []
+    extras = []
+    if kind in {"arrhenius", "vrh", "carrier", "mobility", "inverse_chi", "cp_t", "rho_t"}:
+        data.require_unit(x, {"K"}, "K")
+    if kind in {"arrhenius", "vrh"}:
+        if np.any(data.numeric(x) <= 0):
+            raise ValueError("Temperature values must be above zero kelvin.")
+        data.require_unit(y, {"ohmcm"}, "Ω cm")
+        exponent = -1 if kind == "arrhenius" else -0.25
+        derive(data, Power(op="power", name="inverse_t", wave=x, exponent=exponent, unit="K⁻¹" if exponent == -1 else "K⁻¹⁄⁴"))
+        derive(data, Log(op="ln", name="log_rho", wave=y, reference=1))
+        x, y = "inverse_t", "log_rho"
+        xlabel, ylabel = ("1/T" if exponent == -1 else "T⁻¹⁄⁴"), "ln(ρ / 1 Ω cm)"
+    elif kind == "inverse_chi":
+        data.require_unit(y, {"emu/(Oemol)"}, "emu/(Oe mol)")
+        derive(data, Power(op="power", name="inverse", wave=y, exponent=-1, unit="Oe mol/emu"))
+        y, ylabel = "inverse", "1/(χ − χ₀)"
+        extras = ["fit"]
+    elif kind == "mr":
+        derive(data, Magnetoresistance(op="magnetoresistance", name="mr", field=x, wave=y))
+        y, ylabel = "mr", "MR"
+    elif kind == "hall":
+        derive(data, Antisymmetrize(op="hall_antisymmetrize", name="hall", field=x, wave=y,
+                                    opposite_field="opposite", other="other", tolerance=0))
+        y, ylabel = "hall", "Hall"
+    elif kind.startswith("tauc"):
+        data.require_unit(x, {"eV"}, "eV")
+        data.require_unit(y, {"cm⁻¹"}, "cm⁻¹")
+        derive(data, Binary(op="multiply", wave=x, other=y, name="product", unit="eV/cm"))
+        direct = kind == "tauc"
+        derive(data, Power(op="power", name="tauc", wave="product", exponent=2 if direct else 0.5,
+                           unit="(eV/cm)²" if direct else "(eV/cm)¹⁄²"))
+        y, ylabel = "tauc", "(αhν)²" if direct else "(αhν)¹⁄²"
+    elif kind == "nyquist":
+        derive(data, Scale(op="scale", wave=y, name="negative_imag", factor=-1, unit=data.unit(y)))
+        y, ylabel = "negative_imag", "−Im Z"
+    elif kind == "xps":
+        extras = ["model", "background", "component"]
+        data.same_units(y, "model", "model")
+        derive(data, Binary(op="subtract", wave=y, other="model", name="residual", unit=data.unit(y)))
+    else:
+        extras = [slot.key for slot in slots[2:] if slot.key not in {"dos", "energy_dos"}]
+        if kind in {"bands", "phonon"}:
+            guides.append(Guide(axis="y", value=0))
+
+    def axis(label: str, wave: str, reverse: bool = False) -> Axis:
+        unit = data.unit(wave)
+        return Axis(label=label if unit == "1" else f"{label} ({unit})", reverse=reverse)
+
+    traces = [Trace(name=y, x=x, y=y, style="points" if kind in {"xps", "nyquist"} else "line_points")]
+    for key in extras:
+        if key in data.waves:
+            offset = 0.0
+            if kind == "raman":
+                offset = float(np.max(data.numeric(y)) - np.min(data.numeric(key)) + 0.1 * np.ptp(data.numeric(y)))
+            traces.append(Trace(name=key, x=x, y=key, offset_y=offset))
+    panel = Panel(name="main_plot", x=axis(xlabel, x, kind == "xps"), y=axis(ylabel, y),
+                  traces=traces, guides=guides, equal_units=kind == "nyquist")
+    def shared_bounds(*keys: str) -> tuple[float, float]:
+        return padded((min(float(data.numeric(key).min()) for key in keys),
+                       max(float(data.numeric(key).max()) for key in keys)))
+
+    if kind == "mh":
+        field = data.numeric(x)
+        radius = float(np.max(np.abs(field))) / 10
+        near = np.abs(field) <= radius
+        if radius > 0 and np.unique(field[near]).size >= 2:
+            values = data.numeric(y)[near]
+            detail = Panel(name="near_zero", x=Axis(label=panel.x.label, limits=(-radius, radius)),
+                           y=Axis(label=panel.y.label, limits=padded((float(values.min()), float(values.max())))),
+                           traces=traces)
+            return XYPlot(kind="xy", panels=[panel],
+                          insets=[Inset(host=panel.name, rect=(0.04, 0.53, 0.49, 0.97), panel=detail)])
+    if kind == "bands":
+        panel.y.limits = shared_bounds(y, "energy_dos", *(key for key in extras if key in data.waves))
+        dos = Panel(name="density", x=axis("DOS", "dos"), y=panel.y, guides=guides,
+                    traces=[Trace(name="dos", x="dos", y="energy_dos")])
+        return XYPlot(kind="xy", panels=[panel, dos], layout="horizontal", share_axis="y")
+    if kind == "xps":
+        panel.x.limits = shared_bounds(x)
+        residual = Panel(name="difference", x=panel.x, y=axis("Residual", "residual"),
+                         traces=[Trace(name="residual", x=x, y="residual")])
+        return XYPlot(kind="xy", panels=[panel, residual], share_axis="x")
+    return XYPlot(kind="xy", panels=[panel])
+
+
 def template_slots(
     kind: TemplateKind, scan_count: int = 1, peak_phases: tuple[int, ...] = (),
 ) -> tuple[Slot, ...]:
+    if kind in STANDARD:
+        return STANDARD[kind][1]
+    if kind in SERIES_STYLES:
+        return (template_slots("xy")[0], *(Slot(f"scan_{i}", f"Y {i}") for i in range(1, scan_count + 1)))
     if kind == "xy":
         return (
             Slot("x", "X", hints=("x", "time", "temperature", "field")),
@@ -132,7 +278,7 @@ def template_slots(
     for i in peak_phases:
         scans += (Slot(f"phase_{i}_angle", f"Phase {i} Bragg positions", "degree",
                        (f"phase_{i}_2theta", f"phase_{i}_bragg", f"bragg_{i}", "bragg_positions")),)
-        if kind == "xrd_stack":
+        if kind in {"xrd_stack", "xrd_parent"}:
             scans += (Slot(f"phase_{i}_intensity", f"Phase {i} relative intensity", "relative",
                            (f"phase_{i}_intensity", f"relative_intensity_{i}", "relative_intensity")),)
     return scans
@@ -263,7 +409,7 @@ def _references(request: TemplateRequest) -> tuple[SelectedCifs, list[PeakTable 
                                      wavelength_angstrom=phase.wavelength))
         else:
             refs.append(PeakTable(kind="peaks", label=phase.label, angles=f"phase_{i}_angle",
-                                  intensity=f"phase_{i}_intensity" if request.kind == "xrd_stack" else None))
+                                  intensity=f"phase_{i}_intensity" if request.kind in {"xrd_stack", "xrd_parent"} else None))
     return SelectedCifs(files), refs
 
 
@@ -284,7 +430,9 @@ def _scan_angle(request: TemplateRequest, angle: str, intensity: str) -> str:
 
 
 def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifReference]) -> FigurePlot:
-    if request.kind == "xrd_stack":
+    if request.kind in STANDARD:
+        return standard_plot(request.kind, data)
+    if request.kind in {"xrd_stack", "xrd_parent"}:
         return XrdStack(kind="xrd_stack", scans=[
             Scan(x=_scan_angle(request, f"angle_{i}", f"scan_{i}"), y=f"scan_{i}", label=label)
             for i, label in enumerate(request.scan_labels, 1)
@@ -299,6 +447,17 @@ def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifRefere
         return XrdRietveld(kind="xrd_rietveld", observed=XY(x="angle", y="observed"),
                           calculated=XY(x=_scan_angle(request, "calculated_angle", "calculated"),
                                         y="calculated"), phases=refs)
+    if request.kind in SERIES_STYLES:
+        keys = [f"scan_{i}" for i in range(1, len(request.scan_labels) + 1)]
+        unit = data.unit(keys[0])
+        if any(data.unit(key) != unit for key in keys):
+            raise ValueError("Use the same unit for all Y series.")
+        ylabel = _axis_label(request, keys[0], "Y") if len(keys) == 1 else ("Y" if unit == "1" else f"Y ({unit})")
+        return XYPlot(kind="xy", panels=[
+            Panel(name="comparison", x=Axis(label=_axis_label(request, "x", "X")), y=Axis(label=ylabel),
+                  traces=[Trace(name=key, label=label, x="x", y=key, style=SERIES_STYLES[request.kind])
+                          for key, label in zip(keys, request.scan_labels, strict=True)])
+        ])
     if request.kind == "xy":
         return XYPlot(kind="xy", panels=[
             Panel(name="xy_plot", x=Axis(label=_axis_label(request, "x", "X")),
@@ -366,7 +525,7 @@ def add_template(
         if not binding.unit.strip() or len(binding.unit) > 80:
             raise ValueError(f"Enter a unit for {slot.label}. Use 1 for dimensionless values.")
         try:
-            values, note = binding.read(slot.key, allow_gaps=request.kind == "xy", cancelled=cancelled)
+            values, note = binding.read(slot.key, allow_gaps=request.kind == "xy" or request.kind in SERIES_STYLES, cancelled=cancelled)
             data.store(slot.key, values, binding.unit, note)
         except ValueError as error:
             raise ValueError(f"{slot.label}: {error}") from error

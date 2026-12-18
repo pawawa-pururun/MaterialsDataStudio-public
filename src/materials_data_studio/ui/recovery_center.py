@@ -1,9 +1,7 @@
 """Explicit retention and recovery for MDSS and independent graph documents."""
 from __future__ import annotations
 
-import json
 import tempfile
-import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -24,23 +22,10 @@ from materials_data_studio.core.recovery import (
     find_recovery_candidates,
     recovery_directory,
 )
+from materials_data_studio.core.recovery import recovery_summary as recovery_summary
 from materials_data_studio.tools.graph_document import load_graph_document
 from materials_data_studio.ui.action_layout import button_role
 from materials_data_studio.ui.tasks import blocking_task
-
-
-def recovery_summary(path: Path):
-    try:
-        with zipfile.ZipFile(path) as archive:
-            name = "session.json" if path.suffix == ".mdss" else "manifest.json"
-            if archive.getinfo(name).file_size > 2 * 1024**2:
-                return "Metadata too large to preview"
-            value = json.loads(archive.read(name))
-            if path.suffix == ".mdss":
-                return ", ".join(d.get("display_name", "") for d in value.get("datasets", [])[:6])
-            return f"Graph document {value.get('document_id', '')} · version {value.get('application_version', value.get('format_version', 'unknown'))}"
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
-        return "Unreadable metadata — retained; inspect before deleting"
 
 
 class RecoveryCenter(QDialog):

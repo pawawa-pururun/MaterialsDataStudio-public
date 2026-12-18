@@ -11,26 +11,11 @@ from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.core.source_io import import_source
 from materials_data_studio.modules.ppms.generic_widget import GenericPpmsWidget
 from materials_data_studio.modules.ppms.heat_capacity_widget import HeatCapacityWidget
-from materials_data_studio.modules.ppms.io import detect_ppms_kind, read_ppms_text
+from materials_data_studio.modules.ppms.io import _parse_source as _parse_source
 from materials_data_studio.modules.ppms.resistivity_widget import ResistivityWidget
 from materials_data_studio.ui.dialogs import show_error
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.tasks import blocking_task
-
-
-def _parse_source(file: Any) -> tuple[str, Any]:
-    from materials_data_studio.modules.ppms.generic import parse_generic_ppms_text
-    from materials_data_studio.modules.ppms.heat_capacity_parser import parse_heat_capacity_text
-    from materials_data_studio.modules.ppms.resistivity_parser import parse_resistivity_text
-
-    text = read_ppms_text(file)
-    kind = detect_ppms_kind(text)
-    reader = {
-        "heat_capacity": parse_heat_capacity_text,
-        "resistivity": parse_resistivity_text,
-        "generic": parse_generic_ppms_text,
-    }[kind]
-    return kind, reader(text)
 
 
 class PpmsWidget(QWidget):

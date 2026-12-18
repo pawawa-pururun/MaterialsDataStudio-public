@@ -10,6 +10,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+from materials_data_studio.config import DENSITIES as DENSITIES
+from materials_data_studio.config import DENSITY_SETTING as DENSITY_SETTING
+from materials_data_studio.config import PLOT_THEME_SETTING as PLOT_THEME_SETTING
 from materials_data_studio.ui.icons import resource_root
 
 
@@ -25,6 +28,7 @@ class ThemeTokens:
     text_muted: str
     border: str
     primary: str
+    accent_text: str
     primary_hover: str
     on_primary: str
     danger: str
@@ -40,6 +44,8 @@ class ThemeTokens:
     icon_size: int = 15
 
 
+BRAND_BLUE = "#2563EB"
+
 LIGHT = ThemeTokens(
     background="#F2F2F2",
     surface="#FFFFFF",
@@ -48,12 +54,13 @@ LIGHT = ThemeTokens(
     text="#18262E",
     text_muted="#57647A",
     border="#D8E0EA",
-    primary="#146A72",
-    primary_hover="#0B5864",
+    primary=BRAND_BLUE,
+    accent_text=BRAND_BLUE,
+    primary_hover="#1D4ED8",
     on_primary="#FFFFFF",
     danger="#C2413B",
-    selection="#D9EEF1",
-    hover="#EAF5F6",
+    selection="#DEDEDE",
+    hover="#E8E8E8",
     success="#1C6847",
     warning="#7C4D00",
     information="#275D8C",
@@ -66,12 +73,13 @@ DARK = ThemeTokens(
     text="#E5E7EB",
     text_muted="#A8B3C7",
     border="#3C4653",
-    primary="#5CC8D7",
-    primary_hover="#2894A3",
-    on_primary="#07191D",
+    primary=BRAND_BLUE,
+    accent_text="#93B9FF",
+    primary_hover="#1D4ED8",
+    on_primary="#FFFFFF",
     danger="#B83E3E",
-    selection="#164E58",
-    hover="#203B43",
+    selection="#101010",
+    hover="#171717",
     success="#87D6B0",
     warning="#EDC681",
     information="#9CC9F1",
@@ -79,12 +87,6 @@ DARK = ThemeTokens(
 
 
 POPUP_ALPHA = 244
-
-
-DENSITIES = {"compact": (24, 4, 8), "standard": (28, 6, 12), "comfortable": (32, 8, 16)}
-DENSITY_SETTING = "appearance/interface_density"
-PLOT_THEME_SETTING = "appearance/interactive_plot_theme"
-
 
 def interface_density() -> str:
     app = QApplication.instance()
@@ -135,7 +137,7 @@ def apply_application_theme(app: QApplication, theme: str) -> None:
         (QPalette.ColorRole.WindowText, tokens.text), (QPalette.ColorRole.Text, tokens.text),
         (QPalette.ColorRole.ButtonText, tokens.text), (QPalette.ColorRole.Highlight, tokens.selection),
         (QPalette.ColorRole.HighlightedText, tokens.text), (QPalette.ColorRole.ToolTipBase, tokens.surface),
-        (QPalette.ColorRole.ToolTipText, tokens.text), (QPalette.ColorRole.Link, tokens.primary),
+        (QPalette.ColorRole.ToolTipText, tokens.text), (QPalette.ColorRole.Link, tokens.accent_text),
     ):
         palette.setColor(role, QColor(color))
     for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
@@ -166,8 +168,8 @@ def theme_style_sheet(tokens: ThemeTokens, density: str = "standard") -> str:
     chevron = (cursor_icons / f"chevron_{mode}.svg").as_posix()
     up = (cursor_icons / f"chevron_up_{mode}.svg").as_posix()
     down = (cursor_icons / f"chevron_down_{mode}.svg").as_posix()
-    check_icon = (cursor_icons / f"check_{mode}.svg").as_posix()
-    mixed_icon = (cursor_icons / f"check_mixed_{mode}.svg").as_posix()
+    check_icon = (cursor_icons / "check_light.svg").as_posix()
+    mixed_icon = (cursor_icons / "check_mixed_light.svg").as_posix()
     if tokens == DARK:
         block_colors = {
             "s": ("#1E3A5F", "#DBEAFE", "#3B82F6"),
@@ -260,7 +262,7 @@ def theme_style_sheet(tokens: ThemeTokens, density: str = "standard") -> str:
     }}
     QGroupBox[sidebarPanel="true"]::title {{ left: 4px; padding: 0; }}
     QLabel[sectionHeading="true"] {{
-        color: {tokens.primary};
+        color: {tokens.accent_text};
         font-weight: 650;
         padding-top: 5px;
     }}
@@ -285,7 +287,7 @@ def theme_style_sheet(tokens: ThemeTokens, density: str = "standard") -> str:
     QWidget[propertySection="true"], QWidget#AnalysisResultsDrawer {{
         border-top: 1px solid {tokens.border};
     }}
-    QWidget#AnalysisResultsDrawer QToolButton {{ color: {tokens.primary}; }}
+    QWidget#AnalysisResultsDrawer QToolButton {{ color: {tokens.accent_text}; }}
     QLabel[inspectorHeader="true"] {{ font-weight: 600; padding: 4px 0; }}
     QFrame[panelSurface="true"], QWidget[panelSurface="true"] {{ background: {tokens.surface}; }}
     QFrame[toolbarSurface="true"] {{ background: {tokens.background}; border: none; }}
@@ -404,7 +406,7 @@ def theme_style_sheet(tokens: ThemeTokens, density: str = "standard") -> str:
         color: {tokens.danger}; border-color: {tokens.danger};
     }}
     QPushButton[buttonRole="link"] {{
-        background: transparent; border-color: transparent; color: {tokens.primary};
+        background: transparent; border-color: transparent; color: {tokens.accent_text};
         padding-left: 0; text-align: left;
     }}
     QPushButton[buttonRole="link"]:hover {{ background: {tokens.hover}; }}
@@ -627,7 +629,7 @@ def theme_style_sheet(tokens: ThemeTokens, density: str = "standard") -> str:
     }}
     QTabBar::tab:selected {{
         background: transparent;
-        color: {tokens.primary};
+        color: {tokens.accent_text};
         font-weight: 600;
         border-bottom-color: {tokens.primary};
     }}

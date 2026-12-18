@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from materials_data_studio.config import APP_NAME
 
 def user_data_directory() -> Path:
     """Return a writable per-user application directory."""
+    if sys.platform == "darwin" or "--mds-macos-workspace" in sys.argv:
+        return Path.home() / "Library/Application Support/Kageyama Lab/Materials Data Studio"
     try:
         from PySide6.QtCore import QStandardPaths
 
