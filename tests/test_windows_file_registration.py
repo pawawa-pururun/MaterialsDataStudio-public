@@ -25,9 +25,15 @@ def test_registration_handles_spaces_and_separate_document_icons(monkeypatch):
     monkeypatch.setattr(sys, "_MEIPASS", r"C:\Application Folder\_internal", raising=False)
     entries = registration_entries()
     commands = [value for path, _name, value in entries if path.endswith(r"\shell\open\command")]
-    assert commands == ['"C:\\Application Folder\\MDS.exe" "%1"'] * 2
+    assert commands == ['"C:\\Application Folder\\MDS.exe" "%1"'] * len(DOCUMENT_TYPES)
     icons = [value for path, _name, value in entries if path.endswith(r"\DefaultIcon")]
-    assert len(icons) == 2 and icons[0] != icons[1]
+    assert set(DOCUMENT_TYPES) == {".mdss", ".mdsg", ".xy", ".ras", ".rasx"}
+    assert len(set(icons)) == len(DOCUMENT_TYPES)
+    for extension, (progid, _, filename) in DOCUMENT_TYPES.items():
+        assert filename == extension[1:] + ".ico"
+        assert (Path(__file__).parents[1] / "resources" / "icons" / filename).is_file()
+        assert any(path.endswith(r"\FileAssociations") and name == extension and value == progid
+                   for path, name, value in entries)
     assert not any("UserChoice" in path for path, _name, _value in entries)
 
 
@@ -80,6 +86,8 @@ def test_per_user_registration_is_idempotent_and_preserves_existing_defaults(mon
         raising=False,
     )
     register_document_types()
+    for extension in (".xy", ".ras", ".rasx"):
+        assert (rf"Software\Classes\{extension}", "") not in values
     assert values[r"Software\Classes\.mdss", ""] == "Existing.Session.Handler"
     assert values[r"Software\Classes\.mdsg", ""] == DOCUMENT_TYPES[".mdsg"][0]
     assert notifications == [(0x08000000, 0, None, None)]

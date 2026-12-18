@@ -108,7 +108,7 @@ def test_development_build_rejected_on_linux(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(("build_repository", "expected_owner"), [
-    ("pawawa-pururun", "pawawa-pururun"),
+    ("pawawa-pururun", "tanabe0719"),
     ("tanabe0719", "tanabe0719"),
     ("private-build", "tanabe0719"),
 ])

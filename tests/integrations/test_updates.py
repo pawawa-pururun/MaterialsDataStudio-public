@@ -115,7 +115,7 @@ def test_restart_arms_graceful_exit_not_immediate_termination(plan, monkeypatch)
 def test_worker_passes_explicit_repository_only_to_macos_check(monkeypatch, capsys):
     from materials_data_studio.integrations import macos_release, macos_updates
 
-    fork = macos_release.FORK_REPOSITORY
+    fork = macos_release.OFFICIAL_REPOSITORY
     selected = []
     monkeypatch.setattr(macos_updates, "check", lambda repository: selected.append(repository) or {"plans": []})
     monkeypatch.setattr(sys, "platform", "darwin")

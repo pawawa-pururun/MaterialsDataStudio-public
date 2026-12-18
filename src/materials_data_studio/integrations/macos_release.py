@@ -15,8 +15,7 @@ EXECUTABLE = Path("Contents/MacOS/MaterialsDataStudio")
 VERSION_KEY = "MDSReleaseVersion"
 UPDATE_REPOSITORY_KEY = "MDSUpdateRepository"
 OFFICIAL_REPOSITORY = "tanabe0719/MaterialsDataStudio-public"
-FORK_REPOSITORY = "pawawa-pururun/MaterialsDataStudio-public"
-UPDATE_REPOSITORIES = (OFFICIAL_REPOSITORY, FORK_REPOSITORY)
+UPDATE_REPOSITORIES = (OFFICIAL_REPOSITORY,)
 BUILD_REPOSITORY_ENV = "MDS_MAC_UPDATE_REPOSITORY"
 VERSION_PATTERN = r"(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}(?:-dev\.[1-9]\d{0,8})?"
 

@@ -84,6 +84,9 @@ class UpdateDialog(QDialog):
             source_row.addWidget(source_label)
             source_row.addWidget(self.sources, 1)
             layout.addLayout(source_row)
+            if len(macos_release.UPDATE_REPOSITORIES) == 1:
+                source_label.hide()
+                self.sources.hide()
             self.sources.currentIndexChanged.connect(controller.select_macos_source)
             self.versions = QComboBox()
             self.versions.setAccessibleName("Version to install")
@@ -406,7 +409,7 @@ class UpdateController(QObject):
                 self.show().status.setText("The update information is invalid. Please try again later.")
                 self.reset_controls()
             return
-        self.mac_plans = plans
+        self.mac_plans = [plan for plan in plans if Version(plan["version"]) > Version(updates.__version__)]
         self.plan = next((plan for plan in self.mac_plans if "-dev." not in plan["version"]), None)
         if self.automatic:
             if self.plan is None or not startup_enabled():
@@ -458,7 +461,7 @@ class UpdateController(QObject):
         if self.dialog is None:
             return
         if self.plan is None:
-            self.dialog.status.setText("Choose a version to install." if self.mac_plans else "No macOS releases are available.")
+            self.dialog.status.setText("Choose a version to install." if self.mac_plans else "You are using the latest available version.")
         elif not self.can_install_mac_version():
             self.dialog.status.setText("The selected version is already installed.")
         elif self.automatic:

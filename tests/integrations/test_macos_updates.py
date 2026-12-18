@@ -26,24 +26,31 @@ def image_asset(version, payload=b"test dmg"):
     }
 
 
-def test_catalog_offers_development_and_retained_stable_versions(monkeypatch):
-    monkeypatch.setattr(macos_updates, "bundle_update_repository", lambda _: macos_release.OFFICIAL_REPOSITORY)
+def test_only_latest_official_stable_is_offered(monkeypatch):
+    official = macos_release.OFFICIAL_REPOSITORY
+    monkeypatch.setattr(macos_updates, "bundle_update_repository", lambda _: official)
     monkeypatch.setattr(macos_updates, "installed_bundle", lambda: Path("/Applications/Test.app"))
-    monkeypatch.setattr(macos_updates, "get_release_json", lambda _url: [
-        published("0.20.0", image_asset("0.20.0"), image_asset("0.19.0")),
+    monkeypatch.setattr(macos_updates, "__version__", "0.18.3")
+    endpoints = []
+
+    def latest(url):
+        endpoints.append(url)
+        return published("0.20.0", image_asset("0.20.0"), image_asset("0.19.0"))
+
+    monkeypatch.setattr(macos_updates, "get_release_json", latest)
+    assert [p["version"] for p in macos_updates.check()["plans"]] == ["0.20.0"]
+    assert endpoints == [f"https://api.github.com/repos/{official}/releases/latest"]
+    monkeypatch.setattr(macos_updates, "__version__", "0.21.0")
+    assert not macos_updates.check()["plans"]
+    for release in (
         published("0.21.0-dev.2", image_asset("0.21.0-dev.2"), prerelease=True),
-        published("0.21.0-dev.10", image_asset("0.21.0-dev.10"), prerelease=True),
         published("0.22.0", image_asset("0.22.0"), draft=True),
         published("0.23.0", {"name": "MaterialsDataStudio-v0.23.0-Setup.exe"}),
         published("0.24.0", image_asset("0.24.0"), prerelease=True),
         published("0.25.0-dev.1", image_asset("0.25.0-dev.1")),
         published("0.26.0", {**image_asset("0.26.0"), "digest": None}),
-    ])
-    result = macos_updates.check(macos_release.OFFICIAL_REPOSITORY)
-    assert result["supported"]
-    assert [p["version"] for p in result["plans"]] == ["0.21.0-dev.10", "0.21.0-dev.2", "0.20.0", "0.19.0"]
-    assert result["plans"][-1]["release_tag"] == "v0.20.0"
-    assert result["plans"][-1]["notes"] == ""
+    ):
+        assert not list(macos_updates.release_plans(release, official))
 
 
 @pytest.mark.parametrize(("key", "value"), [
@@ -63,11 +70,11 @@ def test_reject_invalid_bundle_download_identity(key, value):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX staging permissions")
-@pytest.mark.parametrize("installed_version", ["0.21.0-dev.1", "0.19.0"])
+@pytest.mark.parametrize("installed_version", ["0.18.0-dev.1", "0.19.0"])
 def test_downloads_the_pinned_version_and_repository(monkeypatch, tmp_path, installed_version):
     payload = b"test dmg"
-    release = published("0.20.0", image_asset("0.19.0", payload))
-    plan = next(macos_updates.release_plans(release, macos_release.FORK_REPOSITORY))
+    release = published("0.20.0", image_asset("0.20.0", payload))
+    plan = next(macos_updates.release_plans(release, macos_release.OFFICIAL_REPOSITORY))
     app = tmp_path / macos_release.BUNDLE_NAME
     fake_bundle(app, installed_version, macos_release.OFFICIAL_REPOSITORY)
     monkeypatch.setattr(macos_updates, "__version__", installed_version)
@@ -89,15 +96,15 @@ def test_downloads_the_pinned_version_and_repository(monkeypatch, tmp_path, inst
     monkeypatch.setattr(macos_updates, "github_open", data)
     assert macos_updates.download({**plan, "folder": str(folder)}, progress.append) == {"ready": True}
     assert calls == [
-        f"https://api.github.com/repos/{macos_release.FORK_REPOSITORY}/releases/tags/v0.20.0",
-        f"https://github.com/{macos_release.FORK_REPOSITORY}/releases/download/v0.20.0/" + macos_release.dmg_name("0.19.0"),
+        f"https://api.github.com/repos/{macos_release.OFFICIAL_REPOSITORY}/releases/tags/v0.20.0",
+        f"https://github.com/{macos_release.OFFICIAL_REPOSITORY}/releases/download/v0.20.0/" + macos_release.dmg_name("0.20.0"),
     ]
     assert (folder / plan["filename"]).read_bytes() == payload
     downloaded = macos_updates.downloaded_plan(folder)
-    assert downloaded["version"] == "0.19.0"
-    assert downloaded["repository"] == macos_release.FORK_REPOSITORY
+    assert downloaded["version"] == "0.20.0"
+    assert downloaded["repository"] == macos_release.OFFICIAL_REPOSITORY
     with pytest.raises(ValueError, match="does not match"):
-        macos_updates.arm_restart({**plan, "repository": macos_release.OFFICIAL_REPOSITORY}, [], folder)
+        macos_updates.arm_restart({**plan, "size": 1000}, [], folder)
     assert progress == [100]
 
 
@@ -105,7 +112,7 @@ def test_downloads_the_pinned_version_and_repository(monkeypatch, tmp_path, inst
 @pytest.mark.parametrize("changed_metadata", [False, True])
 def test_download_refuses_modified_package(monkeypatch, tmp_path, changed_metadata):
     release = published("0.19.0", image_asset("0.19.0"))
-    plan = next(macos_updates.release_plans(release, macos_release.FORK_REPOSITORY))
+    plan = next(macos_updates.release_plans(release, macos_release.OFFICIAL_REPOSITORY))
     monkeypatch.setattr(macos_updates, "installed_bundle", lambda: Path("/Applications/Test.app"))
     monkeypatch.setattr(macos_updates.tempfile, "gettempdir", lambda: str(tmp_path))
     folder = tmp_path / (macos_updates.DOWNLOAD_PREFIX + "test_dmg")
@@ -143,26 +150,20 @@ def test_bundle_identity_falls_back_to_legacy_stable(tmp_path):
     assert macos_release.bundle_update_repository(app) == macos_release.OFFICIAL_REPOSITORY
 
 
-def test_update_catalog_uses_bundle_repository_and_explicit_override(monkeypatch, tmp_path):
+def test_update_source_is_locked_to_official_repository(monkeypatch, tmp_path):
     app = tmp_path / macos_release.BUNDLE_NAME
-    fake_bundle(app, "0.20.0-dev.1", macos_release.FORK_REPOSITORY)
+    fork = "other/MaterialsDataStudio-public"
+    fake_bundle(app, "0.20.0", fork)
     monkeypatch.setattr(macos_updates, "installed_bundle", lambda: app)
-    endpoints = []
-
-    def releases(url):
-        endpoints.append(url)
-        if url.startswith(f"https://api.github.com/repos/{macos_release.FORK_REPOSITORY}/"):
-            return [published("0.20.1-dev.1", image_asset("0.20.1-dev.1"), prerelease=True)]
-        return [published("0.20.1", image_asset("0.20.1"))]
-
-    monkeypatch.setattr(macos_updates, "get_release_json", releases)
-    fork = macos_updates.check()["plans"]
-    official = macos_updates.check(macos_release.OFFICIAL_REPOSITORY)["plans"]
-    assert [(p["repository"], p["version"]) for p in fork] == [(macos_release.FORK_REPOSITORY, "0.20.1-dev.1")]
-    assert [(p["repository"], p["version"]) for p in official] == [(macos_release.OFFICIAL_REPOSITORY, "0.20.1")]
+    monkeypatch.setattr(macos_updates, "get_release_json", lambda _: pytest.fail("unexpected network call"))
+    assert macos_release.UPDATE_REPOSITORIES == (macos_release.OFFICIAL_REPOSITORY,)
     with pytest.raises(ValueError, match="repository"):
-        macos_updates.check("https://example.com")
-    assert len(endpoints) == 2
+        macos_updates.check()
+    with pytest.raises(ValueError, match="repository"):
+        macos_updates.check(fork)
+    monkeypatch.setenv(macos_release.BUILD_REPOSITORY_ENV, fork)
+    with pytest.raises(ValueError, match="repository"):
+        macos_release.build_update_repository()
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Native macOS disk image and atomic swap")
@@ -302,7 +303,8 @@ def test_workspace_updates_skip_old_and_development_builds(monkeypatch):
 def test_native_version_picker_keeps_manual_images_out_of_installer(monkeypatch, tmp_path):
     from materials_data_studio import macos_workspace_updates as updates
 
-    official, fork = macos_release.UPDATE_REPOSITORIES
+    official, fork = macos_release.OFFICIAL_REPOSITORY, "test-owner/MaterialsDataStudio-public"
+    monkeypatch.setattr(macos_release, "UPDATE_REPOSITORIES", (official, fork))
     monkeypatch.setattr(updates, "__version__", "0.19.0")
 
     def check(repository):

@@ -242,35 +242,31 @@ def test_synchronous_windows_start_failure_restores_retry_controls(qapp, qtbot, 
 
 
 def mac_plans(repository=updates.macos_release.OFFICIAL_REPOSITORY):
-    versions = ["0.21.1-dev.2", "0.21.0", "0.20.0", "0.19.0-dev.1"]
+    versions = ["0.21.0"]
     return [{
         "repository": repository, "version": v, "release_tag": "v" + v, "filename": f"MaterialsDataStudio-v{v}-macos-arm64.dmg",
         "size": 100, "sha256": "a" * 64, "notes": f"Notes for {v}",
     } for v in versions]
 
 
-def test_macos_stable_install_can_choose_dev_or_downgrade(qapp, qtbot, monkeypatch):
+def test_macos_stable_install_offers_only_official_update(qapp, qtbot, monkeypatch):
     monkeypatch.setattr(updates.updates, "__version__", "0.20.0")
     c = make_controller(qapp, qtbot, macos=True)
     c.offer_macos({"supported": True, "plans": mac_plans()})
     versions = c.dialog.versions
     assert versions is not None
     assert versions.currentText() == "0.21.0"
-    versions.setCurrentIndex(0)
-    assert c.plan is not None and c.plan["version"] == "0.21.1-dev.2"
-    assert "Notes for 0.21.1-dev.2" in c.dialog.notes.toPlainText()
-    assert c.release_url().endswith("/releases/tag/v0.21.1-dev.2")
-    versions.setCurrentIndex(2)
-    assert not c.dialog.action.isEnabled()
-    versions.setCurrentIndex(3)
+    assert versions.count() == 1
+    assert c.dialog.sources.isHidden()
+    assert "Notes for 0.21.0" in c.dialog.notes.toPlainText()
+    assert c.release_url().endswith("/releases/tag/v0.21.0")
     assert c.dialog.action.isEnabled()
-    assert c.dialog.action.text() == "Download older version"
     c.deleteLater()
 
 
 def test_macos_startup_only_offers_stable_and_requires_consent(qapp, qtbot, monkeypatch, tmp_path):
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
-    monkeypatch.setattr(updates.updates, "__version__", "0.21.1-dev.2")
+    monkeypatch.setattr(updates.updates, "__version__", "0.20.0")
     c = make_controller(qapp, qtbot, macos=True)
     operations = []
     monkeypatch.setattr(c, "start", operations.append)
@@ -286,7 +282,7 @@ def test_macos_startup_only_offers_stable_and_requires_consent(qapp, qtbot, monk
     c.dialog.recheck.click()
     assert c.dialog.versions.currentText() == "0.21.0"
     c.dialog.versions.setCurrentIndex(0)
-    assert c.plan is not None and c.plan["version"] == "0.21.1-dev.2"
+    assert c.plan is not None and c.plan["version"] == "0.21.0"
     assert operations == ["download"]
     c.deleteLater()
 
@@ -302,14 +298,15 @@ def test_macos_startup_offer_ignores_dev_builds_when_latest_stable_is_installed(
 
 def test_macos_source_setting_switches_catalog_clears_download_and_restores_default(qapp, qtbot, monkeypatch, tmp_path):
     official = updates.macos_release.OFFICIAL_REPOSITORY
-    fork = updates.macos_release.FORK_REPOSITORY
+    fork = "test-owner/MaterialsDataStudio-public"
+    monkeypatch.setattr(updates.macos_release, "UPDATE_REPOSITORIES", (updates.macos_release.OFFICIAL_REPOSITORY, fork))
     monkeypatch.setattr(updates.macos_release, "application_update_repository", lambda: fork)
     c = make_controller(qapp, qtbot, macos=True)
     checked = []
     monkeypatch.setattr(c, "start", lambda operation: checked.append((operation, c.mac_repository)))
     sources = c.dialog.sources
     assert sources is not None
-    assert sources.currentText() == "App default (pawawa-pururun)"
+    assert sources.currentText() == "App default (test-owner)"
     c.check()
     assert checked == [("check", fork)]
     c.offer_macos({"supported": True, "plans": mac_plans(fork)})
@@ -334,10 +331,11 @@ def test_macos_source_setting_switches_catalog_clears_download_and_restores_defa
 
 
 def test_macos_fork_without_stable_leaves_startup_silent(qapp, qtbot, monkeypatch):
-    fork = updates.macos_release.FORK_REPOSITORY
+    fork = "test-owner/MaterialsDataStudio-public"
+    monkeypatch.setattr(updates.macos_release, "UPDATE_REPOSITORIES", (updates.macos_release.OFFICIAL_REPOSITORY, fork))
     monkeypatch.setattr(updates.macos_release, "application_update_repository", lambda: fork)
     c = updates.UpdateController(qapp)
     c.macos = c.automatic = True
-    c.offer_macos({"supported": True, "plans": [mac_plans(fork)[0]]})
+    c.offer_macos({"supported": True, "plans": []})
     assert c.dialog is None
     c.deleteLater()

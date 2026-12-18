@@ -1025,10 +1025,10 @@ XRDタブと同じ安全なRASXパーサーを使い、ZIP内 `Data0/Profile0.tx
 
 ## 9. セッション
 
-Windows配布版を起動すると、`.mdss`（セッション）と`.mdsg`（Graph Editor文書）の対応アプリとしてMDSが登録されます。
+Windows配布版を起動すると、`.mdss`（セッション）、`.mdsg`（Graph Editor文書）、`.xy`、`.ras`、`.rasx` の対応アプリとしてMDSが登録されます。
 Windowsの「設定 → アプリ → 既定のアプリ」で各拡張子にMaterials Data Studioを選んでください。
 PreferencesのApplicationsにある `Register MDS / open Windows Default Apps` からも登録と設定画面を開けます。
-設定後はエクスプローラーのダブルクリックで開けます。セッションはS、グラフ文書はGのアイコンで区別できます。
+設定後はエクスプローラーのダブルクリックで開けます。ファイル形式ごとに専用のアイコンが表示されます。
 配布フォルダを移動した場合は、移動先のMDSを起動して登録を更新してください。
 
 

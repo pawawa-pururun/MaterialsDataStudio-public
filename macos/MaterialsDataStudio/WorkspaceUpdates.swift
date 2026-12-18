@@ -25,15 +25,6 @@ struct UpdateSection: View {
                 LabeledContent("Installed Version") {
                     Text(update.current).monospacedDigit().textSelection(.enabled)
                 }
-                Picker("Update Source", selection: Binding(get: { update.repository ?? "" }, set: { source in
-                    if !source.isEmpty { model.run("update_check", ["repository": source]) }
-                })) {
-                    if update.repository == nil { Text("Installed app default").tag("") }
-                    ForEach(update.repositories, id: \.self) { source in
-                        Text(String(source.prefix { $0 != "/" })).tag(source)
-                    }
-                }
-                .disabled(update.inProgress || update.status == "restarting")
                 if let source = update.repository, !update.versions.isEmpty {
                     Picker("Target Version", selection: Binding(get: { update.version ?? "" }, set: { version in
                         if !version.isEmpty {
@@ -44,8 +35,6 @@ struct UpdateSection: View {
                         ForEach(update.versions, id: \.self) { Text($0).tag($0) }
                     }
                     .disabled(update.inProgress || update.status == "restarting")
-                    Text("Older releases may not open newer documents. Keep a backup before switching versions.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if let version = update.version, let size = update.size, update.status != "failed" {
                     LabeledContent("Available Version") {

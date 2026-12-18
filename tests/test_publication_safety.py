@@ -161,45 +161,6 @@ def test_contributor_fork_is_not_an_upstream_push_destination(monkeypatch):
         guard.check_push("origin", "https://github.com/contributor/fork.git")
 
 
-def test_swiftui_review_is_bound_to_branch_and_every_outgoing_commit(tmp_path, monkeypatch):
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    monkeypatch.setattr(guard, "ROOT", checkout)
-    guard.git("init")
-    guard.git("config", "user.email", "review@example.invalid")
-    guard.git("config", "user.name", "Review Test")
-    guard.git("commit", "--allow-empty", "-m", "Baseline")
-    previous = guard.git("rev-parse", "HEAD")
-    source = checkout / "Workspace.swift"
-    source.write_text("struct Workspace {}\n", encoding="utf-8")
-    guard.git("add", "Workspace.swift")
-    guard.git("commit", "-m", "Workspace")
-    head = guard.git("rev-parse", "HEAD")
-    review = tmp_path / "review.json"
-    refs = [(guard.SWIFTUI_REVIEW_REF, previous)]
-    record = {
-        "repository": "owner/review", "ref": refs[0][0], "previous": previous, "head": head,
-        "compound_compositions_absent": True, "measured_data_absent": True,
-    }
-    review.write_text(json.dumps(record), encoding="utf-8")
-    guard.check_swiftui_review(review, "owner/review", head, refs)
-    with pytest.raises(ValueError, match="existing development branch"):
-        guard.check_swiftui_review(review, "owner/review", head, [("refs/heads/main", previous)])
-    with pytest.raises(ValueError, match="every outgoing commit"):
-        guard.check_swiftui_review(review, "other/review", head, refs)
-
-    data = checkout / "placeholder.csv"
-    data.write_text("header\n", encoding="utf-8")
-    guard.git("add", "placeholder.csv")
-    guard.git("commit", "-m", "Add temporary file")
-    guard.git("rm", "placeholder.csv")
-    guard.git("commit", "-m", "Remove temporary file")
-    record["head"] = guard.git("rev-parse", "HEAD")
-    review.write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(ValueError, match="only text source"):
-        guard.check_swiftui_review(review, "owner/review", str(record["head"]), refs)
-
-
 def test_publisher_rejects_development_tree_before_git_or_network(tmp_path, monkeypatch):
     monkeypatch.setattr(releases, "ROOT", tmp_path)
     monkeypatch.setattr(releases.subprocess, "check_output", lambda *_a, **_kw: pytest.fail("No Git or network allowed"))
@@ -626,7 +587,7 @@ def test_public_destination_stages_verified_assets_as_draft(tmp_path, monkeypatc
     monkeypatch.setattr(releases, "target_repository", lambda: repository)
     monkeypatch.setattr(releases, "release_context", lambda: (repository, "1.0.0", "test-commit", [], None))
     monkeypatch.setattr(releases, "verify_build_record", lambda *_args, build_archive: events.append(build_archive) or {})
-    monkeypatch.setattr(releases, "retain_sources", lambda *_args, macos=False: ())
+    monkeypatch.setattr(releases, "retain_sources", lambda *_args: ())
     monkeypatch.setattr(build_manual, "main", lambda: None)
     monkeypatch.setattr(releases, "assemble", lambda **_kwargs: None)
     monkeypatch.setattr(releases, "desktop_package_names", lambda _: {})
@@ -658,100 +619,3 @@ def test_release_notes_link_only_the_selected_platforms(desktop):
     for platform, suffix in (("linux", "linux-x86_64.tar.gz"), ("macos", "macos-arm64.dmg")):
         link = f"https://github.com/owner/project/releases/download/v0.17.1/MaterialsDataStudio-v0.17.1-{suffix}"
         assert notes.count(link) == (2 if platform in desktop else 0)
-
-
-def test_stable_release_only_cleans_stable_history_and_preserves_mac_assets(monkeypatch):
-    version = "0.22.0"
-    commit = "a" * 40
-    tag = "v" + version
-    old_dmg = releases.desktop_package_names("0.21.0")["macos"]
-    archived = {"name": old_dmg, "size": 42, "digest": "sha256:" + "b" * 64}
-    stable = {"tag_name": "v0.21.0", "draft": False, "prerelease": False, "assets": [archived]}
-    dev = {"tag_name": "v0.22.0-dev.1", "draft": False, "prerelease": True}
-    monkeypatch.setattr(releases, "target_repository", lambda: {"full_name": "owner/repo"})
-    monkeypatch.setattr(releases, "identity", lambda: (version, commit))
-    monkeypatch.setattr(releases, "api", lambda endpoint: {"sha": commit} if endpoint.endswith(tag) else {})
-    monkeypatch.setattr(releases, "all_releases", lambda _repository: [stable, dev])
-
-    _, _, _, prior, _ = releases.release_context()
-    assert prior == [stable]
-    with pytest.raises(ValueError, match="historical macOS package"):
-        releases.verify_retained_macos(prior, {})
-    releases.verify_retained_macos(prior, {old_dmg: {"size": archived["size"], "digest": archived["digest"]}})
-
-
-def test_macos_development_promotion_keeps_the_stable_latest(monkeypatch, tmp_path):
-    from scripts import publish_macos_development
-
-    version = "0.22.0-dev.1"
-    commit = "a" * 40
-    checksum = "b" * 64
-    approved = {"SHA256SUMS": {"size": 42, "digest": "sha256:" + checksum}}
-    draft = {"id": 1, "tag_name": "v" + version, "draft": True, "prerelease": True, "html_url": "https://example.com"}
-    calls = []
-    monkeypatch.setattr(releases, "target_repository", lambda: {"full_name": "owner/repo"})
-    monkeypatch.setattr(releases, "all_releases", lambda _repository: [draft])
-    monkeypatch.setattr(releases.subprocess, "check_output", lambda *_args, **_kwargs: commit)
-    monkeypatch.setattr(publish_macos_development, "checked_assets", lambda *_args: approved)
-    monkeypatch.setattr(releases, "verify_remote", lambda *args: calls.append(args))
-
-    def api(endpoint, *, method="GET", payload=None):
-        if method == "GET":
-            return {"sha": commit}
-        calls.append((endpoint, method, payload))
-
-    monkeypatch.setattr(releases, "api", api)
-    with pytest.raises(ValueError, match="approved SHA256SUMS"):
-        publish_macos_development.publish("promote", version, tmp_path, notes=None, checksum="wrong")
-    assert calls == []
-    publish_macos_development.publish("promote", version, tmp_path, notes=None, checksum=checksum)
-    assert calls == [
-        ("owner/repo", 1, approved),
-        ("repos/owner/repo/releases/1", "PATCH", {"draft": False, "prerelease": True, "make_latest": "false"}),
-    ]
-
-
-@pytest.mark.parametrize("ref", ["refs/tags/v0.17.4", "refs/tags/v0.17.4-dev.1", "refs/tags/v0.17.5-dev.10"])
-def test_publication_allows_current_stable_and_macos_development_tags(ref):
-    guard.validate_release_tag(ref, "0.17.4")
-
-
-@pytest.mark.parametrize("ref", [
-    "refs/tags/v0.17.5", "refs/tags/v0.17.3-dev.1", "refs/tags/v0.17.5-beta.1",
-    "refs/tags/v0.17.5-dev.0", "refs/tags/0.17.5-dev.1",
-])
-def test_publication_rejects_unrelated_tags(ref):
-    with pytest.raises(ValueError):
-        guard.validate_release_tag(ref, "0.17.4")
-
-
-def test_macos_ci_checks_existing_run_before_reusing_the_dmg(monkeypatch):
-    from scripts import macos_development_ci as ci
-
-    valid = {
-        "conclusion": "success", "event": "workflow_dispatch", "head_branch": "main",
-        "path": ".github/workflows/macos-development.yml", "head_sha": "a" * 40,
-    }
-    monkeypatch.setattr(ci.release, "api", lambda _route: valid)
-    assert ci.read_source("owner/repo", "123") == valid["head_sha"]
-    valid["head_branch"] = "unreviewed"
-    with pytest.raises(ValueError, match="from main"):
-        ci.read_source("owner/repo", "123")
-
-
-def test_macos_ci_refuses_changed_asset_before_creating_a_tag(monkeypatch, tmp_path):
-    from scripts import macos_development_ci as ci
-
-    version, commit = "0.22.0-dev.1", "a" * 40
-    assets = {}
-    for filename in ci.asset_names(version):
-        path = tmp_path / filename
-        path.write_bytes(b"reviewed content")
-        assets[filename] = {"digest": "sha256:" + ci.release.digest(path), "size": path.stat().st_size}
-    (tmp_path / ci.MANIFEST).write_text(json.dumps({
-        "repository": "owner/repo", "version": version, "source_commit": commit, "assets": assets,
-    }), encoding="utf-8")
-    (tmp_path / "SHA256SUMS").write_bytes(b"substituted content")
-    monkeypatch.setattr(ci.release, "api", lambda *_args, **_kwargs: pytest.fail("Unexpected GitHub call"))
-    with pytest.raises(ValueError, match="changed before publication"):
-        ci.publish("owner/repo", version, tmp_path, commit)

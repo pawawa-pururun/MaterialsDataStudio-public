@@ -15,7 +15,6 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MACOS_STABLE_DMG = r"MaterialsDataStudio-v\d+\.\d+\.\d+-macos-arm64\.dmg"
 DESKTOP_PLATFORMS = {"linux": "linux", "darwin": "macos"}
 SOURCE_NAME = re.compile(r"MaterialsDataStudio-v(\d+\.\d+\.\d+)-(?:CorrespondingSources|ApplicationSource(?:Supplement)?)\.zip")
 SOURCE_ARCHIVE = re.compile(r"MaterialsDataStudio-v(\d+\.\d+\.\d+)-SourceArchive-\d+\.zip")
@@ -165,8 +164,7 @@ def assemble(*, desktop: tuple[str, ...] = (), retained: tuple[str, ...] = ()) -
              f"MaterialsDataStudio-{version}-full.nupkg", "releases.win.json", app_source.name, manual_archive.name,
              f"MaterialsDataStudio-v{version}-CorrespondingSources.zip",
              *notices, *(item["name"] for item in references)]
-    names.extend(n for n in retained if re.fullmatch(MACOS_STABLE_DMG, n.removesuffix(".sha256")))
-    names.extend(bundle_sources(folder, version, tuple(n for n in retained if not re.fullmatch(MACOS_STABLE_DMG, n.removesuffix(".sha256")))))
+    names.extend(bundle_sources(folder, version, retained))
     if desktop:
         packages = desktop_package_names(version)
         for platform in desktop:
@@ -230,10 +228,6 @@ def verify_local(*, desktop: tuple[str, ...] = ()) -> dict:
     for platform, name in desktop_package_names(version).items():
         if platform in desktop or name in sums:
             validate_checksum_pair(folder, sums, name)
-    for name in sums:
-        macos_image = name.removesuffix(".sha256")
-        if re.fullmatch(MACOS_STABLE_DMG, macos_image):
-            validate_checksum_pair(folder, sums, macos_image)
     print(f"Verified {len(expected) + 1} local release assets", flush=True)
     return manifest
 
@@ -287,7 +281,7 @@ def bundle_sources(folder: Path, version: str, retained: tuple[str, ...]) -> lis
     return assets
 
 
-def retain_sources(repository: str, releases: list[dict], *, macos: bool = False) -> tuple[str, ...]:
+def retain_sources(repository: str, releases: list[dict]) -> tuple[str, ...]:
     folder = ROOT / "release_assets"
     folder.mkdir(exist_ok=True)
     retained: set[str] = set()
@@ -297,15 +291,14 @@ def retain_sources(repository: str, releases: list[dict], *, macos: bool = False
         for asset in release["assets"]:
             name = asset["name"]
             individual = SOURCE_NAME.fullmatch(name)
-            historical_macos = macos and re.fullmatch(MACOS_STABLE_DMG, name.removesuffix(".sha256"))
-            if not historical_macos and not individual and not SOURCE_ARCHIVE.fullmatch(name):
+            if not individual and not SOURCE_ARCHIVE.fullmatch(name):
                 continue
             path = folder / name
             if not path.is_file():
                 gh("release", "download", release["tag_name"], "--repo", repository, "--pattern", name, "--dir", str(folder))
             if "sha256:" + digest(path) != asset["digest"]:
                 raise ValueError("Historical source asset checksum mismatch")
-            if individual or historical_macos:
+            if individual:
                 retained.add(name)
                 continue
             with zipfile.ZipFile(path) as archive:
@@ -383,7 +376,7 @@ def release_context() -> tuple[dict, str, str, list[dict], dict | None]:
     current = next((r for r in releases if r["tag_name"] == tag), None)
     if current and not current["draft"]:
         raise ValueError("A published version is immutable; increase the version")
-    prior = [r for r in releases if not r["draft"] and not r["prerelease"]]
+    prior = [r for r in releases if not r["draft"]]
     if any(tuple(map(int, r["tag_name"].removeprefix("v").split("."))) >= tuple(map(int, version.split("."))) for r in prior if re.fullmatch(r"v\d+\.\d+\.\d+", r["tag_name"])):
         raise ValueError("Release versions must increase")
     return repository_info, version, commit, prior, current
@@ -533,7 +526,7 @@ def draft(*, desktop: tuple[str, ...] = (), build_archive: Path) -> None:
     repository = repository_info["full_name"]
     tag = "v" + version
     build_files = verify_build_record(repository, commit, version, desktop, build_archive=build_archive)
-    retained = retain_sources(repository, prior, macos="macos" in desktop)
+    retained = retain_sources(repository, prior)
     folder = ROOT / "release_assets"
     if not current or not (folder / "release-manifest.json").is_file():
         sys.path.insert(0, str(ROOT))
@@ -542,9 +535,7 @@ def draft(*, desktop: tuple[str, ...] = (), build_archive: Path) -> None:
         build_manual.main()
         assemble(desktop=desktop, retained=retained)
     expected = checked_assets(desktop, build_files=build_files)
-    if "macos" in desktop:
-        verify_retained_macos(prior, expected)
-    verify_retained_sources(expected, tuple(n for n in retained if SOURCE_NAME.fullmatch(n)))
+    verify_retained_sources(expected, retained)
     notes = render_release_notes(
         (ROOT / "packaging/release_notes.md").read_text(encoding="utf-8"), version, repository, desktop,
     )
@@ -582,8 +573,6 @@ def promote(approved_manifest: str, *, keep_previous: bool = False, desktop: tup
     expected = checked_assets(desktop, build_files=build_files)
     if expected["release-manifest.json"]["digest"] != "sha256:" + approved_manifest:
         raise ValueError("Draft manifest differs from the explicitly approved digest")
-    if "macos" in desktop:
-        verify_retained_macos(prior, expected)
     verify_retained_sources(expected, retain_sources(repository, prior))
     verify_remote(repository, current["id"], expected)
     api(f"repos/{repository}/releases/{current['id']}", method="PATCH", payload={"draft": False, "make_latest": "true"})
@@ -595,15 +584,6 @@ def promote(approved_manifest: str, *, keep_previous: bool = False, desktop: tup
             verify_remote(repository, current["id"], expected)
             api(f"repos/{repository}/releases/{old['id']}", method="DELETE")
     print("Published: " + current["html_url"], flush=True)
-
-
-def verify_retained_macos(releases: list[dict], expected: dict) -> None:
-    for release in releases:
-        for asset in release["assets"]:
-            name = asset["name"]
-            if (re.fullmatch(MACOS_STABLE_DMG, name.removesuffix(".sha256"))
-                    and expected.get(name) != {"size": asset["size"], "digest": asset["digest"]}):
-                raise ValueError("The release is missing an unchanged historical macOS package or checksum")
 
 
 def verify_remote(repository: str, release_id: int, expected: dict) -> None:

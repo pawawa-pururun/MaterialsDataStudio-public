@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-if ($Version -notmatch '^\d+\.\d+\.\d+(?:-dev\.[1-9][0-9]*)?$') { throw "Invalid application version." }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid application version." }
 $Config = Get-Content -LiteralPath (Join-Path $PSScriptRoot "velopack.json") -Raw | ConvertFrom-Json
 $SourceExecutable = Join-Path $PackDirectory $Config.mainExe
 if (-not (Test-Path -LiteralPath $SourceExecutable)) { throw "The frozen application was not found." }

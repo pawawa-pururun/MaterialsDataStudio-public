@@ -23,7 +23,7 @@ struct MaterialsDataStudioApp: App {
     @State private var showSidebar = true
 
     private func openManual(_ name: String) {
-        let repository = "https://github.com/pawawa-pururun/MaterialsDataStudio-public"
+        let repository = "https://github.com/tanabe0719/MaterialsDataStudio-public"
         if let url = URL(string: repository + "/blob/main/docs/" + name) {
             NSWorkspace.shared.open(url)
         }

@@ -912,10 +912,10 @@ For all detailed instructions, open the viewer's **Help > Graph Editor Manual (E
 
 ## 9. Sessions
 
-The Windows distribution registers MDS as an available handler for `.mdss` sessions and `.mdsg` graph documents.
+The Windows distribution registers MDS as an available handler for `.mdss` sessions, `.mdsg` graph documents, and `.xy`, `.ras`, and `.rasx` data files.
 Choose Materials Data Studio for each extension in Windows Settings → Apps → Default apps.
 Preferences → Applications → `Register MDS / open Windows Default Apps` also opens this setup.
-After selecting the defaults, double-click files in Explorer to open them. The S and G icons distinguish the document types.
+After selecting the defaults, double-click files in Explorer to open them. Each file type has a distinct icon.
 If you move the application folder, launch MDS from its new location to update registration.
 
 

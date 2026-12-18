@@ -164,73 +164,11 @@ DMGを、チェックサム付きのActions成果物として確認できます�
 ビルドし、同梱ファイルを検証します。PRと正式配布用ビルドの両方で最終DMGをApple Silicon上で検証し、
 Release説明には検証済みの配布物へのリンクを日英で掲載します。
 
-## macOS development builds and prereleases / macOS開発版のビルドと配布
+## macOS updates / macOSの更新
 
-### English
+Only the official repository's latest stable release supplies updates. Include
+the current DMG and its verification data. Keep required corresponding sources
+but do not copy older installers or checksums into the latest release.
 
-Run **Actions → macOS development build** from `main` and enter a version such
-as `0.17.5-dev.1`. With `publish` enabled (the default), Actions checks the
-exact source, builds and verifies the Apple Silicon DMG, and publishes the
-verified files as a GitHub prerelease. The mounted-image audit stays on the
-build runner. For a successful build-only run from `main`, enter its numeric
-Actions run ID in `existing_run` to verify and publish that same DMG.
-
-The macOS app records the update repository at build time. Actions uses the
-repository that runs the build when it is an approved update source.
-Local or private build repositories default to `tanabe0719/MaterialsDataStudio-public`.
-Set `MDS_MAC_UPDATE_REPOSITORY` to the intended approved repository when building
-in a separate checkout for distribution.
-
-Set `publish` to false for a build-only run. To keep private review inputs
-for manual publication, also enable `release_candidate` in a private build
-repository. Apple Silicon maintainers can prepare equivalent inputs locally.
-
-    uv sync --frozen --extra dev
-    uv run --no-sync pytest -q tests/integrations/test_macos_updates.py tests/gui/test_macos_workspace.py
-    uv run --no-sync python scripts/build_desktop.py --macos-dev-version 0.17.5-dev.1 --macos-audit --output release_assets
-
-For manual publication, create the immutable tag
-`v0.17.5-dev.1` on the exact built commit in the approved publication repository.
-Use the audited artifacts and bilingual notes to prepare a draft. Promotion
-requires explicit distribution authorization and the SHA256SUMS digest printed
-by the draft command.
-
-    uv run python -m scripts.publish_macos_development draft 0.17.5-dev.1 --notes /path/to/bilingual-notes.md
-    uv run python -m scripts.publish_macos_development promote 0.17.5-dev.1 --sha256sums-digest APPROVED_DIGEST
-
-The prerelease provides the Apple Silicon DMG, checksums, and corresponding and
-application sources. macOS clients list published development prereleases for
-manual selection. Stable publication carries older Mac DMGs and their checksums
-forward along with corresponding sources before cleaning up older stable
-Release entries, so they remain selectable. Preserve development prereleases
-and their assets while offering those versions.
-
-### 日本語
-
-**Actions → macOS development build** を `main` から開き、
-`0.17.5-dev.1` のような版番号を指定します。既定の `publish` を有効にしたまま
-実行すると、対象ソースとApple Silicon用DMGを検証し、検証済みの配布物を
-GitHubプレリリースに掲載します。マウントした中身の監査ファイルはビルドランナー上
-で扱います。すでに `main` でビルドに成功したDMGを再利用する場合は
-`existing_run` にそのActions実行IDを指定します。
-
-macOSアプリはビルド時に更新元を記録します。Actionsでは、ビルドを実行する
-リポジトリが対応する更新元なら、そのリポジトリを使います。ローカルや非公開リポジトリで
-実行する場合の既定値は `tanabe0719/MaterialsDataStudio-public` です。別の作業コピーで
-配布用ビルドを作る場合は、`MDS_MAC_UPDATE_REPOSITORY` に配布先として使う対応リポジトリを
-指定します。
-
-ビルドだけを行う場合は `publish` を無効にします。手動公開用の監査成果物も
-残す場合は、非公開ビルド用リポジトリで `release_candidate` を有効にします。
-Apple Silicon Macでも、上記のコマンドで手動公開用の配布物を準備できます。
-
-手動で公開する場合は、ソースとmacOS実機の検査に合格したコミットに、配布先で
-`v0.17.5-dev.1` のような版付きタグを作ります。監査済みの配布物と日英リリースノートを
-使い、上記の `draft` コマンドでドラフトを準備します。配布の明示承認後に、
-ドラフト作成時に表示されたSHA256SUMSのハッシュを指定して `promote` を実行します。
-
-開発版はApple Silicon用DMG、チェックサム、対応ソース、アプリソースを含む
-プレリリースとして公開され、macOSの手動更新で選べます。stableの正式配布では
-旧版のmacOS用DMGとチェックサムを対応ソースとともに最新Releaseへ移してから、
-旧stableのReleaseを整理します。開発版を選択可能にしておく間は、対応する
-プレリリースと配布物を保持します。
+更新元は公式リポジトリの最新の正式版に限定します。現行のDMGと検証情報を掲載し、
+必要な対応ソースを維持します。旧版のインストーラーやチェックサムは転載しません。
