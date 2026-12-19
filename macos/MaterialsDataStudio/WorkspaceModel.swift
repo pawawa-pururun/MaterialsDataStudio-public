@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class WorkspaceModel: ObservableObject {
+    static let recentsChanged = Notification.Name("MDSRecentsChanged")
     @Published var showInspector = true
     @Published var showSidebar = true
     var reopenSequence = false
@@ -129,14 +130,14 @@ final class WorkspaceModel: ObservableObject {
         request["systemTheme"] = appearance == .darkAqua ? "dark" : "light"
         switch command {
         case "template_files", "import", "graph_import_open": operation = String(localized: "Reading data…")
-        case "graph_template_standard": operation = String(localized: "Building figure…")
+        case "graph_template_standard", "graph_template_apply": operation = String(localized: "Building figure…")
         case "cif_edit_apply": operation = String(localized: "Calculating CIF…")
         case "export": operation = String(localized: "Exporting figure…")
         default: operation = String(localized: "Processing")
         }
         let formats = ["png", "pdf", "svg", "jpg", "jpeg", "tiff"]
         let graphical = command == "export" && formats.contains(((values["path"] as? String ?? "") as NSString).pathExtension.lowercased())
-        if graphical || ["template_files", "import", "graph_import_open", "cif_edit_apply", "graph_template_standard"].contains(command) {
+        if graphical || ["template_files", "import", "graph_import_open", "cif_edit_apply", "graph_template_standard", "graph_template_apply"].contains(command) {
             cancelFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             request["cancelFile"] = cancelFile?.path
         }
@@ -191,6 +192,9 @@ final class WorkspaceModel: ObservableObject {
                     NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: path))
                 }
                 workspace = result
+                if ["open", "save", "recent_remove"].contains(command) {
+                    NotificationCenter.default.post(name: Self.recentsChanged, object: result.recents)
+                }
                 succeeded = true
             } catch {
                 self.error = error.localizedDescription

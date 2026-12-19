@@ -87,7 +87,7 @@ def check(work: Path) -> None:
         ("settings", session, False, "preferences"),
         ("settings-ja-update", session, True, "preferences"),
         ("graph-import", graph, True, "graph_import_open"),
-        ("graph-template-ja", graph, False, "template"),
+        ("graph-template-ja-light", graph, False, "template"),
     ):
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)
@@ -121,7 +121,7 @@ def check(work: Path) -> None:
         )
         with Image.open(capture) as image:
             minimum_width, minimum_height = {
-                "recovery_list": (760, 420), "preferences": (600, 500),
+                "recovery_list": (760, 420), "preferences": (600, 500), "template": (620, 510),
             }.get(tool, (800 if tool else 820, 520))
             if image.width < minimum_width or image.height < minimum_height or len(image.convert("RGB").getcolors(128) or []) == 1:
                 raise RuntimeError(f"Invalid or blank native workspace capture: {name} {image.size}")

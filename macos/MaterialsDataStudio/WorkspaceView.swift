@@ -49,6 +49,9 @@ struct WorkspaceView: View {
             .sheet(isPresented: $model.showingActions) { actions }
             .sheet(item: $model.template) { FigureInputEditor(model: model, template: $0) }
             .sheet(isPresented: $showPanels) { PanelEditor(model: model) }
+            .onReceive(NotificationCenter.default.publisher(for: WorkspaceModel.recentsChanged)) { note in
+                if let paths = note.object as? [String], paths != state.recents { model.workspace.recents = paths }
+            }
             .task(id: shouldPollAnalysis) { await pollAnalysis() }
             .alert("Materials Data Studio", isPresented: errorPresented) {
                 Button("OK", role: .cancel) { model.error = nil }
@@ -572,7 +575,7 @@ struct WorkspaceView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             if let table = state.table {
-                DataTable(page: table, model: model).id(table.name + String(table.start))
+                DataTable(page: table, model: model).id("\(table.name):\(table.start):\(table.firstColumn ?? 0)")
             } else {
                 plotCanvas
             }
@@ -657,8 +660,16 @@ struct WorkspaceView: View {
                     Text("\(table.total) rows · \(table.columnCount) columns")
                         .font(.callout).foregroundStyle(.secondary)
                     if table.columnCount > table.columns.count {
-                        Text("Showing the first \(table.columns.count) columns.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        let first = table.firstColumn ?? 0
+                        HStack {
+                            Button("Previous columns", systemImage: "chevron.left") {
+                                model.run("table_page", ["start": table.start, "firstColumn": first - 64])
+                            }.disabled(first == 0)
+                            Text("\(first + 1)–\(first + table.columns.count)")
+                            Button("Next columns", systemImage: "chevron.right") {
+                                model.run("table_page", ["start": table.start, "firstColumn": first + 64])
+                            }.disabled(first + table.columns.count >= table.columnCount)
+                        }.labelStyle(.iconOnly)
                     }
                 } else if isGraph {
                     Picker("Inspector", selection: $tab) {
@@ -741,6 +752,13 @@ struct WorkspaceView: View {
                                 }
                                 if let rows = section.rows, !rows.isEmpty {
                                     FitResultsGrid(rows: rows)
+                                    Button("Plot with results") {
+                                        let note = rows.filter { $0.count >= 2 }.map { row in
+                                            let unit = row.count > 3 ? row[3] : ""
+                                            return row[0] + " = " + row[1] + " " + unit
+                                        }.joined(separator: "\n")
+                                        if !state.hasGraph || model.mayReplace() { model.run("transfer", ["note": note]) }
+                                    }.disabled(model.preview == nil)
                                 } else {
                                     ForEach(Array(section.results.enumerated()), id: \.offset) { _, result in
                                         Text(result).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)

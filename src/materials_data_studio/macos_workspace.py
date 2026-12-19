@@ -100,6 +100,7 @@ class Workspace:
         self.selection = ""
         self.table_name = ""
         self.table_start = 0
+        self.column_start = 0
         self.commands: CommandEngine | None = None
         self.command_output: list[str] = []
         self.table_is_wave = False
@@ -205,6 +206,25 @@ class Workspace:
             self.fit = FitWorkspace(widget)
         if self.fit is None:
             raise ValueError("Open Peak Fitting first.")
+        if action == "transfer":
+            from materials_data_studio.tools.graph_workflows import from_plot_spec
+
+            window = self.fit.window
+            result = window._result
+            if self.fit.busy or window.sequence_apply is not None or result is None or window.main_plot is None:
+                raise ValueError("Complete a single fit first.")
+            lines = [f"Rwp = {result.statistics.r_wp:.3%}"]
+            for key, parameter in result.parameters.items():
+                if key in {"a", "b", "c", "alpha", "beta", "gamma"}:
+                    lines.append(f"{key} = {parameter.value:.6g} {parameter.unit}")
+            doc = from_plot_spec(window.main_plot)
+            first, *rest = doc.current.graphs
+            doc.current = replace(doc.current, graphs=(figures.annotated(first, "\n".join(lines)), *rest))
+            self.fit.save()
+            self.fit = None
+            self.fit_plot = None
+            self.open_graph_document(doc)
+            return self.snapshot()
         if action == "return":
             window = self.fit.window
             if self.fit.busy or window.sequence_apply is None:
@@ -734,15 +754,16 @@ class Workspace:
     def table_data(self) -> dict[str, Any]:
         model = self.table_model()
         from materials_data_studio.tools.graph_cells import column_title
-        columns = min(64, len(model.columns))
+        first = min(self.column_start, max(0, (len(model.columns) - 1) // 64 * 64))
+        stop = min(first + 64, len(model.columns))
         count = model.rows
         start = max(0, min(self.table_start, max(0, (count - 1) // 50) * 50))
         return {
             "name": self.table_name, "start": start, "total": count,
-            "columnCount": len(model.columns),
-            "stats": [figures.stats(model, col) for col in range(columns)],
-            "columns": [column_title(model.table, wave, col) for wave, col, _ in model.columns[:columns]],
-            "rows": [[model.value(row, col) for col in range(columns)]
+            "columnCount": len(model.columns), "firstColumn": first,
+            "stats": [figures.stats(model, col) for col in range(first, stop)],
+            "columns": [column_title(model.table, wave, col) for wave, col, _ in model.columns[first:stop]],
+            "rows": [[model.value(row, col) for col in range(first, stop)]
                      for row in range(start, min(start + 50, count))],
         }
 
@@ -833,14 +854,13 @@ class Workspace:
         return {**self.snapshot(include_preview=False), "workbench": workbench}
 
     def graph_template(self, request: dict[str, Any]) -> None:
-        from threading import Event
-
+        from materials_data_studio.macos_standard_figures import bind_column
         from materials_data_studio.tools.graph_figure_templates import (
             PRESETS,
             capture_figure,
             create_figure,
         )
-        from materials_data_studio.tools.graph_templates import Binding, InputColumn
+        from materials_data_studio.tools.graph_templates import InputColumn
 
         assert self.editor is not None
         doc = self.editor.document
@@ -875,12 +895,17 @@ class Workspace:
             source = doc.render_source()
             bindings = {}
             for key, spec in figure["inputs"].items():
-                wave = source.wave(request["bindings"].get(key, ""))
-                if wave is None:
-                    raise ValueError(f"Select a wave for {key}.")
-                unit = wave.data_units or spec["unit"] or "1"
-                bindings[key] = Binding(InputColumn(wave.name, unit, wave), unit)
-            selected, state = create_figure(doc, figure, bindings, Event())
+                path = request["bindings"].get(key, "")
+                column = self.template_files.get(path)
+                if column is None:
+                    wave = source.wave(path)
+                    if wave is None:
+                        raise ValueError(f"Select a wave for {key}.")
+                    column = InputColumn(wave.name, wave.data_units or "", wave)
+                bindings[key] = bind_column(request, key, column, spec["unit"])
+            selected, state = create_figure(doc, figure, bindings, self.stop)
+            self.stop.check()
+            self.template_files.clear()
             self.editor.commit(doc.current, state, "Create Graph from Template")
             self.selection = selected
             self.graph_fit_summary = None
@@ -1311,6 +1336,13 @@ class Workspace:
     def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request["command"]
         self.stop = figures.StopToken(request.get("cancelFile", ""))
+        if self.analysis is not None:
+            self.analysis.operation = {
+                "import": "Import Data", "palette": "Apply Palette", "analysis_style": "Edit Trace",
+                "cif_edit_apply": "Simulate", "analysis_run": "Run Analysis", "analysis_poll": "Run Analysis",
+                "peak_fit_poll": "Peak Fitting", "peak_fit_apply": "Peak Fitting", "measurement": "Edit Measurement",
+                "analysis_range": "Edit Axis", "dataset_edit": "Edit Dataset",
+            }.get(action, "Edit Analysis")
         if action in {"plot_redraw", "plot_cursor"}:
             for plot in self.plots.values():
                 if plot.token == request["token"]:
@@ -1480,7 +1512,7 @@ class Workspace:
                     "fileColumns": [dict(id=key, name=column.display, detail=column.unit) for key, column in columns.items()]}
         elif action in {"recolor", "graph_zoom", "move_annotation"} and self.kind == "graph":
             figures.graph_edit(self.editor, self.selection, request)
-        elif action == "mask" and self.table_name:
+        elif action == "mask" and self.kind == "graph" and self.table_name:
             figures.mask(self.editor, self.table_model(), request)
         elif action == "welcome":
             self.kind = "welcome"
@@ -1519,7 +1551,9 @@ class Workspace:
             except Exception:
                 self.table_name, self.table_is_wave, self.table_start = previous
                 raise
+            self.column_start = 0
         elif action == "table_page" and self.table_name:
+            self.column_start = max(0, request.get("firstColumn", self.column_start))
             self.table_start = max(0, request["start"])
         elif action == "cell" and self.table_name:
             self.edit_cell(request)
@@ -1540,6 +1574,7 @@ class Workspace:
         elif action == "export":
             path = Path(request["path"])
             options = request.get("options", {})
+            self.stop.check()
             if request.get("cancelFile") and path.suffix.lower() in {".png", ".pdf", ".svg", ".jpg", ".jpeg", ".tiff"}:
                 from tempfile import TemporaryDirectory
 

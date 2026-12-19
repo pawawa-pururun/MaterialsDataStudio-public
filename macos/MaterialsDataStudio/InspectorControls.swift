@@ -299,7 +299,7 @@ struct DataTable: View {
                 Spacer()
                 Button("Copy TSV") { copySelection() }
                 Button("Mask") {
-                    model.run("mask", ["start": page.start + min(a.row, b.row), "end": page.start + max(a.row, b.row), "column": a.column])
+                    model.run("mask", ["start": page.start + min(a.row, b.row), "end": page.start + max(a.row, b.row), "column": a.column + (page.firstColumn ?? 0)])
                 }.disabled(a.column != b.column || model.busy)
             }.padding(8)
         } else { Text("Click to select, Shift-click for a range, double-click to edit.").font(.caption).padding(6) }
@@ -330,7 +330,7 @@ struct DataTable: View {
                                     .contentShape(Rectangle()).help(text)
                                     .onTapGesture(count: 2) {
                                         value = text
-                                        cell = Cell(row: page.start + index, column: column)
+                                        cell = Cell(row: page.start + index, column: column + (page.firstColumn ?? 0))
                                     }
                                     .onTapGesture {
                                         let point = Cell(row: index, column: column)

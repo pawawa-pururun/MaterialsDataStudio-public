@@ -295,7 +295,7 @@ struct FigureInputEditor: View {
                 if panel.runModal() == .OK { addFiles(panel.urls) }
             }
             ForEach(files, id: \.self) { Text($0.lastPathComponent).font(.caption) }
-            if template.id == "xrd_map" {
+            if template.title != nil && template.id == "xrd_map" {
                 Toggle("One condition per scan", isOn: $mapScans)
                     .onChange(of: mapScans) { _, _ in added = 0 }
             }
@@ -312,11 +312,11 @@ struct FigureInputEditor: View {
         let suffix = input.required == false ? " " + NSLocalizedString("(optional)", comment: "") : ""
         let label = NSLocalizedString(input.name, comment: "") + (unit.isEmpty ? "" : " (\(unit))") + suffix
         WaveChooser(label: label, waves: waves, choice: field($assignments, id))
-        if template.title != nil && assignments[id]?.isEmpty == false {
+        if assignments[id]?.isEmpty == false {
             DisclosureGroup("Input options") {
                 TextField("Rows", text: field($rows, id), prompt: Text("1:50"))
                 TextField("Unit", text: field($units, id), prompt: Text(unit.isEmpty ? "1" : unit))
-                if id.hasPrefix("scan_") && template.id != "xrd_map" {
+                if template.title != nil && id.hasPrefix("scan_") && template.id != "xrd_map" {
                     TextField("Legend", text: field($legends, id), prompt: Text("Series A"))
                 }
             }
@@ -386,7 +386,7 @@ struct FigureInputEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                if template.title != nil { fileControls }
+                fileControls
                 Section {
                     if template.title != nil && template.id != "xrd_map" {
                         Picker("Color palette", selection: $palette) {
@@ -415,7 +415,7 @@ struct FigureInputEditor: View {
                 }
             }.formStyle(.grouped).textFieldStyle(.roundedBorder)
             .dropDestination(for: URL.self) { urls, _ in
-                guard template.title != nil, !model.busy else { return false }
+                guard !model.busy else { return false }
                 addFiles(urls)
                 return true
             }

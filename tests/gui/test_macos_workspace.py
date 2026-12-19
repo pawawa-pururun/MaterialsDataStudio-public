@@ -660,6 +660,15 @@ def test_native_custom_figure_template(tmp_path, monkeypatch):
     np.testing.assert_array_equal(doc.render_source().wave(trace.y_wave).data, [3, 4, 5])
     workspace.dispatch({"command": "undo"})
     assert len(doc.current.graphs) == 1
+    path = tmp_path / "imported.csv"
+    path.write_text("x,y\n1,5\n2,6\n3,7\n", encoding="utf8")
+    inputs = workspace.dispatch({"command": "template_files", "paths": [str(path)]})["fileColumns"]
+    applied = workspace.dispatch(dict(request, command="graph_template_apply", bindings={"root:old": inputs[1]["id"]},
+                                      rows={"root:old": "2:3"}, units={"root:old": "K"}))
+    trace = doc.graph(applied["selected"]).traces[0]
+    restored = doc.render_source().wave(trace.y_wave)
+    assert restored is not None and restored.data_units == "K"
+    np.testing.assert_array_equal(restored.data, [6, 7])
     assert not workspace.dispatch(dict(request, command="graph_template_delete"))["graphTemplates"]
 
 
@@ -999,3 +1008,23 @@ def test_mac_scan_map_and_transfer_annotation(tmp_path, monkeypatch):
     moved = workspace.dispatch({"command": "move_annotation", "target": graph.annotations[-1].name,
                                 "graph": graph.name, "dx": 0.1, "dy": -0.1})
     assert moved["undoName"] == "Move Annotation"
+
+
+def test_native_wide_table_mask_isolated_from_other_columns(tmp_path, monkeypatch):
+    from materials_data_studio.tools.graph_waves import empty_document, make_wave, put_waves
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    workspace = Workspace()
+    doc = empty_document()
+    matrix = np.arange(65 * 4, dtype=float).reshape(4, 65)
+    doc.current = put_waves(doc, [make_wave("wide", matrix)])
+    workspace.open_graph_document(doc)
+    first = workspace.dispatch({"command": "table", "wave": True, "value": "root:wide"})["table"]
+    assert len(first["columns"]) == 64 and first["columnCount"] == 65
+    page = workspace.dispatch({"command": "table_page", "firstColumn": 64, "start": 0})["table"]
+    assert page["firstColumn"] == 64 and page["rows"][0] == ["64"]
+    workspace.dispatch({"command": "mask", "column": 64, "start": 1, "end": 2})
+    wave = doc.render_source().wave("root:wide")
+    assert wave is not None
+    assert np.isnan(wave.data[1:3, 64]).all()
+    np.testing.assert_array_equal(wave.data[:, :64], matrix[:, :64])

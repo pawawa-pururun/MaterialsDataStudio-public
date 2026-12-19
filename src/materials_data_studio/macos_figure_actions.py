@@ -54,6 +54,8 @@ def stats(model: DocumentTable, col: int) -> str:
 
 def mask(editor: Any, model: DocumentTable, request: dict) -> None:
     start, end, col = request["start"], request["end"], request["column"]
+    if not 0 <= col < len(model.columns) or end - start >= 50:
+        raise ValueError("Select cells on one table page.")
     wave, index, readonly = model.columns[col]
     if readonly or wave.data.dtype.kind != "f" or not 0 <= start <= end < wave.shape[0]:
         raise ValueError("Select editable floating-point cells.")
@@ -117,9 +119,10 @@ def graph_edit(editor: Any, name: str, request: dict) -> None:
         editor.edit_graph(replace(graph, annotations=annotations), "Move Annotation")
 
 
-def annotated(graph: PxpGraph, text: str) -> PxpGraph:
+def annotated(graph: PxpGraph, text: str, *, panel: bool = False) -> PxpGraph:
     label = PxpAnnotation(f"Result{len(graph.annotations)}", text.replace(chr(92), " "),
-                          PxpAnnotationStyle(anchor="LT", x_percent=2, y_percent=3, offset_mode="native",
+                          PxpAnnotationStyle(anchor="LT" if panel else "RT", exterior=int(panel),
+                                             x_percent=2, y_percent=3, offset_mode="native",
                                              frame=0, transparent=True), kind="TextBox")
     annotations = graph.annotations
     if graph.legend_raw and not annotations:
@@ -137,7 +140,7 @@ def panels(doc: EditableGraphDocument, names: list[str], columns: int) -> Editab
         graph = doc.graph(name)
         if graph.window_kind == "Layout":
             raise ValueError("Choose individual graphs for each panel.")
-        child = replace(annotated(graph, f"({chr(97+i)})"), name=f"Panel{i}")
+        child = replace(annotated(graph, f"({chr(97+i)})", panel=True), name=f"Panel{i}")
         graphs.append(child)
         x, y = i % columns * width, i // columns * height
         items.append(PxpLayoutItem(child.name, (x, y, x + width, y + height)))

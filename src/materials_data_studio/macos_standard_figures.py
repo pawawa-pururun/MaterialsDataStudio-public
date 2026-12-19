@@ -127,6 +127,18 @@ def _cif_entries(kind: TemplateKind, request: dict[str, Any]) -> list[tuple[Path
     return entries
 
 
+def bind_column(request: dict[str, Any], key: str, column: InputColumn, default_unit: str) -> Binding:
+    unit = request.get("units", {}).get(key, "").strip() or column.unit or default_unit or "1"
+    rows = None
+    span = request.get("rows", {}).get(key, "").strip()
+    if span:
+        first, last = map(int, span.split(":"))
+        if not 1 <= first <= last:
+            raise ValueError("Use a one-based range such as 1:50.")
+        rows = (first - 1, last)
+    return Binding(column, unit, rows)
+
+
 def build(document: EditableGraphDocument, request: dict[str, Any],
           files: dict[str, InputColumn] | None = None, cancelled: Event | None = None) -> tuple[str, GraphState]:
     kind: TemplateKind = request["name"]
@@ -154,15 +166,7 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
             if wave is None:
                 raise ValueError(f"Select a wave for {slot.label}.")
             column = InputColumn(wave.name, wave.data_units or "", wave)
-        unit = request.get("units", {}).get(slot.key, "").strip() or column.unit or slot.unit or "1"
-        rows = None
-        span = request.get("rows", {}).get(slot.key, "").strip()
-        if span:
-            first, last = map(int, span.split(":"))
-            if not 1 <= first <= last:
-                raise ValueError("Use a one-based range such as 1:50.")
-            rows = (first - 1, last)
-        bindings[slot.key] = Binding(column, unit, rows)
+        bindings[slot.key] = bind_column(request, slot.key, column, slot.unit)
         if slot.key.startswith("scan_"):
             if slot.key != f"scan_{len(scan_names) + 1}":
                 raise ValueError("Assign scans in order without gaps.")

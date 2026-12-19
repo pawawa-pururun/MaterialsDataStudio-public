@@ -63,7 +63,7 @@ struct PlotExportEditor: View {
             HStack {
                 Spacer()
                 if model.busy { TaskStatus(model: model) }
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.busy)
                 Button("Export…", action: export)
                     .buttonStyle(.borderedProminent)
                     .disabled(model.busy || (isData && selectedSeries.isEmpty) || (isImage && !dimensionsAreValid))

@@ -106,6 +106,7 @@ struct TablePage: Decodable {
     let name: String
     let start: Int
     let total: Int
+    let firstColumn: Int?
     let stats: [String]?
     let columnCount: Int
     let columns: [String]

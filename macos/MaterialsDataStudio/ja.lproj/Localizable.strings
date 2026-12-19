@@ -958,3 +958,6 @@
 "Load general text waves" = "テキストからウェーブを読み込む";
 "Load Igor Text waves" = "Igorテキストからウェーブを読み込む";
 "Reorder traces" = "トレースの並べ替え";
+"Plot with results" = "解析結果を注釈にして作図";
+"Previous columns" = "前の列";
+"Next columns" = "次の列";

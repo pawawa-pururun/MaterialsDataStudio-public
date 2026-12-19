@@ -150,6 +150,15 @@ uv run materials-data-studio
 
 ## 2. Main Window
 
+### Working on macOS
+
+- Choose **Try demo data** for a synthetic diffraction pattern. Drop a document onto the welcome screen to open it or drop measurements to start an analysis. Right-click a recent entry to reveal it in Finder, remove the entry or clean up missing files. Use **File → Open Recent** while working.
+- Use **⌥⌘N** to compare documents in independent windows. Check the Edit menu for the next undo or redo action. Press **⌘K**, search the available commands and use the arrow keys and Return to run one.
+- Choose **Plot with results** below a results table or in the peak fit export menu to transfer the plot with an editable note. Single-pattern fits include Rwp and available lattice parameters. Select text results from the save and export menu.
+- Stop requests take effect at a checkpoint. Imports already completed are kept. A running CIF calculation or figure render can take time to reach the checkpoint.
+- The main analysis preview offers quick PNG, PDF and SVG export. For specific dimensions choose **Publication size** in the export sheet for 8.6 cm, 17.8 cm or 16:9.
+
+
 ![Materials Analysis with a measured XRD pattern and dataset details](screenshots/101_materials_analysis.png)
 
 Below the dataset list, use the information icon for details. The next icons
