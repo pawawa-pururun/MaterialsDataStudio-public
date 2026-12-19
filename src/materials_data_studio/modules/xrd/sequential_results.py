@@ -239,8 +239,8 @@ def csv_summary(path: Path, rows: list[dict[str, Any]]) -> None:
 def pattern_curves(fit, label):
     curves = [CurveSpec(fit.x, values, label(name), PlotStyle(color=color, line_style=line))
               for name, values, color, line in (("Observed", fit.observed, CLASSIC.observed, "-"),
-                                                ("Calculated", fit.calculated, CLASSIC.fit, "-"),
-                                                ("Background", fit.background, CLASSIC.background, "--"))]
+                                                ("Calculated", fit.calculated, CLASSIC.fit, "--"),
+                                                ("Background", fit.background, CLASSIC.background, "-"))]
     residual = CurveSpec(fit.x, np.where(fit.fit_mask, fit.residual, np.nan), label("Residual"),
                          PlotStyle(color=CLASSIC.residual))
     return curves, [residual]
