@@ -309,7 +309,7 @@ struct PeakFitEditor: View {
                     Text(LocalizedStringKey(field.label))
                     TextField(LocalizedStringKey(field.label), text: Binding(
                         get: { settings[field.id] ?? display(field) }, set: { settings[field.id] = $0 }
-                    ))
+                    ), prompt: Text("Enter value"))
                     .labelsHidden().monospacedDigit().frame(minWidth: 65, maxWidth: 125)
                 }
             }
@@ -394,7 +394,7 @@ private struct NumericFitField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption2).foregroundStyle(.secondary)
-            TextField(label, text: $text)
+            TextField(label, text: $text, prompt: Text("Enter value"))
                 .labelsHidden().monospacedDigit()
                 .onSubmit {
                     if let next = fitNumber(text), next != value { commit(next) }

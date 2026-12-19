@@ -89,11 +89,11 @@ struct PlotExportEditor: View {
             Toggle("Custom Figure Size", isOn: $customSize)
         }
         if !isGraph || customSize {
-            TextField("Width (cm)", value: $options.width, format: .number)
-            TextField("Height (cm)", value: $options.height, format: .number)
+            TextField("Width (cm)", value: $options.width, format: .number, prompt: Text("8.6"))
+            TextField("Height (cm)", value: $options.height, format: .number, prompt: Text("6.4"))
         }
         if !isVector {
-            TextField("Resolution (DPI)", value: $options.dpi, format: .number)
+            TextField("Resolution (DPI)", value: $options.dpi, format: .number, prompt: Text("600"))
         }
         if canBeTransparent {
             Toggle("Transparent Background", isOn: $options.transparent)

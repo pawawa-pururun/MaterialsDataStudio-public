@@ -254,6 +254,11 @@ private struct WorkspaceHost: View {
                 return
             }
             if success && tool == "preferences" { return }
+            if success && tool == "template" {
+                model.template = model.workspace.standardTemplates?.first { $0.id == "xrd_parent" }
+                captureTestWindow(success: model.template != nil)
+                return
+            }
             if success, let tool, !tool.isEmpty {
                 let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_WAVES"]
                 model.run(tool, tool == "graph_import_open" ? ["path": path ?? ""] : [:]) { opened in

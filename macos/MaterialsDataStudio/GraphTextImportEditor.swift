@@ -71,7 +71,7 @@ struct GraphTextImportEditor: View {
                     Text(LocalizedStringKey($0)).tag($0)
                 }
             }
-            TextField("First Data Row", value: $start, format: .number)
+            TextField("First Data Row", value: $start, format: .number, prompt: Text("1"))
                 .frame(width: 176).monospacedDigit()
             Toggle("Use Header", isOn: $header)
             Spacer()
@@ -109,7 +109,7 @@ struct GraphTextImportEditor: View {
                 ForEach($columns) { $column in
                     HStack {
                         Text((column.id + 1).formatted()).foregroundStyle(.secondary).frame(width: 36)
-                        TextField("Wave Name", text: $column.name)
+                        TextField("Wave Name", text: $column.name, prompt: Text("intensity"))
                             .accessibilityLabel("Wave Name")
                         Picker("Format", selection: $column.kind) {
                             Text("Number").tag("Number")

@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
+from materials_data_studio.graph_mcp.inputs import MAX_CELLS
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_templates import (
     SERIES_STYLES,
@@ -46,8 +47,14 @@ def extra_slots(kind: TemplateKind) -> tuple[Slot, ...]:
 
 def file_columns(paths: list[str], stop: Event) -> dict[str, InputColumn]:
     columns = {}
+    cells = 0
     for i, path in enumerate(paths):
+        if stop.is_set():
+            raise InterruptedError("Cancelled")
         table = read_template_table(Path(path), stop)
+        cells += table.cells
+        if cells > MAX_CELLS:
+            raise ValueError("Select fewer measurement files.")
         for j, header in enumerate(table.table.headings):
             name, unit = heading_parts(header)
             columns[f"@file:{i}:{j}"] = InputColumn(name or str(j + 1), unit, table, j)

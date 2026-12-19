@@ -87,6 +87,7 @@ def check(work: Path) -> None:
         ("settings", session, False, "preferences"),
         ("settings-ja-update", session, True, "preferences"),
         ("graph-import", graph, True, "graph_import_open"),
+        ("graph-template-ja", graph, False, "template"),
     ):
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)

@@ -48,7 +48,7 @@ def stats(model: DocumentTable, col: int) -> str:
     span = ""
     if finite.any():
         valid = values[finite]
-        span = f" · min {valid.min():.7g} · max {valid.max():.7g}"
+        span = f" · min {np.min(valid):.7g} · max {np.max(valid):.7g}"
     return f"n = {len(values)} · NaN {np.isnan(values).sum()}{span}"
 
 
@@ -121,7 +121,10 @@ def annotated(graph: PxpGraph, text: str) -> PxpGraph:
     label = PxpAnnotation(f"Result{len(graph.annotations)}", text.replace(chr(92), " "),
                           PxpAnnotationStyle(anchor="LT", x_percent=2, y_percent=3, offset_mode="native",
                                              frame=0, transparent=True), kind="TextBox")
-    return replace(graph, annotations=(*graph.annotations, label))
+    annotations = graph.annotations
+    if graph.legend_raw and not annotations:
+        annotations = (PxpAnnotation("legend", graph.legend_raw, graph.legend_style, kind="Legend"),)
+    return replace(graph, annotations=(*annotations, label))
 
 
 def panels(doc: EditableGraphDocument, names: list[str], columns: int) -> EditableGraphDocument:

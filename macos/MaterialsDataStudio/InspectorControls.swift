@@ -29,7 +29,7 @@ struct AnalysisOptionEditor: View {
         } else if let current = option.text {
             VStack(alignment: .leading, spacing: 4) {
                 Text(LocalizedStringKey(option.label)).foregroundStyle(.secondary)
-                TextField(LocalizedStringKey(option.label), text: $text)
+                TextField(LocalizedStringKey(option.label), text: $text, prompt: Text("Enter value"))
                     .labelsHidden()
                     .onAppear { text = current }
                     .onChange(of: current) { _, value in text = value }
@@ -37,7 +37,7 @@ struct AnalysisOptionEditor: View {
             }
         } else if let value = option.number {
             LabeledContent {
-                TextField(LocalizedStringKey(option.label), text: $number)
+                TextField(LocalizedStringKey(option.label), text: $number, prompt: Text("0"))
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
@@ -110,8 +110,8 @@ struct QuickFitEditor: View {
                     }
                 }
                 HStack {
-                    TextField("Minimum X", text: $minimum)
-                    TextField("Maximum X", text: $maximum)
+                    TextField("Minimum X", text: $minimum, prompt: Text("0"))
+                    TextField("Maximum X", text: $maximum, prompt: Text("100"))
                 }
                 Toggle("Weight by Y Uncertainty", isOn: $weighted)
                 Toggle("Add Fit Report to Graph", isOn: $addReport)
@@ -368,7 +368,7 @@ struct DataTable: View {
         .sheet(item: $cell) { selected in
             VStack(alignment: .leading, spacing: 14) {
                 Text(page.columns[selected.column]).font(.headline)
-                TextField("Value", text: $value)
+                TextField("Value", text: $value, prompt: Text("Enter value"))
                 HStack {
                     Spacer()
                     Button("Cancel") { cell = nil }.keyboardShortcut(.cancelAction)
@@ -407,7 +407,7 @@ struct ImportMappingEditor: View {
             Text(URL(fileURLWithPath: mapping.path).lastPathComponent)
                 .foregroundStyle(.secondary)
             Form {
-                TextField("First data row", value: $start, format: .number)
+                TextField("First data row", value: $start, format: .number, prompt: Text("1"))
                 Picker("X", selection: $x) { columns }
                 Picker("Intensity", selection: $y) { columns }
                 Picker("Standard uncertainty", selection: $sigma) {
@@ -419,7 +419,7 @@ struct ImportMappingEditor: View {
                     Text("2θ (radians)").tag("radians")
                     Text("TOF (µs)").tag("tof")
                 }
-                TextField("Intensity unit", text: $unit)
+                TextField("Intensity unit", text: $unit, prompt: Text("counts"))
             }
             if !mapping.rows.isEmpty {
                 Divider()
@@ -476,7 +476,7 @@ struct GraphCommands: View {
             }
             .frame(height: 190)
             .background(Color(nsColor: .textBackgroundColor))
-            TextField("Command", text: $source)
+            TextField("Command", text: $source, prompt: Text("Display y vs x"))
                 .font(.system(.body, design: .monospaced))
                 .accessibilityIdentifier("graph-command")
                 .onSubmit(run)
@@ -546,7 +546,7 @@ struct GraphCreationEditor: View {
                     Text("Violin Plot").tag("violin")
                     Text("Data Table").tag("table")
                 }
-                TextField("Name", text: $name)
+                TextField("Name", text: $name, prompt: Text("Series A"))
                 if kind == "graph" || kind == "box" || kind == "violin" {
                     Picker("X Wave", selection: $x) {
                         Text("Sample Index").tag("")

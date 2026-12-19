@@ -156,7 +156,7 @@ private struct PlotPanel: View {
     private var limitEditor: some View {
         VStack {
             ForEach(0..<4, id: \.self) { i in
-                TextField(["X min", "X max", "Y min", "Y max"][i], text: $limits[i])
+                TextField(["X min", "X max", "Y min", "Y max"][i], text: $limits[i], prompt: Text("0"))
             }
             Button("Apply") {
                 var values = limits.compactMap { Double($0) }

@@ -445,8 +445,8 @@ struct WorkspaceView: View {
         .listStyle(.inset)
         .alert("Name and Tags", isPresented: Binding(get: { properties != nil }, set: { if !$0 { properties = nil } }),
                presenting: properties) { item in
-            TextField("Name", text: $editedName)
-            TextField("Tags separated by commas", text: $editedTags)
+            TextField("Name", text: $editedName, prompt: Text("Series A"))
+            TextField("Tags separated by commas", text: $editedTags, prompt: Text("A, B"))
             Button("Save") {
                 model.run("dataset_edit", ["id": item.id, "operation": "properties", "name": editedName, "tags": editedTags])
             }.disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -463,7 +463,7 @@ struct WorkspaceView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
-                TextField(isGraph ? "Filter experiment" : "Filter datasets", text: $filter)
+                TextField(isGraph ? "Filter experiment" : "Filter datasets", text: $filter, prompt: Text("Search"))
                     .textFieldStyle(.roundedBorder)
                     .overlay(alignment: .trailing) {
                         if !filter.isEmpty {
@@ -914,10 +914,10 @@ private struct AxisEditor: View {
     var body: some View {
         DisclosureGroup(axis.id.capitalized) {
             VStack(alignment: .leading, spacing: 7) {
-                TextField("Axis label", text: $label)
+                TextField("Axis label", text: $label, prompt: Text("Temperature (K)"))
                 HStack {
-                    TextField("Minimum", text: $minimum)
-                    TextField("Maximum", text: $maximum)
+                    TextField("Minimum", text: $minimum, prompt: Text("0"))
+                    TextField("Maximum", text: $maximum, prompt: Text("100"))
                 }
                 Button("Apply") {
                     var values: [String: Any] = ["axis": axis.id, "label": label]

@@ -204,7 +204,7 @@ struct FigureTemplateControls: View {
         }
         .disabled(model.busy)
         .alert("Save Figure as Template…", isPresented: $saving) {
-            TextField("Template Name", text: $name)
+            TextField("Template Name", text: $name, prompt: Text("Figure 1"))
             Button("Cancel", role: .cancel) {}
             if exists {
                 Button("Replace Template", role: .destructive) { save(overwrite: true) }
@@ -302,18 +302,22 @@ struct FigureInputEditor: View {
         }
     }
 
+    private func field(_ values: Binding<[String: String]>, _ key: String) -> Binding<String> {
+        Binding(get: { values.wrappedValue[key] ?? "" }, set: { values.wrappedValue[key] = $0 })
+    }
+
     @ViewBuilder private func inputRow(_ input: WorkspaceItem) -> some View {
         let id = input.id
         let unit = input.detail ?? ""
         let suffix = input.required == false ? " " + NSLocalizedString("(optional)", comment: "") : ""
         let label = NSLocalizedString(input.name, comment: "") + (unit.isEmpty ? "" : " (\(unit))") + suffix
-        WaveChooser(label: label, waves: waves, choice: $assignments[id, default: ""])
+        WaveChooser(label: label, waves: waves, choice: field($assignments, id))
         if template.title != nil && assignments[id]?.isEmpty == false {
             DisclosureGroup("Input options") {
-                TextField("Rows", text: $rows[id, default: ""], prompt: Text("1:50"))
-                TextField("Unit", text: $units[id, default: ""], prompt: Text(unit.isEmpty ? "1" : unit))
+                TextField("Rows", text: field($rows, id), prompt: Text("1:50"))
+                TextField("Unit", text: field($units, id), prompt: Text(unit.isEmpty ? "1" : unit))
                 if id.hasPrefix("scan_") && template.id != "xrd_map" {
-                    TextField("Legend", text: $legends[id, default: ""], prompt: Text("Series A"))
+                    TextField("Legend", text: field($legends, id), prompt: Text("Series A"))
                 }
             }
         }

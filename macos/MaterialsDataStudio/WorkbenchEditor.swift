@@ -137,7 +137,7 @@ struct WorkbenchEditor: View {
                     if workbench.parameters.isEmpty { Text("None").tag("") }
                     ForEach(workbench.parameters, id: \.self) { Text($0).tag($0) }
                 }
-                TextField("Metadata Field", text: $condition)
+                TextField("Metadata Field", text: $condition, prompt: Text("temperature"))
                 Button("Create Comparison Graph") {
                     if !model.workspace.hasGraph || model.mayReplace() {
                         model.run("workbench_compare", ["parameter": parameter, "condition": condition])
@@ -203,13 +203,13 @@ struct WorkbenchEditor: View {
                 .frame(minWidth: 150, idealWidth: 190, maxWidth: 250)
                 if let index = samples.firstIndex(where: { $0.id == selectedSample }) {
                     Form {
-                        TextField("Sample ID", text: $samples[index].value.id)
-                        TextField("Formula", text: $samples[index].value.formula)
-                        TextField("Mass (mg)", text: $samples[index].value.mass_mg)
-                        TextField("Width (mm)", text: $samples[index].value.width_mm)
-                        TextField("Thickness (mm)", text: $samples[index].value.thickness_mm)
-                        TextField("Contact Length (mm)", text: $samples[index].value.contact_length_mm)
-                        TextField("Notes", text: $samples[index].value.notes)
+                        TextField("Sample ID", text: $samples[index].value.id, prompt: Text("A1"))
+                        TextField("Formula", text: $samples[index].value.formula, prompt: Text("Enter value"))
+                        TextField("Mass (mg)", text: $samples[index].value.mass_mg, prompt: Text("10"))
+                        TextField("Width (mm)", text: $samples[index].value.width_mm, prompt: Text("Enter value"))
+                        TextField("Thickness (mm)", text: $samples[index].value.thickness_mm, prompt: Text("Enter value"))
+                        TextField("Contact Length (mm)", text: $samples[index].value.contact_length_mm, prompt: Text("Enter value"))
+                        TextField("Notes", text: $samples[index].value.notes, prompt: Text("Enter value"))
                         LabeledContent("Conditions JSON") {
                             TextEditor(text: $samples[index].value.conditions)
                                 .font(.system(.body, design: .monospaced))

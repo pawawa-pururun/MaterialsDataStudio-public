@@ -49,7 +49,7 @@ struct FormattingInspector: View {
                         }
                     }
                 }
-                TextField("Filter settings", text: $search)
+                TextField("Filter settings", text: $search, prompt: Text("Search"))
                 HStack {
                     Button("Revert") { changes.removeAll() }
                     Spacer()
@@ -106,7 +106,7 @@ private struct FormattingControl: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).foregroundStyle(.secondary)
                 HStack {
-                    TextField(title, text: $value, axis: .vertical).lineLimit(1...5).labelsHidden()
+                    TextField(title, text: $value, prompt: Text("Enter value"), axis: .vertical).lineLimit(1...5).labelsHidden()
                     if field.kind == "color" {
                         ColorPicker(title, selection: color, supportsOpacity: true).labelsHidden()
                         if field.id == "marker_fill" { Button("No fill") { value = "none" } }

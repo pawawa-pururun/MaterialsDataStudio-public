@@ -76,7 +76,7 @@ struct CifStructureEditor: View {
     private func unitCell(_ structure: CifStructure) -> some View {
         Form {
             Section("Symmetry") {
-                TextField("Space Group (H-M)", text: $group)
+                TextField("Space Group (H-M)", text: $group, prompt: Text("P 1"))
                     .onSubmit { submit("review") }
                 LabeledContent("International Number", value: String(structure.symmetry.number))
                 LabeledContent("Crystal System", value: structure.symmetry.crystal_system.capitalized)
@@ -86,7 +86,7 @@ struct CifStructureEditor: View {
                 ForEach(["a", "b", "c", "alpha", "beta", "gamma"], id: \.self) { key in
                     TextField(LocalizedStringKey("\(key) (\(key.count == 1 ? "Å" : "°"))"), value: Binding(
                         get: { cell[key] ?? 0 }, set: { value in cell[key] = value; changed = key }
-                    ), format: .number.precision(.fractionLength(0...8)))
+                    ), format: .number.precision(.fractionLength(0...8)), prompt: Text("0"))
                     .disabled(!structure.editable.contains(key))
                 }
             }
@@ -108,8 +108,8 @@ struct CifStructureEditor: View {
                     }
                     ForEach($sites) { $site in
                         GridRow {
-                            TextField("Label", text: $site.label).labelsHidden().frame(width: 90)
-                            TextField("Species", text: $site.species).labelsHidden().frame(width: 62)
+                            TextField("Label", text: $site.label, prompt: Text("A1")).labelsHidden().frame(width: 90)
+                            TextField("Species", text: $site.species, prompt: Text("Si")).labelsHidden().frame(width: 62)
                             siteField("x", value: $site.x)
                             siteField("y", value: $site.y)
                             siteField("z", value: $site.z)
@@ -140,7 +140,7 @@ struct CifStructureEditor: View {
     }
 
     private func siteField(_ label: LocalizedStringKey, value: Binding<String>) -> some View {
-        TextField(label, text: value).labelsHidden().monospacedDigit().frame(width: 66)
+        TextField(label, text: value, prompt: Text("Enter value")).labelsHidden().monospacedDigit().frame(width: 66)
     }
 
     private func simulation(_ structure: CifStructure) -> some View {
@@ -148,16 +148,16 @@ struct CifStructureEditor: View {
             Picker("Radiation", selection: $settings.radiation) {
                 ForEach(structure.presets.keys.sorted(), id: \.self) { Text($0).tag($0) }
             }
-            TextField("Wavelength (Å)", value: $settings.wavelength, format: .number)
-            TextField("Minimum 2θ (°)", value: $settings.minimum, format: .number)
-            TextField("Maximum 2θ (°)", value: $settings.maximum, format: .number)
+            TextField("Wavelength (Å)", value: $settings.wavelength, format: .number, prompt: Text("1.5406"))
+            TextField("Minimum 2θ (°)", value: $settings.minimum, format: .number, prompt: Text("10"))
+            TextField("Maximum 2θ (°)", value: $settings.maximum, format: .number, prompt: Text("90"))
             Toggle("Gaussian broadened profile", isOn: $broadened)
             if broadened {
-                TextField("FWHM (°)", value: $width, format: .number)
-                TextField("Profile Step (°)", value: $settings.step, format: .number)
+                TextField("FWHM (°)", value: $width, format: .number, prompt: Text("0.15"))
+                TextField("Profile Step (°)", value: $settings.step, format: .number, prompt: Text("0.01"))
             }
-            TextField("Relative Scale", value: $settings.scale, format: .number)
-            TextField("Vertical Offset", value: $settings.offset, format: .number)
+            TextField("Relative Scale", value: $settings.scale, format: .number, prompt: Text("1"))
+            TextField("Vertical Offset", value: $settings.offset, format: .number, prompt: Text("0"))
         }
         .formStyle(.grouped)
         .onChange(of: settings.radiation) { _, value in

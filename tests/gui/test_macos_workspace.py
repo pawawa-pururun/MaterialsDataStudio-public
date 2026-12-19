@@ -933,3 +933,69 @@ def test_native_standard_template_from_fresh_workspace(tmp_path, monkeypatch):
     np.testing.assert_allclose(doc.render_source().wave(trace.y_wave).data, [10, 0, 10])
     workspace.dispatch({"command": "undo"})
     assert not doc.current.graphs
+
+
+def test_mac_figure_workflow(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "graph"})
+    path = tmp_path / "series.csv"
+    path.write_text("angle,a,b,c\n10,1,2,3\n20,2,3,4\n30,4,5,6\n40,5,6,7\n", encoding="utf8")
+    staged = workspace.dispatch({"command": "template_files", "paths": [str(path)]})
+    assert not staged["waves"]
+    slots = ["shift", "intensity", "intensity2", "intensity3"]
+    bindings = dict(zip(slots, [item["id"] for item in staged["fileColumns"]], strict=True))
+    result = workspace.dispatch({"command": "graph_template_standard", "name": "raman",
+                                 "bindings": bindings, "rows": dict.fromkeys(slots, "2:4"),
+                                 "units": {"shift": "cm⁻¹"}})
+    name = result["selected"]
+    assert len(result["traces"]) == 3
+    assert result["geometry"]["name"] == name
+    assert result["undoName"] == "Create Graph from Template"
+    colored = workspace.dispatch({"command": "recolor", "graph": name, "palette": "nature_muted"})
+    assert colored["undoName"] == "Apply Palette"
+    assert len({trace["color"] for trace in colored["traces"]}) == 3
+    geometry = result["geometry"]
+    workspace.dispatch({"command": "graph_zoom", "graph": name,
+                        "bounds": {geometry["x"]: [25, 35], geometry["y"]: [1, 5]}})
+    assert workspace.dispatch({"command": "undo"})["redoName"] == "Zoom Axes"
+    output = tmp_path / "panels.svg"
+    export = {"command": "export", "path": str(output), "options": {"panels": [name] * 4, "columns": 2}}
+    workspace.dispatch(export)
+    assert "<svg" in output.read_text(encoding="utf8")
+    marker = tmp_path / "stop"
+    marker.touch()
+    output.write_bytes(b"previous")
+    with pytest.raises(InterruptedError):
+        workspace.dispatch({**export, "cancelFile": str(marker)})
+    assert output.read_bytes() == b"previous"
+    table = workspace.dispatch({"command": "table", "wave": True, "value": result["traces"][0]["wave"]})["table"]
+    assert table["total"] == 3
+    masked = workspace.dispatch({"command": "mask", "column": 0, "start": 0, "end": 1})
+    assert "NaN 2" in masked["table"]["stats"][0]
+    assert "NaN 0" in workspace.dispatch({"command": "undo"})["table"]["stats"][0]
+
+
+def test_mac_scan_map_and_transfer_annotation(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "graph"})
+    path = tmp_path / "grid.csv"
+    path.write_text("angle,a,b,t\n10,1,2,100\n20,2,3,200\n30,4,5,300\n", encoding="utf8")
+    staged = workspace.dispatch({"command": "template_files", "paths": [str(path)]})
+    keys = ["angle", "scan_1", "scan_2", "condition"]
+    bindings = dict(zip(keys, [item["id"] for item in staged["fileColumns"]], strict=True))
+    result = workspace.dispatch({"command": "graph_template_standard", "name": "xrd_map",
+                                 "bindings": bindings, "mapScans": True, "rows": {"condition": "1:2"},
+                                 "units": {"condition": "K"}})
+    assert result["preview"]
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    transferred = workspace.dispatch({"command": "transfer", "note": "Fit result"})
+    assert workspace.editor is not None
+    graph = workspace.editor.document.graph(transferred["selected"])
+    assert graph.annotations[-1].raw == "Fit result"
+    assert any(target["id"] == graph.annotations[-1].name for target in transferred["geometry"]["targets"])
+    moved = workspace.dispatch({"command": "move_annotation", "target": graph.annotations[-1].name,
+                                "graph": graph.name, "dx": 0.1, "dy": -0.1})
+    assert moved["undoName"] == "Move Annotation"
