@@ -111,3 +111,102 @@ def test_optional_series_roles(kind: TemplateKind):
     else:
         assert graph.traces[1].color_igor == (0xC8C8, 0x5555, 0x3D3D)
         assert [t.line_style for t in graph.traces] == [0, 0, 3, 0]
+
+
+def test_native_multiple_cifs_and_xrd_stack_cifs(tmp_path):
+    from materials_data_studio.core.packaging_smoke import _SMOKE_CIF
+
+    main_cif = tmp_path / "main_phase.cif"
+    secondary_cif = tmp_path / "impurity_phase.cif"
+    main_cif.write_text(_SMOKE_CIF, encoding="utf-8")
+    secondary_cif.write_text(_SMOKE_CIF, encoding="utf-8")
+    doc = empty_document()
+    doc.current = put_waves(doc, [make_wave("angles", [10, 40, 80]), make_wave("counts", [5, 6, 7])])
+    for kind in ("xrd_parent", "xrd_stack"):
+        _, state = build(
+            doc,
+            {
+                "name": kind,
+                "cifs": [str(main_cif), str(secondary_cif)],
+                "wavelength": "1.5406 Å",
+                "normalize": True,
+                "bindings": {"angle": "angles", "scan_1": "counts"},
+            },
+        )
+        ref_names = [g.name for g in state.graphs if g.name.startswith("reference_")]
+        assert ref_names == ["reference_1", "reference_2"]
+
+
+def test_native_duplicate_wave_names_and_normalize_across_units():
+    from dataclasses import replace
+
+    doc = empty_document()
+    w1_x = replace(make_wave("root:ScanA:two_theta", [10, 20, 30]), data_units="deg.")
+    w1_y = replace(make_wave("root:ScanA:intensity", [10, 50, 20]), data_units="counts")
+    w2_x = replace(make_wave("root:ScanB:two_theta", [10, 20, 30]), data_units="deg")
+    w2_y = replace(make_wave("root:ScanB:intensity", [2, 8, 4]), data_units="cps")
+    doc.current = put_waves(doc, [w1_x, w1_y, w2_x, w2_y])
+    name, state = build(
+        doc,
+        {
+            "name": "xrd_stack",
+            "normalize": True,
+            "bindings": {
+                "angle": "root:ScanA:two_theta",
+                "scan_1": "root:ScanA:intensity",
+                "angle_2": "root:ScanB:two_theta",
+                "scan_2": "root:ScanB:intensity",
+            },
+        },
+    )
+    assert any(g.name == name for g in state.graphs)
+
+
+def test_mr_full_loop_and_hall_field_jitter_and_kelvin_unit():
+    from dataclasses import replace
+
+    doc = empty_document()
+    h_loop = np.concatenate([np.linspace(-5, 5, 21), np.linspace(5, -5, 21)])
+    r_loop = 10.0 + 0.1 * h_loop**2
+    doc.current = put_waves(
+        doc,
+        [
+            replace(make_wave("h_loop", h_loop), data_units="T"),
+            replace(make_wave("r_loop", r_loop), data_units="Ω"),
+            replace(make_wave("hp", [0.0, 1.0001, 2.0002, 3.0]), data_units="T"),
+            replace(make_wave("rp", [0.0, 1.0, 2.0, 3.0]), data_units="Ω"),
+            replace(make_wave("hn", [0.0, -0.9999, -2.0001, -3.0]), data_units="T"),
+            replace(make_wave("rn", [0.0, -1.0, -2.0, -3.0]), data_units="Ω"),
+            replace(make_wave("t_kelvin", [2.0, 4.0, 6.0]), data_units="Kelvin"),
+            replace(make_wave("cp_uj", [10.0, 20.0, 30.0]), data_units="uJ/K"),
+        ],
+    )
+    mr_name, mr_state = build(doc, {"name": "mr", "bindings": {"field": "h_loop", "resistance": "r_loop"}})
+    assert any(g.name == mr_name for g in mr_state.graphs)
+    hall_name, hall_state = build(
+        doc, {"name": "hall", "bindings": {"field": "hp", "raw": "rp", "opposite": "hn", "other": "rn"}}
+    )
+    assert any(g.name == hall_name for g in hall_state.graphs)
+    cp_name, cp_state = build(
+        doc, {"name": "ppms_cp", "mass": "10", "molar": "50", "bindings": {"temperature": "t_kelvin", "capacity": "cp_uj"}}
+    )
+    assert any(g.name == cp_name for g in cp_state.graphs)
+
+
+@pytest.mark.parametrize("fields", [[0, 0, 0.002, 1], [-0.001, 0.001, 0.002, 1]])
+def test_mr_uses_only_closest_zero_readings(fields):
+    doc = empty_document()
+    doc.current = put_waves(doc, [make_wave("h", fields), make_wave("r", [9, 11, 12, 15])])
+    name, doc.current = build(doc, {"name": "mr", "bindings": {"field": "h", "resistance": "r"}})
+    wave = doc.render_source().wave(doc.graph(name).traces[0].y_wave)
+    assert wave is not None
+    np.testing.assert_allclose(wave.data, [-10, 10, 20, 50])
+
+
+def test_transport_rejects_excessive_field_offsets():
+    doc = empty_document()
+    doc.current = put_waves(doc, [make_wave("h", [0.01, 1]), make_wave("r", [10, 11]), make_wave("hn", [0, -1])])
+    with pytest.raises(ValueError, match=r"R[(]0[)]"):
+        build(doc, {"name": "mr", "bindings": {"field": "h", "resistance": "r"}})
+    with pytest.raises(ValueError, match="row by row"):
+        build(doc, {"name": "hall", "bindings": {"field": "h", "raw": "r", "opposite": "hn", "other": "r"}})

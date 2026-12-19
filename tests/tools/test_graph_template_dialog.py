@@ -224,8 +224,30 @@ def test_saved_cif_template_prompts_for_new_measurement(qtbot, tmp_path, monkeyp
     dialog.preset.setCurrentIndex(1)
     assert dialog.normalize.isChecked()
     assert dialog.phase_rows[0].expect_cif
-    assert not dialog.phase_rows[0].wavelength.text()
+    assert dialog.phase_rows[0].wavelength.text() == "1.54"
     assert dialog.phase_rows[0].cif is None
     dialog.load_files([tmp_path / "new.cif"])
     assert len(dialog.phase_rows) == 1
     assert dialog.phase_rows[0].cif == tmp_path / "new.cif"
+    assert dialog.phase_rows[0].label.text() == "new"
+
+
+def test_saved_mass_and_legacy_defaults(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("Heat", True))
+    dialog = GraphTemplateDialog(empty_document(), None)
+    qtbot.addWidget(dialog)
+    dialog.kind.setCurrentIndex(dialog.kind.findData("ppms_cp"))
+    dialog.mass.setText("10")
+    dialog.molar.setText("50")
+    dialog.save_preset()
+    dialog.mass.clear()
+    dialog.molar.clear()
+    dialog.load_preset(1)
+    assert (dialog.mass.text(), dialog.molar.text()) == ("10", "50")
+    for key in ("mass", "molar", "phase_labels", "phase_wavelengths"):
+        dialog.saved["Heat"].pop(key)
+    dialog.load_preset(1)
+    assert not dialog.mass.text() and not dialog.molar.text()

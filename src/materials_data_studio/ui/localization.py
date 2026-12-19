@@ -600,7 +600,7 @@ JA.update({
     "Component": "成分",
     "Check the listed quantities and units before plotting.": "入力する物理量と単位を確認してください。",
     "Supply background-corrected susceptibility. The optional fit must already be in inverse units.": "背景補正済みの磁化率を指定します。フィット曲線は逆磁化率の値を使います。",
-    "Select a single sweep with exactly one positive resistance at zero field.": "磁場ゼロの測定点が1つで、その抵抗が正の掃引を指定します。",
+    "MR averages positive readings at zero field. If absent, the closest readings within 0.5% of peak field are used.": "ゼロ磁場での抵抗（正値）を平均します。ゼロがない場合は最大絶対磁場の0.5%以内でゼロに最も近い点を使います。",
     "Pair H and −H values row by row. Use the same units for each pair.": "各行でHと−Hを対応させ、対になる列の単位をそろえます。",
     "Enter Im Z with its original sign. The vertical axis displays −Im Z.": "Im Zを符号を変えずに入力します。縦軸には−Im Zを表示します。",
     "Enter T in K and resistivity in Ω cm. The logarithm uses 1 Ω cm as reference.": "温度はK、抵抗率はΩ cmで指定します。対数の基準は1 Ω cmです。",

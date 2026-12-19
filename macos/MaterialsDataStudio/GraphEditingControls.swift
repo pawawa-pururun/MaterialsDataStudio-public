@@ -230,31 +230,67 @@ private struct FigureInputEditor: View {
     @ObservedObject var model: WorkspaceModel
     let template: FigureTemplate
     @Environment(\.dismiss) private var dismiss
-    @State private var cif: URL?
+    @State private var cifs: [URL] = []
     @State private var wavelength = ""
+    @State private var normalize = false
     @State private var mass = ""
     @State private var molar = ""
     @State private var palette = "journal_classic"
     @State private var assignments: [String: String] = [:]
     @State private var error: String?
     private var waves: [WorkspaceItem] { model.workspace.waves ?? [] }
+    private var maxCifs: Int { template.id == "xrd_rietveld" ? 6 : 5 }
+    private var supportsCifs: Bool {
+        template.title != nil && ["xrd_stack", "xrd_parent", "xrd_rietveld"].contains(template.id)
+    }
     private var inputs: [WorkspaceItem] {
-        template.inputs.filter { cif == nil || !$0.id.hasPrefix("phase_") }
+        template.inputs.filter { cifs.isEmpty || !$0.id.hasPrefix("phase_") }
     }
 
     @ViewBuilder private var reference: some View {
-        if template.title != nil && ["xrd_parent", "xrd_rietveld"].contains(template.id) {
-            if let file = cif {
-                Text(file.lastPathComponent)
-                TextField("Wavelength (Å)", text: $wavelength)
-                Button("Use peak columns") { cif = nil }
-            } else {
-                Button("Select reference CIF…") {
-                    let panel = NSOpenPanel()
-                    panel.allowedContentTypes = [UTType(filenameExtension: "cif") ?? .data]
-                    if panel.runModal() == .OK { cif = panel.url }
+        if supportsCifs {
+            ForEach(Array(cifs.enumerated()), id: \.offset) { index, file in
+                HStack {
+                    Text(file.lastPathComponent)
+                    Spacer()
+                    Button(role: .destructive) {
+                        cifs.remove(at: index)
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .accessibilityLabel(Text("Remove reference CIF"))
+                    .buttonStyle(.borderless)
                 }
             }
+            if !cifs.isEmpty {
+                TextField("Wavelength (Å)", text: $wavelength)
+            }
+            HStack {
+                if cifs.count < maxCifs {
+                    Button(cifs.isEmpty ? NSLocalizedString("Select reference CIF…", comment: "") : NSLocalizedString("Add reference CIF…", comment: "")) {
+                        let panel = NSOpenPanel()
+                        panel.allowsMultipleSelection = true
+                        panel.allowedContentTypes = [UTType(filenameExtension: "cif") ?? .data]
+                        if panel.runModal() == .OK {
+                            let remaining = maxCifs - cifs.count
+                            let additions = panel.urls.filter { !cifs.contains($0) }
+                            guard additions.count <= remaining else {
+                                error = String(format: NSLocalizedString("Select at most %d more CIF files.", comment: ""), remaining)
+                                return
+                            }
+                            cifs.append(contentsOf: additions)
+                        }
+                    }
+                }
+                if !cifs.isEmpty && ["xrd_parent", "xrd_rietveld"].contains(template.id) {
+                    Button("Use peak columns") { cifs.removeAll() }
+                }
+            }
+        }
+        if template.title != nil && ["xrd_stack", "xrd_parent"].contains(template.id) {
+            Toggle("Normalize each scan to 100", isOn: $normalize)
+        } else if template.title != nil && template.id == "xrd_map" {
+            Toggle("Normalize to global maximum", isOn: $normalize)
         }
     }
 
@@ -301,7 +337,8 @@ private struct FigureInputEditor: View {
                 Button("Create Graph") {
                     let command = template.title == nil ? "graph_template_apply" : "graph_template_standard"
                     let values: [String: Any] = ["name": template.id, "bindings": assignments, "mass": mass, "palette": palette,
-                                                 "molar": molar, "cif": cif?.path ?? "", "wavelength": wavelength]
+                                                 "molar": molar, "cif": cifs.first?.path ?? "", "cifs": cifs.map(\.path),
+                                                 "wavelength": wavelength, "normalize": normalize]
                     model.run(command, values) { ok in
                         if ok { dismiss() }
                         else { error = model.error; model.error = nil }
@@ -310,7 +347,7 @@ private struct FigureInputEditor: View {
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
                 .disabled(model.busy || (template.mass == true && (mass.isEmpty || molar.isEmpty))
-                          || (cif != nil && wavelength.isEmpty) || inputs.contains { $0.required != false && assignments[$0.id, default: ""].isEmpty })
+                          || (!cifs.isEmpty && wavelength.isEmpty) || inputs.contains { $0.required != false && assignments[$0.id, default: ""].isEmpty })
             }.padding(16)
         }
         .frame(width: 540, height: 420)

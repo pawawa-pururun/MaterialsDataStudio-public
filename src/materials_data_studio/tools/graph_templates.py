@@ -166,11 +166,17 @@ def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_
         y, ylabel = "inverse", "1/(χ − χ₀)"
         extras = ["fit"]
     elif kind == "mr":
-        derive(data, Magnetoresistance(op="magnetoresistance", name="mr", field=x, wave=y))
+        field_values = data.numeric(x)
+        tol = float(np.max(np.abs(field_values), initial=0.0)) * 5e-3
+        nearest = float(np.min(np.abs(field_values), initial=tol))
+        derive(data, Magnetoresistance(op="magnetoresistance", name="mr", field=x, wave=y,
+                                      zero_tolerance=nearest, average_zero=True))
         y, ylabel = "mr", "MR"
     elif kind == "hall":
+        field_values = data.numeric(x)
+        tol = float(np.max(np.abs(field_values), initial=0.0)) * 5e-3
         derive(data, Antisymmetrize(op="hall_antisymmetrize", name="hall", field=x, wave=y,
-                                    opposite_field="opposite", other="other", tolerance=0))
+                                    opposite_field="opposite", other="other", tolerance=tol))
         y, ylabel = "hall", "Rxy"
     elif kind.startswith("tauc"):
         data.require_unit(x, {"eV"}, "eV")
@@ -347,6 +353,19 @@ def template_slots(
             scans += (Slot(f"phase_{i}_intensity", f"Phase {i} relative intensity", "relative",
                            (f"phase_{i}_intensity", f"relative_intensity_{i}", "relative_intensity")),)
     return scans
+
+
+def parse_wavelength(raw: object) -> float:
+    text = str(raw or "").strip()
+    if text.endswith(("Å", "A")):
+        text = text[:-1].strip()
+    try:
+        value = float(text)
+    except ValueError as error:
+        raise ValueError("Enter the measured X-ray wavelength in Å.") from error
+    if not (np.isfinite(value) and value > 0):
+        raise ValueError("Enter the measured X-ray wavelength in Å.")
+    return value
 
 
 def clean_label(text: str) -> str:
