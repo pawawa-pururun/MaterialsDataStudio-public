@@ -6,6 +6,8 @@
 
 [テンプレートの使い方](../graph_viewer_manual.md#標準テンプレート) · [作図スクリプト](render.py)
 
+既定の **Journal Classic** を使用しています。XRD条件マップは強度をViridisで表示します。
+
 ## 汎用
 
 | 作図例 | 入力と見どころ |
@@ -46,7 +48,7 @@
 | [![PPMS · ρ–T](rho_t.png)](rho_t.png) | **PPMS · ρ–T**<br>温度と抵抗率を使い、2系列の交差を比較。 |
 | [![Magnetoresistance](mr.png)](mr.png) | **Magnetoresistance**<br>ゼロ磁場の抵抗を基準に磁気抵抗を表示。 |
 | [![Hall · ±H](hall.png)](hall.png) | **Hall · ±H**<br>正負の磁場に対応する2系列から反対称成分を抽出。 |
-| [![Arrhenius](arrhenius.png)](arrhenius.png) | **Arrhenius**<br>抵抗率の自然対数を温度の逆数に対して表示。 |
+| [![Arrhenius](arrhenius.png)](arrhenius.png) | **Arrhenius**<br>抵抗率の自然対数を1000/Tに対して表示。 |
 | [![3D Mott VRH](vrh.png)](vrh.png) | **3D Mott VRH**<br>同じ対数表示で温度の−1/4乗を横軸に使用。 |
 | [![Carrier density](carrier.png)](carrier.png) | **Carrier density**<br>キャリア密度が数桁変化する例。縦軸は対数。 |
 | [![Carrier mobility](mobility.png)](mobility.png) | **Carrier mobility**<br>温度上昇に伴う移動度の低下。 |

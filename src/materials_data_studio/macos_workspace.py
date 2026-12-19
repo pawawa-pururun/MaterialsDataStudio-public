@@ -75,7 +75,7 @@ from materials_data_studio.plotting.appearance import (
     set_active_plot_appearance,
 )
 from materials_data_studio.plotting.matplotlib_backend import export_figure
-from materials_data_studio.plotting.palettes import PALETTE_STOPS, apply_palette
+from materials_data_studio.plotting.palettes import FIGURE_PALETTES, PALETTE_STOPS, apply_palette
 from materials_data_studio.plotting.plot_spec import PlotSpec
 from materials_data_studio.tools.command_engine import CommandEngine, execute_document_command
 from materials_data_studio.tools.command_services import DocumentServices
@@ -466,7 +466,7 @@ class Workspace:
                 for dataset in datasets:
                     dataset.visible = request["visible"] is True
             elif action == "palette":
-                apply_palette(datasets, PALETTE_STOPS[request["name"]])
+                apply_palette(datasets, request["name"])
                 active = window.active_analysis()
                 if isinstance(active, Transport):
                     for item in datasets:
@@ -1252,6 +1252,7 @@ class Workspace:
                 formatting=list(NativeProperties(editor, self.selection).snapshot()) if graph else [],
                 graphFitSummary=self.graph_fit_summary, graphTemplates=self.graph_template_list(),
                 standardTemplates=catalogue(),
+                figurePalettes=[dict(id=key, name=p.label) for key, p in FIGURE_PALETTES.items()],
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
                 series=[trace.name for trace in graph.traces] if graph else [],

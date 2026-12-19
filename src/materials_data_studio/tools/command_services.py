@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 
+from materials_data_studio.plotting.palettes import CLASSIC
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_waves import make_wave, put_waves, validate_references
 from materials_data_studio.tools.pxp_model import PxpAxis, PxpGraph, PxpTrace, PxpWave
@@ -60,9 +61,9 @@ def append_trace_model(graph: PxpGraph, y: str, x: str | None = None,
     while name in {t.name for t in graph.traces}:
         index += 1
         name = f"{base}#{index - 1}"
-    palette = ((0, 0, 0), (10000, 25000, 50000), (50000, 10000, 10000), (10000, 40000, 25000))
+    color = CLASSIC.series[len(graph.traces) % len(CLASSIC.series)]
     trace = PxpTrace(name, y, x, axis, mode=0, line_width=1.2,
-                     color_igor=palette[len(graph.traces) % len(palette)], x_axis=x_axis)
+                     color_igor=tuple(v * 257 for v in bytes.fromhex(color[1:])), x_axis=x_axis)
     if axis == x_axis or axis in {"bottom", "top"} or x_axis in {"left", "right"}:
         raise ValueError("X and Y axes must have distinct, compatible names")
     axes = graph.axes if any(a.name == axis for a in graph.axes) else (*graph.axes, PxpAxis(axis, side=side))

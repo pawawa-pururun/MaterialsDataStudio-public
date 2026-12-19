@@ -105,7 +105,7 @@ def test_xrd_parent_cif_preserves_scan_data_and_aligned_plot(tmp_path: Path, bas
                 "peak_heights": column("parent_A_simulation", 1, "relative"),
             },
             "plot": {
-                "kind": "xrd_stack",
+                "kind": "xrd_stack", "palette": "thermal_blue_red",
                 "angle_limits_deg": [10, 80],
                 "normalization": "peak100",
                 "offsets": [0, 120, 240],
@@ -148,6 +148,7 @@ def test_xrd_parent_cif_preserves_scan_data_and_aligned_plot(tmp_path: Path, bas
     observed = document.graph("observed")
     assert [t.offset[1] for t in observed.traces] == [0, 120, 240]
     assert len({t.color_igor for t in observed.traces}) == 3
+    assert observed.traces[0].color_igor == (0x1D1D, 0x3535, 0x5757)
     np.testing.assert_array_equal(
         wave(document, "root:counts0"),
         np.loadtxt(tmp_path / "input.csv", delimiter=",", skiprows=1)[:, 1],
@@ -402,6 +403,19 @@ def xy_recipe(csv: str = "measurements.csv") -> dict:
             ],
         },
     }
+
+
+def test_xy_palette_respects_explicit_colors(tmp_path: Path) -> None:
+    (tmp_path / "measurements.csv").write_text("t,cp\n10,0.3\n20,0.5\n", encoding="utf-8")
+    recipe = xy_recipe()
+    recipe["plot"]["palette"] = "nature_muted"
+    recipe["plot"]["panels"][0]["traces"].append(
+        {"name": "overlay", "x": "x", "y": "y", "color": "#123456"}
+    )
+    name, doc = service.build_figure(Workspace(tmp_path), FigureRecipe.model_validate(recipe))
+    first, second = doc.graph(name).traces
+    assert first.color_igor == (0x2626, 0x4646, 0x5353)
+    assert second.color_igor == (0x1212, 0x3434, 0x5656)
 
 
 def test_xrd_long_table_preserves_nonuniform_coordinates(tmp_path: Path) -> None:

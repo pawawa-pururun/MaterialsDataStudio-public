@@ -12,7 +12,7 @@ from typing import Literal
 import numpy as np
 
 from materials_data_studio.graph_mcp.data import Data, derive
-from materials_data_studio.graph_mcp.graphs import BLUE, GREEN, PURPLE, SLATE, VERMILION, padded
+from materials_data_studio.graph_mcp.graphs import padded
 from materials_data_studio.graph_mcp.inputs import (
     MAX_INPUT_BYTES,
     Array,
@@ -51,6 +51,7 @@ from materials_data_studio.graph_mcp.schema import (
 )
 from materials_data_studio.graph_mcp.service import build_document
 from materials_data_studio.plotting.igor_names import unique_igor_name
+from materials_data_studio.plotting.palettes import FIGURE_PALETTES, PaletteId
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_waves import put_waves, validate_references
 from materials_data_studio.tools.pxp_model import PxpAxis, PxpWave
@@ -138,7 +139,8 @@ def _impedance_bounds(values: Array) -> tuple[float, float]:
     return (0. if lo >= 0 else low, 0. if hi <= 0 and lo < 0 else high)
 
 
-def standard_plot(kind: TemplateKind, data: Data) -> XYPlot:
+def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_classic") -> XYPlot:
+    colors = FIGURE_PALETTES[palette]
     slots = STANDARD[kind][1]
     x, y = slots[0].key, slots[1].key
     xlabel, ylabel = slots[0].label, slots[1].label
@@ -154,7 +156,10 @@ def standard_plot(kind: TemplateKind, data: Data) -> XYPlot:
         derive(data, Power(op="power", name="inverse_t", wave=x, exponent=exponent, unit="K⁻¹" if exponent == -1 else "K^(−1/4)"))
         derive(data, Log(op="ln", name="log_rho", wave=y, reference=1))
         x, y = "inverse_t", "log_rho"
-        xlabel, ylabel = ("1/T" if exponent == -1 else "T^(−1/4)"), "ln[ρ/(1 Ω cm)]"
+        if kind == "arrhenius":
+            derive(data, Scale(op="scale", name="scaled_inverse_t", wave=x, factor=1000, unit="K⁻¹"))
+            x = "scaled_inverse_t"
+        xlabel, ylabel = ("1000/T" if exponent == -1 else "T^(−1/4)"), "ln[ρ/(1 Ω cm)]"
     elif kind == "inverse_chi":
         data.require_unit(y, {"emu/(Oemol)"}, "emu/(Oe mol)")
         derive(data, Power(op="power", name="inverse", wave=y, exponent=-1, unit="Oe mol/emu"))
@@ -200,26 +205,29 @@ def standard_plot(kind: TemplateKind, data: Data) -> XYPlot:
     labels = {slot.key: slot.label for slot in slots}
     labels.update(inverse="Inverse susceptibility", intensity="Observed" if kind == "xps" else "Intensity 1")
     traces = []
-    # Hue identifies the series. Reserve broken strokes for reference guides.
-    pair = {
-        "bands": (BLUE, PURPLE), "raman": (BLUE, GREEN), "cp_t": (GREEN, PURPLE),
-    }.get(kind, (BLUE, VERMILION))
+    branches = kind in {"bands", "phonon"}
     for i, key in enumerate(keys):
-        trace = Trace(name=key, x=x, y=key, color=pair[i % 2])
-        if len(keys) > 1:
+        trace = Trace(name=key, x=x, y=key)
+        if len(keys) > 1 and not branches:
             trace.label = labels[key]
-        if key in {"model", "fit"}:
-            trace.color = VERMILION
-            trace.line_width_pt = 1.5
-        elif key in {"background", "component"}:
-            trace.color = SLATE if key == "background" else GREEN
-            trace.line_width_pt = 1.0 if key == "background" else 1.25
+        if branches:
+            trace.color = colors.single
+            trace.line_width_pt = 1.1
+        elif key in {"model", "fit"}:
+            trace.color = colors.fit
+            trace.line_width_pt = 1.3
+        elif key == "background":
+            trace.color = colors.background
+            trace.dash = "dashed"
+            trace.line_width_pt = 0.95
+        elif key == "component":
+            trace.color = next(c for c in colors.series[1:] if c != colors.fit)
+            trace.line_width_pt = 1.0
         elif kind in {"nyquist", "xps", "inverse_chi"}:
-            trace.color = SLATE if kind == "xps" else BLUE
+            trace.color = colors.observed if len(keys) > 1 else colors.single
             trace.style = "points"
-        else:
-            if kind not in {"bands", "phonon", "raman"}:
-                trace.style = _curve_style(data.numeric(key).size)
+        elif kind != "raman":
+            trace.style = _curve_style(data.numeric(key).size)
         if kind == "raman" and i:
             trace.offset_y = float(np.max(data.numeric(y)) - np.min(data.numeric(key)) + 0.1 * np.ptp(data.numeric(y)))
         traces.append(trace)
@@ -257,22 +265,22 @@ def standard_plot(kind: TemplateKind, data: Data) -> XYPlot:
             detail = Panel(name="near_zero", x=Axis(label="H", limits=(-radius, radius)),
                            y=Axis(label="M", limits=padded((float(values.min()), float(values.max())))),
                            traces=traces, guides=guides)
-            return XYPlot(kind="xy", panels=[panel],
-                          insets=[Inset(host=panel.name, rect=(0.04, 0.53, 0.49, 0.97), panel=detail)])
+            return XYPlot(palette=palette, kind="xy", panels=[panel],
+                          insets=[Inset(host=panel.name, rect=(0.035, 0.55, 0.43, 0.965), panel=detail)])
     if kind == "bands":
         panel.y.limits = shared_bounds(y, "energy_dos", *(key for key in extras if key in data.waves))
         panel.plot_width_pt = 360
         dos = Panel(name="density", plot_width_pt=120, x=axis("DOS", "dos"), y=panel.y, guides=guides,
-                    traces=[Trace(name="dos", x="dos", y="energy_dos", color=GREEN)])
+                    traces=[Trace(name="dos", x="dos", y="energy_dos", color=colors.single, line_width_pt=1.1)])
         if data.numeric("dos").min() >= 0:
             dos.x.limits = 0., padded((0., float(data.numeric("dos").max())))[1]
-        return XYPlot(kind="xy", panels=[panel, dos], layout="horizontal", share_axis="y")
+        return XYPlot(palette=palette, kind="xy", panels=[panel, dos], layout="horizontal", share_axis="y")
     if kind == "xps":
         panel.x.limits = shared_bounds(x)
         residual = Panel(name="difference", plot_height_pt=86, guides=[Guide(axis="y", value=0)], x=panel.x, y=axis("Residual", "residual"),
-                         traces=[Trace(name="residual", x=x, y="residual", line_width_pt=1.25)])
-        return XYPlot(kind="xy", panels=[panel, residual], share_axis="x")
-    return XYPlot(kind="xy", panels=[panel])
+                         traces=[Trace(name="residual", x=x, y="residual", color=colors.residual, line_width_pt=1.05)])
+        return XYPlot(palette=palette, kind="xy", panels=[panel, residual], share_axis="x")
+    return XYPlot(palette=palette, kind="xy", panels=[panel])
 
 
 def template_slots(
@@ -439,6 +447,7 @@ class TemplateRequest:
     normalize: bool = False
     sample_mass_mg: float | None = None
     molar_mass_g_mol: float | None = None
+    palette: PaletteId = "journal_classic"
 
 
 @dataclass(frozen=True, slots=True)
@@ -488,9 +497,9 @@ def _scan_angle(request: TemplateRequest, angle: str, intensity: str) -> str:
 
 def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifReference]) -> FigurePlot:
     if request.kind in STANDARD:
-        return standard_plot(request.kind, data)
+        return standard_plot(request.kind, data, request.palette)
     if request.kind in {"xrd_stack", "xrd_parent"}:
-        return XrdStack(kind="xrd_stack", scans=[
+        return XrdStack(palette=request.palette, kind="xrd_stack", scans=[
             Scan(x=_scan_angle(request, f"angle_{i}", f"scan_{i}"), y=f"scan_{i}", label=label)
             for i, label in enumerate(request.scan_labels, 1)
         ], normalization="peak100" if request.normalize else "none", references=refs)
@@ -501,7 +510,7 @@ def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifRefere
                       condition_unit=data.unit("condition"),
                       normalization="global_max" if request.normalize else "none")
     if request.kind == "xrd_rietveld":
-        return XrdRietveld(kind="xrd_rietveld", residual_scale="adaptive", observed=XY(x="angle", y="observed"),
+        return XrdRietveld(palette=request.palette, kind="xrd_rietveld", residual_scale="adaptive", observed=XY(x="angle", y="observed"),
                           calculated=XY(x=_scan_angle(request, "calculated_angle", "calculated"),
                                         y="calculated"), phases=refs)
     if request.kind in SERIES_STYLES:
@@ -511,13 +520,13 @@ def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifRefere
             raise ValueError("Use the same unit for all Y series.")
         titles = {request.bindings[k].column.title for k in keys}
         ylabel = _axis_label(request, keys[0], "Y") if len(titles) == 1 else ("Y" if unit == "1" else f"Y ({unit})")
-        return XYPlot(kind="xy", panels=[
+        return XYPlot(palette=request.palette, kind="xy", panels=[
             Panel(name="comparison", x=Axis(label=_axis_label(request, "x", "X")), y=Axis(label=ylabel),
-                  traces=[Trace(name=key, label=label, x="x", y=key, style=SERIES_STYLES[request.kind])
+                  traces=[Trace(name=key, label=label if len(keys) > 1 else None, x="x", y=key, style=SERIES_STYLES[request.kind])
                           for key, label in zip(keys, request.scan_labels, strict=True)])
         ])
     if request.kind == "xy":
-        return XYPlot(kind="xy", panels=[
+        return XYPlot(palette=request.palette, kind="xy", panels=[
             Panel(name="xy_plot", x=Axis(label=_axis_label(request, "x", "X")),
                   y=Axis(label=_axis_label(request, "y", "Y")),
                   traces=[Trace(name="data", x="x", y="y", style=_curve_style(data.numeric("y").size),
@@ -548,7 +557,7 @@ def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifRefere
                         style=_curve_style(data.numeric("zfc").size)),
                   Trace(name="FC", x=t_fc, y="chi_fc", label=field_label("FC", h_fc),
                         style=_curve_style(data.numeric("fc").size))]
-        return XYPlot(kind="xy", panels=[Panel(name="susceptibility", x=Axis(label="Temperature (K)"),
+        return XYPlot(palette=request.palette, kind="xy", panels=[Panel(name="susceptibility", x=Axis(label="Temperature (K)"),
                                               y=Axis(label="χₘ (emu Oe⁻¹ mol⁻¹)"),
                                               traces=traces)])
     unit = "mJ/(mol K²)"
@@ -562,18 +571,19 @@ def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifRefere
                                 other="temperature", unit="J/(mol K²)"))
             derive(data, Scale(op="scale", name=f"{name}_display", wave=f"{name}_per_t",
                                factor=1000, unit=unit))
-    traces = [Trace(name="data", x="temperature_sq", y="cp_display", label="Observations",
-                    style="points", error_y=error, color=BLUE)]
+    colors = FIGURE_PALETTES[request.palette]
+    traces = [Trace(name="data", x="temperature_sq", y="cp_display", label="Observations" if "model" in data.waves else None,
+                    style="points", error_y=error, color=colors.observed if "model" in data.waves else colors.single)]
     if "model" in data.waves:
-        traces.insert(0, Trace(name="model", x="temperature_sq", y="model", label="Supplied model", color=VERMILION, line_width_pt=1.5))
-    return XYPlot(kind="xy", panels=[Panel(name="heat_capacity", x=Axis(label="T² (K²)"),
+        traces.insert(0, Trace(name="model", x="temperature_sq", y="model", label="Supplied model", color=colors.fit, line_width_pt=1.3))
+    return XYPlot(palette=request.palette, kind="xy", panels=[Panel(name="heat_capacity", x=Axis(label="T² (K²)"),
                                           y=Axis(label="Cₚ/T (mJ mol⁻¹ K⁻²)"), traces=traces)])
 
 
 # Keep markup out of input labels, column names and the MCP request schema.
 _SCIENTIFIC_LABELS = {
     "T^(−1/4) [K^(−1/4)]": r"\f02T\f00\S−1/4\M (K\S−1/4\M)",
-    "1/T (K⁻¹)": r"1/\f02T\f00 (K\S−1\M)",
+    "1000/T (K⁻¹)": r"1000/\f02T\f00 (K\S−1\M)",
     "ln[ρ/(1 Ω cm)]": r"ln[\f02ρ\f00/(1 Ω cm)]",
     "√(αhν) (eV^0.5 cm^−0.5)": r"√(\f02αhν\f00) (eV\S1/2\M cm\S−1/2\M)",
     "(αhν)² (eV² cm⁻²)": r"(\f02αhν\f00)\S2\M (eV\S2\M cm\S−2\M)",
@@ -584,7 +594,11 @@ _SCIENTIFIC_LABELS = {
 }
 
 
-def _scientific_axis(axis: PxpAxis) -> PxpAxis:
+def _scientific_axis(axis: PxpAxis, *, inset: bool, stacked: bool) -> PxpAxis:
+    if inset:
+        return replace(axis, label_raw=r"\f02" + axis.label_raw + r"\f00")
+    if stacked and axis.name == "left":
+        return replace(axis, label_raw=r"\Z12Intensity (arb. units)", style=replace(axis.style, no_label=1))
     label = axis.label_raw
     return replace(axis, label_raw=r"\Z12" + _SCIENTIFIC_LABELS.get(label, label)) if label else axis
 
@@ -593,6 +607,8 @@ def add_template(
     document: EditableGraphDocument, request: TemplateRequest, cancelled: Event,
 ) -> tuple[str, GraphState]:
     """Return one validated edit that preserves all existing graphs and waves."""
+    if request.palette not in FIGURE_PALETTES:
+        raise ValueError("Unknown figure palette.")
     projection = document.render_source()
     paths = {item.casefold() for item in (*projection.folders, *(wave.igor_path for wave in projection.waves))}
     i = 1
@@ -622,8 +638,9 @@ def add_template(
     names = {graph.name: unique_igor_name(graph.name, used, fallback="Graph") for graph in generated.current.graphs}
     graphs = tuple(
         replace(graph, name=names[graph.name], host=names[graph.host] if graph.host else "",
-                axes=tuple(_scientific_axis(axis) for axis in graph.axes)
-                if not graph.host and request.kind in {*STANDARD, "ppms_cp", "mpms_zfc_fc"} else graph.axes,
+                axes=tuple(_scientific_axis(axis, inset=bool(graph.host), stacked=request.kind == "raman" and len(graph.traces) > 1)
+                           for axis in graph.axes)
+                if request.kind in {*STANDARD, "ppms_cp", "mpms_zfc_fc"} else graph.axes,
                 layout_items=tuple(replace(item, graph=names[item.graph]) for item in graph.layout_items))
         for graph in generated.current.graphs
     )

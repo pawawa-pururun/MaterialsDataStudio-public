@@ -43,8 +43,8 @@ def test_native_standard_figure(kind: TemplateKind):
     doc.current = state
     assert doc.graph(name)
     for graph in state.graphs:
-        assert all(trace.line_style == 0 for trace in graph.traces)
-        assert all(guide.line_style and guide.layer == "UserBack" for guide in graph.drawings)
+        assert all(trace.line_style == 0 for trace in graph.traces if trace.name != "background")
+        assert all(guide.kind == "DrawLine" and guide.line_style == 3 and guide.layer == "UserBack" for guide in graph.drawings)
     if kind in {"bands", "xps"}:
         assert len(doc.graph(name).layout_items) == 2
     if kind == "bands":
@@ -58,10 +58,17 @@ def test_native_standard_figure(kind: TemplateKind):
         assert main.axes[0].style.reverse and residual.drawings
         assert "Total model" in main.annotations[0].raw
         assert main.traces[0].mode == 3 and main.traces[1].mode == 0
-        assert main.traces[1].line_width == 1.5
-        assert residual.traces[0].line_width == 1.25
+        assert main.traces[1].line_width == 1.3
+        assert residual.traces[0].line_width == 1.05
     if kind in {"mr", "hall", "mh"}:
         assert len(doc.graph(name).drawings) == 2
+    if kind == "arrhenius":
+        xwave = doc.graph(name).traces[0].x_wave
+        assert xwave
+        np.testing.assert_allclose(doc.render_source().wave(xwave).data, [1000, 500, 1000 / 3])
+    if kind in {"xy", "mh", "hall", "mr", "vrh", "tauc", "arrhenius", "mobility", "nyquist"}:
+        assert doc.graph(name).traces[0].color_igor == (0x1A1A,) * 3
+        assert not doc.graph(name).annotations
     if kind == "sticks":
         bounds = doc.graph(name).axes[1].limits
         assert bounds and bounds[0] == 0
@@ -86,3 +93,21 @@ def test_native_reference_cif_and_low_field_inset(tmp_path):
     assert any(g.name == "reference_1" for g in state.graphs)
     name, state = build(doc, {"name": "mh", "bindings": {"field": "field", "moment": "m"}})
     assert any(g.host == name for g in state.graphs)
+
+
+@pytest.mark.parametrize("kind", ["bands", "phonon", "raman", "xps"])
+def test_optional_series_roles(kind: TemplateKind):
+    doc = empty_document()
+    waves = [make_wave(slot.key, [1, 2, 3]) for slot in inputs(kind)]
+    doc.current = put_waves(doc, waves)
+    _, doc.current = build(doc, {"name": kind, "palette": "nature_muted",
+                                 "bindings": {w.name: w.igor_path for w in waves}})
+    graph = doc.graph("main_plot")
+    if kind in {"bands", "phonon"}:
+        assert not graph.annotations
+        assert all(t.color_igor == (0x1A1A,) * 3 for g in doc.current.graphs for t in g.traces)
+    elif kind == "raman":
+        assert graph.axes[1].style.no_label == 1 and "arb. units" in graph.axes[1].label_raw
+    else:
+        assert graph.traces[1].color_igor == (0xC8C8, 0x5555, 0x3D3D)
+        assert [t.line_style for t in graph.traces] == [0, 0, 3, 0]

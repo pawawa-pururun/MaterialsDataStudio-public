@@ -10,14 +10,7 @@ import numpy as np
 
 from materials_data_studio.graph_mcp.data import Data
 from materials_data_studio.graph_mcp.graphs import (
-    BLUE,
     FONT,
-    GREEN,
-    OCHRE,
-    PALETTE,
-    PURPLE,
-    SLATE,
-    VERMILION,
     drawing,
     extent,
     geometry,
@@ -51,6 +44,7 @@ from materials_data_studio.graph_mcp.schema import (
 )
 from materials_data_studio.modules.xrd.cif_backend import load_cif
 from materials_data_studio.modules.xrd.simulation import simulate_cif
+from materials_data_studio.plotting.palettes import FIGURE_PALETTES, series_colors
 from materials_data_studio.tools.pxp_model import (
     PxpAnnotation,
     PxpAnnotationStyle,
@@ -143,7 +137,7 @@ def _axes(
 
 
 def _trace(
-    name: str, x: str, y: str, color: str, *, mode: int = 0, offset: float = 0, width: float = 1.7
+    name: str, x: str, y: str, color: str, *, mode: int = 0, offset: float = 0, width: float = 1.3
 ) -> PxpTrace:
     return PxpTrace(
         name,
@@ -172,6 +166,7 @@ def _reference_graphs(
     width: float,
     left: float,
     relative_heights: bool,
+    palette: str,
 ) -> list[PxpGraph]:
     _unique_labels([ref.label for ref in references], "plot.references")
     if len({ref.wavelength_angstrom for ref in references if isinstance(ref, CifReference)}) > 1:
@@ -242,7 +237,7 @@ def _reference_graphs(
             note,
         )
         last = relative_heights and i == len(references)
-        color = (SLATE, PURPLE, BLUE, GREEN, OCHRE, VERMILION)[i - 1]
+        color = FIGURE_PALETTES[palette].background
         label = f"{ref.label} · sim." if relative_heights else ref.label
         graphs.append(
             PxpGraph(
@@ -295,6 +290,7 @@ def stack_graphs(workspace: InputFiles, data: Data, plot: XrdStack) -> tuple[str
     if plot.normalization == "none":
         for spec in plot.scans[1:]:
             data.same_units(plot.scans[0].y, spec.y, "plot.scans")
+    colors = series_colors(plot.palette, len(scans))
     traces, display_ranges = [], []
     for i, (spec, (x, y)) in enumerate(zip(plot.scans, scans, strict=True)):
         y_path = data.wave(spec.y).igor_path
@@ -316,7 +312,7 @@ def stack_graphs(workspace: InputFiles, data: Data, plot: XrdStack) -> tuple[str
             )
         visible = y[(x >= bounds[0]) & (x <= bounds[1])]
         display_ranges.append(extent(visible, spec.y))
-        traces.append(_trace(f"scan_{i + 1}", data.wave(spec.x).igor_path, y_path, PALETTE[i]))
+        traces.append(_trace(f"scan_{i + 1}", data.wave(spec.x).igor_path, y_path, colors[i]))
     gap = max(hi - lo for lo, hi in display_ranges) * 0.15
     if gap == 0:
         gap = max(0.1, max(abs(hi) for _, hi in display_ranges) * 0.15)
@@ -343,14 +339,14 @@ def stack_graphs(workspace: InputFiles, data: Data, plot: XrdStack) -> tuple[str
         tuple(traces),
         _axes(bounds, y_limits, x_label=not plot.references),
         style=geometry(width, height, left=left, bottom=7 if plot.references else 52),
-        annotations=legend(list(reversed(list(zip(traces, labels, strict=True))))),
+        annotations=legend(list(reversed(list(zip(traces, labels, strict=True))))) if len(labels) > 1 else (),
     )
     if not plot.references:
         return main.name, [main]
     graphs = [
         main,
         *_reference_graphs(
-            workspace, data, plot.references, bounds, width=width, left=left, relative_heights=True
+            workspace, data, plot.references, bounds, width=width, left=left, relative_heights=True, palette=plot.palette
         ),
     ]
     return "figure", [*graphs, layout("figure", graphs)]
@@ -407,9 +403,10 @@ def rietveld_graphs(
         profile_bounds = limits((profile_bounds[0], profile_bounds[0] + span), "plot.observed.y")
         half_range = span * residual_height / height / 2
     xr, xc_path = data.wave(plot.observed.x).igor_path, data.wave(plot.calculated.x).igor_path
-    calc = _trace("calculated", xc_path, data.wave(plot.calculated.y).igor_path, PALETTE[1], width=1.5)
+    palette = FIGURE_PALETTES[plot.palette]
+    calc = _trace("calculated", xc_path, data.wave(plot.calculated.y).igor_path, palette.fit, width=1.3)
     obs = replace(
-        _trace("observed", xr, data.wave(plot.observed.y).igor_path, PALETTE[5], mode=3),
+        _trace("observed", xr, data.wave(plot.observed.y).igor_path, palette.observed, mode=3),
         marker_size=0.45 if observed.size > 500 else 1.05,
         marker_thickness=0.65,
     )
@@ -422,15 +419,15 @@ def rietveld_graphs(
     )
     bottom = PxpGraph(
         "residual",
-        (_trace("difference", xr, residual_path, PALETTE[0], width=1.25),),
+        (_trace("difference", xr, residual_path, palette.residual, width=1.05),),
         _axes(bounds, (-half_range, half_range), y_label=residual_label),
         style=geometry(width, residual_height, left=left, top=8),
-        drawings=(drawing("y", 0),),
+        drawings=(drawing("y", 0, plot.palette),),
     )
     graphs = [
         main,
         *_reference_graphs(
-            workspace, data, plot.phases, bounds, width=width, left=left, relative_heights=False
+            workspace, data, plot.phases, bounds, width=width, left=left, relative_heights=False, palette=plot.palette
         ),
         bottom,
     ]

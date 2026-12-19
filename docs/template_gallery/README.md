@@ -6,6 +6,8 @@ All 27 templates rendered by Graph Editor using synthetic data generated from eq
 
 [Using templates](../graph_viewer_manual_en.md#standard-templates) · [Rendering script](render.py)
 
+Examples use **Journal Classic**, the default palette. The XRD condition map uses Viridis for intensity.
+
 ## General
 
 | Figure | Inputs and features |
@@ -46,7 +48,7 @@ All 27 templates rendered by Graph Editor using synthetic data generated from eq
 | [![PPMS · ρ–T](rho_t.png)](rho_t.png) | **PPMS · ρ–T**<br>Two resistivity curves crossing as temperature rises. |
 | [![Magnetoresistance](mr.png)](mr.png) | **Magnetoresistance**<br>Magnetoresistance relative to zero-field resistance. |
 | [![Hall · ±H](hall.png)](hall.png) | **Hall · ±H**<br>Antisymmetric signal from paired opposite-field sweeps. |
-| [![Arrhenius](arrhenius.png)](arrhenius.png) | **Arrhenius**<br>Log resistivity versus inverse temperature. |
+| [![Arrhenius](arrhenius.png)](arrhenius.png) | **Arrhenius**<br>Log resistivity versus 1000/T. |
 | [![3D Mott VRH](vrh.png)](vrh.png) | **3D Mott VRH**<br>Log resistivity versus temperature raised to −1/4. |
 | [![Carrier density](carrier.png)](carrier.png) | **Carrier density**<br>Carrier density spanning several decades on a log axis. |
 | [![Carrier mobility](mobility.png)](mobility.png) | **Carrier mobility**<br>Mobility decreasing with temperature. |

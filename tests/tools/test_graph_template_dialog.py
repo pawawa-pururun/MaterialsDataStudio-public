@@ -168,6 +168,7 @@ def test_saved_series_template_matches_reordered_columns(qtbot, tmp_path, monkey
         assert dialog.scan_count.value() == 2
         dialog.controls["scan_1"].legend.setText("Alpha")
         if kind == "lines":
+            dialog.palette_combo.setCurrentIndex(dialog.palette_combo.findData("nature_muted"))
             dialog.save_preset()
             assert first.name not in create_settings().value(PRESETS)
         dialog.make_graph()
@@ -179,6 +180,7 @@ def test_saved_series_template_matches_reordered_columns(qtbot, tmp_path, monkey
     other.load_files([second])
     request = other.request()
     assert request.kind == "lines"
+    assert request.palette == "nature_muted"
     assert request.scan_labels == ("Alpha", "B")
     assert [request.bindings[k].column.index for k in ("x", "scan_1", "scan_2")] == [1, 2, 0]
     other.make_graph()

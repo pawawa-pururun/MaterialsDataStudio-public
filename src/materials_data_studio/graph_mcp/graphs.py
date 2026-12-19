@@ -9,6 +9,7 @@ import numpy as np
 from materials_data_studio.graph_mcp.data import Data
 from materials_data_studio.graph_mcp.inputs import Array, PlotError, paired
 from materials_data_studio.graph_mcp.schema import Axis, Limits, Panel, XYPlot
+from materials_data_studio.plotting.palettes import FIGURE_PALETTES, series_colors
 from materials_data_studio.tools.pxp_model import (
     PxpAnnotation,
     PxpAnnotationStyle,
@@ -21,10 +22,6 @@ from materials_data_studio.tools.pxp_model import (
     PxpTrace,
 )
 
-BLUE, VERMILION, GREEN, PURPLE, OCHRE, SLATE, SKY = (
-    "#0072B2", "#D55E00", "#009E73", "#AA3377", "#CC8800", "#333F4F", "#56B4E9"
-)
-PALETTE = (BLUE, VERMILION, GREEN, PURPLE, OCHRE, SLATE, SKY, "#774C29")
 FONT = "DejaVu Sans"
 MODES = {"line": 0, "points": 3, "line_points": 4, "sticks": 1}
 DASHES = {"solid": 0, "dashed": 3, "dotted": 2}
@@ -90,7 +87,7 @@ def geometry(
             font_size=font_size,
             tick=2,
             mirror=1,
-            thickness=1.0,
+            thickness=0.9,
             axis_color=rgb("#111111"),
             major_thickness=0.9,
             minor_thickness=0.7,
@@ -132,16 +129,16 @@ def legend_space(count: int, height: float) -> float:
     return 0.06 + count * 13 / height if count else 0.06
 
 
-def drawing(axis: str, value: float) -> PxpDrawing:
+def drawing(axis: str, value: float, palette: str = "journal_classic") -> PxpDrawing:
     return PxpDrawing(
-        "line",
+        "DrawLine",
         (value, 0, value, 1) if axis == "x" else (0, value, 1, value),
         xcoord="bottom" if axis == "x" else "prel",
         ycoord="left" if axis == "y" else "prel",
         layer="UserBack",
-        color=rgb("#8C96A0"),
+        color=rgb(FIGURE_PALETTES[palette].guide),
         line_width=0.75,
-        line_style=1,
+        line_style=3,
     )
 
 
@@ -206,6 +203,7 @@ def _panel(
     *,
     width: float,
     height: float,
+    palette: str,
     inset: bool = False,
     show_x: bool = True,
     show_y: bool = True,
@@ -222,6 +220,7 @@ def _panel(
         )
     traces, entries = [], []
     x_spans, y_spans = [], []
+    colors = series_colors(palette, len(panel.traces))
     for i, spec in enumerate(panel.traces):
         data.same_units(panel.traces[0].x, spec.x, panel.name)
         data.same_units(panel.traces[0].y, spec.y, panel.name)
@@ -266,8 +265,8 @@ def _panel(
             marker_size=2.1 if x.size <= 30 else (1.5 if x.size <= 80 else 0.85),
             marker_thickness=0.85 if x.size <= 80 else 0.65,
             opaque=spec.style == "line_points",
-            line_width=spec.line_width_pt or (1.4 if spec.style == "line_points" else 1.8),
-            color_igor=rgb(spec.color or PALETTE[i % len(PALETTE)]),
+            line_width=spec.line_width_pt or 1.3,
+            color_igor=rgb(spec.color or colors[i]),
             line_style=DASHES[spec.dash],
             offset=(0, spec.offset_y),
             error_low=error_path,
@@ -367,7 +366,7 @@ def _panel(
         ),
         style=style,
         annotations=annotations,
-        drawings=tuple(drawing(g.axis, g.value) for g in panel.guides),
+        drawings=tuple(drawing(g.axis, g.value, palette) for g in panel.guides),
     )
 
 
@@ -434,6 +433,7 @@ def xy_graphs(data: Data, plot: XYPlot) -> tuple[str, list[PxpGraph]]:
             panel,
             width=width,
             height=height,
+            palette=plot.palette,
             show_y=shared != "y" or index == 0,
             show_x=shared != "x" or index == len(plot.panels) - 1,
         )
@@ -475,7 +475,7 @@ def xy_graphs(data: Data, plot: XYPlot) -> tuple[str, list[PxpGraph]]:
         )
         children.append(
             replace(
-                _panel(data, inset.panel, width=width, height=height, inset=True),
+                _panel(data, inset.panel, width=width, height=height, palette=plot.palette, inset=True),
                 host=host.name,
                 host_rect=rect,
             )

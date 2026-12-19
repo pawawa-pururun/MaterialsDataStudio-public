@@ -68,4 +68,5 @@ def build(document: EditableGraphDocument, request: dict[str, Any]) -> tuple[str
     if kind in {"mpms_zfc_fc", "ppms_cp"}:
         mass, molar = float(request["mass"]), float(request["molar"])
     return add_template(document, TemplateRequest(kind, bindings, tuple(labels), phases,
-                                                  sample_mass_mg=mass, molar_mass_g_mol=molar), Event())
+                                                  sample_mass_mg=mass, molar_mass_g_mol=molar,
+                                                  palette=request.get("palette", "journal_classic")), Event())
