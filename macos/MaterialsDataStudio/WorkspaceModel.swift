@@ -40,7 +40,7 @@ final class WorkspaceModel: ObservableObject {
         }
         if workspace.hasAnalysis && !mayReplace() { return false }
         run("analysis") { ok in
-            if ok { self.importFiles(urls) }
+            if ok { _ = self.importFiles(urls) }
         }
         return true
     }

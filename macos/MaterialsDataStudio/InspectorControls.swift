@@ -30,6 +30,7 @@ struct AnalysisOptionEditor: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(LocalizedStringKey(option.label)).foregroundStyle(.secondary)
                 TextField(LocalizedStringKey(option.label), text: $text, prompt: Text("Enter value"))
+                    .textFieldStyle(.roundedBorder)
                     .labelsHidden()
                     .onAppear { text = current }
                     .onChange(of: current) { _, value in text = value }
@@ -38,6 +39,7 @@ struct AnalysisOptionEditor: View {
         } else if let value = option.number {
             LabeledContent {
                 TextField(LocalizedStringKey(option.label), text: $number, prompt: Text("0"))
+                    .textFieldStyle(.roundedBorder)
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
@@ -111,7 +113,9 @@ struct QuickFitEditor: View {
                 }
                 HStack {
                     TextField("Minimum X", text: $minimum, prompt: Text("0"))
+                        .textFieldStyle(.roundedBorder)
                     TextField("Maximum X", text: $maximum, prompt: Text("100"))
+                        .textFieldStyle(.roundedBorder)
                 }
                 Toggle("Weight by Y Uncertainty", isOn: $weighted)
                 Toggle("Add Fit Report to Graph", isOn: $addReport)
@@ -369,6 +373,7 @@ struct DataTable: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(page.columns[selected.column]).font(.headline)
                 TextField("Value", text: $value, prompt: Text("Enter value"))
+                    .textFieldStyle(.roundedBorder)
                 HStack {
                     Spacer()
                     Button("Cancel") { cell = nil }.keyboardShortcut(.cancelAction)
@@ -408,6 +413,7 @@ struct ImportMappingEditor: View {
                 .foregroundStyle(.secondary)
             Form {
                 TextField("First data row", value: $start, format: .number, prompt: Text("1"))
+                    .textFieldStyle(.roundedBorder)
                 Picker("X", selection: $x) { columns }
                 Picker("Intensity", selection: $y) { columns }
                 Picker("Standard uncertainty", selection: $sigma) {
@@ -420,6 +426,7 @@ struct ImportMappingEditor: View {
                     Text("TOF (µs)").tag("tof")
                 }
                 TextField("Intensity unit", text: $unit, prompt: Text("counts"))
+                    .textFieldStyle(.roundedBorder)
             }
             if !mapping.rows.isEmpty {
                 Divider()
@@ -477,6 +484,7 @@ struct GraphCommands: View {
             .frame(height: 190)
             .background(Color(nsColor: .textBackgroundColor))
             TextField("Command", text: $source, prompt: Text("Display y vs x"))
+                .textFieldStyle(.roundedBorder)
                 .font(.system(.body, design: .monospaced))
                 .accessibilityIdentifier("graph-command")
                 .onSubmit(run)
@@ -547,6 +555,7 @@ struct GraphCreationEditor: View {
                     Text("Data Table").tag("table")
                 }
                 TextField("Name", text: $name, prompt: Text("Series A"))
+                    .textFieldStyle(.roundedBorder)
                 if kind == "graph" || kind == "box" || kind == "violin" {
                     Picker("X Wave", selection: $x) {
                         Text("Sample Index").tag("")

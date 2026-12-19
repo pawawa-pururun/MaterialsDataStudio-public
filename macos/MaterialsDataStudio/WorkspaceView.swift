@@ -630,6 +630,8 @@ struct WorkspaceView: View {
     private var zoomBar: some View {
         ControlGroup {
             Menu {
+                Button("Zoom In") { zoom = min(6, zoom + 0.25) }.keyboardShortcut("=")
+                Divider()
                 Picker("Preview background", selection: $paper) {
                     Text("White paper").tag(0)
                     Text("Checkerboard").tag(1)

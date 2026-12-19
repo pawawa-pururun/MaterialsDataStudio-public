@@ -12,6 +12,7 @@ import numpy as np
 from materials_data_studio.plotting.colors import igor_color
 from materials_data_studio.plotting.palettes import FIGURE_PALETTES, series_colors
 from materials_data_studio.tools.graph_cells import DocumentTable, edited_wave
+from materials_data_studio.tools.graph_controller import GraphController
 from materials_data_studio.tools.graph_document import EditableGraphDocument
 from materials_data_studio.tools.graph_waves import put_waves
 from materials_data_studio.tools.pxp_model import (
@@ -52,14 +53,14 @@ def stats(model: DocumentTable, col: int) -> str:
     return f"n = {len(values)} · NaN {np.isnan(values).sum()}{span}"
 
 
-def mask(editor: Any, model: DocumentTable, request: dict) -> None:
+def mask(editor: GraphController, model: DocumentTable, request: dict) -> None:
     start, end, col = request["start"], request["end"], request["column"]
     if not 0 <= col < len(model.columns) or end - start >= 50:
         raise ValueError("Select cells on one table page.")
     wave, index, readonly = model.columns[col]
     if readonly or wave.data.dtype.kind != "f" or not 0 <= start <= end < wave.shape[0]:
         raise ValueError("Select editable floating-point cells.")
-    edits = {(i,) if wave.data.ndim == 1 else (i, index): np.nan for i in range(start, end + 1)}
+    edits: dict[tuple[int, ...], Any] = {(i,) if wave.data.ndim == 1 else (i, index): np.nan for i in range(start, end + 1)}
     updated = edited_wave(wave, edits)
     doc = editor.document
     editor.commit(doc.current, put_waves(doc, [updated], overwrite=True), "Mask Cells")
@@ -85,7 +86,7 @@ def info(figure: Any, mapping: dict, name: str) -> dict | None:
     return None
 
 
-def graph_edit(editor: Any, name: str, request: dict) -> None:
+def graph_edit(editor: GraphController, name: str, request: dict) -> None:
     graph = editor.document.graph(name)
     if request["graph"] != name:
         raise ValueError("Select the graph again.")
@@ -100,10 +101,13 @@ def graph_edit(editor: Any, name: str, request: dict) -> None:
         bounds = request["bounds"]
         if len(bounds) != 2 or not set(bounds) <= {a.name for a in graph.axes}:
             raise ValueError("Select two editable axes.")
-        for limits in bounds.values():
+        parsed: dict[str, tuple[float, float]] = {}
+        for axis_name, limits in bounds.items():
             if len(limits) != 2 or not all(map(math.isfinite, limits)) or limits[0] == limits[1]:
                 raise ValueError("Select a larger rectangle.")
-        axes = tuple(replace(a, limits=tuple(sorted(bounds[a.name]))) if a.name in bounds else a for a in graph.axes)
+            low, high = float(limits[0]), float(limits[1])
+            parsed[axis_name] = (min(low, high), max(low, high))
+        axes = tuple(replace(a, limits=parsed[a.name]) if a.name in parsed else a for a in graph.axes)
         editor.edit_graph(replace(graph, axes=axes), "Zoom Axes")
     else:
         key = request["target"]
@@ -114,13 +118,17 @@ def graph_edit(editor: Any, name: str, request: dict) -> None:
             return replace(style, x_percent=style.x_percent + x - origin_x, y_percent=style.y_percent + y - origin_y)
 
         annotations = tuple(replace(a, style=moved(a.style)) if a.name == key else a for a in graph.annotations)
-        if graph.annotations == annotations and graph.legend_raw:
+        if key == "legend" and not graph.annotations and graph.legend_raw:
             graph = replace(graph, legend_style=moved(graph.legend_style))
         editor.edit_graph(replace(graph, annotations=annotations), "Move Annotation")
 
 
 def annotated(graph: PxpGraph, text: str, *, panel: bool = False) -> PxpGraph:
-    label = PxpAnnotation(f"Result{len(graph.annotations)}", text.replace(chr(92), " "),
+    existing = {a.name for a in graph.annotations}
+    index = 0
+    while f"Result{index}" in existing:
+        index += 1
+    label = PxpAnnotation(f"Result{index}", text.replace(chr(92), " "),
                           PxpAnnotationStyle(anchor="LT" if panel else "RT", exterior=int(panel),
                                              x_percent=2, y_percent=3, offset_mode="native",
                                              frame=0, transparent=True), kind="TextBox")
@@ -138,7 +146,7 @@ def panels(doc: EditableGraphDocument, names: list[str], columns: int) -> Editab
     width, height = 432, 324
     for i, name in enumerate(names):
         graph = doc.graph(name)
-        if graph.window_kind == "Layout":
+        if graph.window_kind != "Graph":
             raise ValueError("Choose individual graphs for each panel.")
         child = replace(annotated(graph, f"({chr(97+i)})", panel=True), name=f"Panel{i}")
         graphs.append(child)

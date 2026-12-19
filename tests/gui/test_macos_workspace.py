@@ -1028,3 +1028,32 @@ def test_native_wide_table_mask_isolated_from_other_columns(tmp_path, monkeypatc
     assert wave is not None
     assert np.isnan(wave.data[1:3, 64]).all()
     np.testing.assert_array_equal(wave.data[:, :64], matrix[:, :64])
+
+
+def test_native_panel_choices_and_annotation_names(tmp_path, monkeypatch):
+    from materials_data_studio.macos_figure_actions import annotated, panels
+    from materials_data_studio.tools.graph_waves import empty_document
+    from materials_data_studio.tools.pxp_model import PxpAnnotation, PxpGraph
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    workspace = Workspace()
+    doc = empty_document()
+    graph = PxpGraph("Single", annotations=(PxpAnnotation("Result1", "Original"),))
+    doc.current.graphs = (annotated(graph, "Second"), PxpGraph("Page", window_kind="Layout"))
+    assert {a.name for a in doc.graph("Single").annotations} == {"Result0", "Result1"}
+    workspace.open_graph_document(doc)
+    items = workspace.snapshot(include_preview=False)["items"]
+    assert [item["id"] for item in items if item["canPanel"]] == ["Single"]
+    with pytest.raises(ValueError, match="individual graphs"):
+        panels(doc, ["Single", "Single", "Page"], 3)
+
+
+@pytest.mark.parametrize("span", ["abc", "10", "x:5", "1:2:3", "0:4", "5:2"])
+def test_native_invalid_ranges_are_actionable(span):
+    from materials_data_studio.macos_standard_figures import bind_column
+    from materials_data_studio.tools.graph_templates import InputColumn
+    from materials_data_studio.tools.graph_waves import make_wave
+
+    column = InputColumn("x", "K", make_wave("x", [1, 2]))
+    with pytest.raises(ValueError, match="one-based range"):
+        bind_column({"rows": {"x": span}}, "x", column, "1")

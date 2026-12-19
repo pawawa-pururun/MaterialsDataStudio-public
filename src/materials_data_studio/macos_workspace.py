@@ -1299,7 +1299,8 @@ class Workspace:
                 path=str(editor.path) if editor.path else None,
                 title=document.source.basename,
                 dirty=editor.dirty, canUndo=editor.history.canUndo(), canRedo=editor.history.canRedo(),
-                items=[{"id": item.name, "name": item.name} for item in document.current.graphs],
+                items=[{"id": item.name, "name": item.name, "canPanel": item.window_kind == "Graph"}
+                       for item in document.current.graphs],
                 selected=self.selection, table=self.table_data() if self.table_name else None,
                 commandOutput=self.command_output,
                 graphFitModels=[*MODELS, *(f"poly:{i}" for i in range(2, 11)), *(f"poly_XOffset:{i}" for i in range(2, 11))],
@@ -1511,8 +1512,10 @@ class Workspace:
             return {**self.snapshot(include_preview=False),
                     "fileColumns": [dict(id=key, name=column.display, detail=column.unit) for key, column in columns.items()]}
         elif action in {"recolor", "graph_zoom", "move_annotation"} and self.kind == "graph":
+            assert self.editor is not None
             figures.graph_edit(self.editor, self.selection, request)
         elif action == "mask" and self.kind == "graph" and self.table_name:
+            assert self.editor is not None
             figures.mask(self.editor, self.table_model(), request)
         elif action == "welcome":
             self.kind = "welcome"
@@ -1586,8 +1589,6 @@ class Workspace:
             else:
                 self.export(path, options)
             return self.snapshot(include_preview=False)
-            if self.kind == "analysis":
-                return self.snapshot(include_preview=False)
         elif action == "send_to_igor":
             self.send_to_igor()
             return self.snapshot(include_preview=False)

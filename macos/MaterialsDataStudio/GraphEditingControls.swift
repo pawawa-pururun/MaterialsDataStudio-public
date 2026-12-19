@@ -434,7 +434,10 @@ struct FigureInputEditor: View {
                                                  "molar": molar, "cif": cifs.first?.path ?? "", "cifs": cifs.map(\.path),
                                                  "wavelength": wavelength, "normalize": normalize]
                     model.run(command, values) { ok in
-                        if ok { dismiss() }
+                        if ok {
+                            files.removeAll()
+                            dismiss()
+                        }
                         else { error = model.error; model.error = nil }
                     }
                 }

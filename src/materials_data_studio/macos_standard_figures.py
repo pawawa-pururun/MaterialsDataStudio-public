@@ -132,7 +132,10 @@ def bind_column(request: dict[str, Any], key: str, column: InputColumn, default_
     rows = None
     span = request.get("rows", {}).get(key, "").strip()
     if span:
-        first, last = map(int, span.split(":"))
+        try:
+            first, last = map(int, span.split(":"))
+        except ValueError as error:
+            raise ValueError("Use a one-based range such as 1:50.") from error
         if not 1 <= first <= last:
             raise ValueError("Use a one-based range such as 1:50.")
         rows = (first - 1, last)

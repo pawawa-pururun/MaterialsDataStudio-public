@@ -24,6 +24,7 @@ struct WorkspaceItem: Decodable, Identifiable {
     var visible: Bool?
     var detail: String?
     var canEditStructure: Bool?
+    var canPanel: Bool?
     var tags: String?
     var parent: String?
 }
@@ -435,7 +436,12 @@ struct EngineResponse: Decodable {
 
 struct WorkspaceError: LocalizedError {
     let message: String
-    var errorDescription: String? { message }
+    var errorDescription: String? {
+        if message == "Use a one-based range such as 1:50." || message == "Cancelled" {
+            return NSLocalizedString(message, comment: "")
+        }
+        return message
+    }
 }
 
 final class WorkspaceEngine: @unchecked Sendable {

@@ -138,9 +138,15 @@ struct PanelEditor: View {
     @State private var names = ["", "", "", ""]
     @State private var format = "pdf"
     private var count: Int { columns == 2 ? 4 : 3 }
+    private var candidates: [WorkspaceItem] {
+        (model.workspace.items ?? []).filter { $0.canPanel == true }
+    }
 
     var body: some View {
         VStack {
+            if candidates.isEmpty {
+                Text("Multi-panel export requires individual graphs.").foregroundStyle(.secondary)
+            }
             Picker("Layout", selection: $columns) {
                 Text("2 × 2").tag(2)
                 Text("1 × 3").tag(3)
@@ -150,7 +156,7 @@ struct PanelEditor: View {
                 ForEach(0..<count, id: \.self) { i in
                     Picker(["(a)", "(b)", "(c)", "(d)"][i], selection: $names[i]) {
                         Text("Select a Graph").tag("")
-                        ForEach(model.workspace.items ?? []) { Text($0.name).tag($0.id) }
+                        ForEach(candidates) { Text($0.name).tag($0.id) }
                     }
                 }
             }
@@ -166,7 +172,7 @@ struct PanelEditor: View {
                     guard let path = model.destination(suffix: format) else { return }
                     let options: [String: Any] = ["panels": Array(names.prefix(count)), "columns": columns]
                     model.run("export", ["path": path, "options": options]) { if $0 { dismiss() } }
-                }.disabled(names.prefix(count).contains("") || model.busy)
+                }.disabled(candidates.isEmpty || names.prefix(count).contains("") || model.busy)
             }
         }.padding().frame(width: 580)
     }

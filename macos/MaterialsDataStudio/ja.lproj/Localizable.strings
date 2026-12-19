@@ -961,3 +961,11 @@
 "Plot with results" = "解析結果を注釈にして作図";
 "Previous columns" = "前の列";
 "Next columns" = "次の列";
+"XRD" = "XRD";
+"Series A" = "系列 A";
+"APS / Nature · 8.6 cm" = "APS / Nature・1段幅（8.6 cm）";
+"Multi-panel export requires individual graphs." = "パネルの配置には単独のグラフが必要です。";
+"Use a one-based range such as 1:50." = "行範囲は1行目から数え、1:50 のように指定してください。";
+"Edit Trace" = "トレースを編集";
+"Edit Dataset" = "データセットを編集";
+"Edit Measurement" = "測定値を編集";
