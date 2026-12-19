@@ -239,6 +239,24 @@ def check_swiftui_review(path: Path, repository: str, head: str, refs: list[tupl
     print("SwiftUI outgoing commits match the local compound-composition and measurement review")
 
 
+def require_actions_pr(repository: str, number: str, refs: list[tuple[str, str]]) -> None:
+    """Only an update to the same open development PR can defer tests to Actions."""
+    if not re.fullmatch(r"[1-9][0-9]*", number) or len(refs) != 1:
+        raise ValueError("Specify one existing development PR and one branch")
+    ref, previous = refs[0]
+    if not ref.startswith("refs/heads/codex/") or not previous.strip("0"):
+        raise ValueError("Actions testing requires an existing codex/ branch")
+    pr = json.loads(subprocess.check_output(
+        ["gh", "api", f"repos/{repository}/pulls/{number}"], text=True, encoding="utf-8"
+    ))
+    if (pr["state"] != "open" or pr["base"]["ref"] != "main"
+            or pr["head"]["repo"]["full_name"] != repository
+            or pr["head"]["ref"] != ref.removeprefix("refs/heads/")
+            or pr["head"]["sha"] != previous):
+        raise ValueError("Requested PR does not match the development branch being updated")
+    print(f"Tests deferred to GitHub Actions on {repository} PR #{number}. Verify CI before merge.")
+
+
 def check_push(remote: str, url: str) -> None:
     from scripts.publication_privacy import PrivacyAudit, git_scan
 
@@ -275,11 +293,17 @@ def check_push(remote: str, url: str) -> None:
         if local_ref.startswith("refs/tags/"):
             validate_release_tag(local_ref, settings["version"])
         refs.append((remote_ref, remote_sha))
-    result = json.loads(VALIDATION.read_text(encoding="utf-8"))
-    if result.get("fingerprint") != fingerprint() or not result.get("passed"):
-        raise ValueError("Run validate_publication.py for the current content before push")
+    actions_pr = os.environ.get("MDS_ACTIONS_PR")
+    if actions_pr:
+        if not macos_review or expected == settings["repository"]:
+            raise ValueError("Actions-only testing is limited to the development fork")
+        require_actions_pr(expected, actions_pr, refs)
+    else:
+        result = json.loads(VALIDATION.read_text(encoding="utf-8"))
+        if result.get("fingerprint") != fingerprint() or not result.get("passed"):
+            raise ValueError("Run validate_publication.py for the current content before push")
     review_path = os.environ.get("MDS_SWIFTUI_PUSH_REVIEW")
-    if macos_review and review_path:
+    if macos_review and review_path and not actions_pr:
         check_swiftui_review(Path(review_path), expected, head, refs)
     else:
         git_scan(ROOT, head, PrivacyAudit.local(ROOT))
