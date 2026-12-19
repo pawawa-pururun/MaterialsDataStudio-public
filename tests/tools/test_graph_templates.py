@@ -68,10 +68,23 @@ def test_long_table_condition_map_keeps_the_input_grid(tmp_path: Path):
     graph = result.graph(name)
     assert graph.axes[1].label_raw == "Temperature (K)"
     image = graph.images[0]
-    assert image.color_table == "ColdWarm" and image.colorbar_visible
+    assert image.colorbar_label_raw == "Intensity (count)"
+    assert image.color_table == "Viridis" and image.colorbar_visible
     wave = result.render_source().wave(image.wave)
     assert wave is not None
     np.testing.assert_array_equal(wave.data, [[1, 3], [2, 4]])
+
+
+def test_signed_xrd_map_centers_diverging_colors_on_zero():
+    doc = empty_document()
+    name, doc.current = add_template(doc, TemplateRequest("xrd_map", {
+        "angle": binding("angle", [10, 20, 10, 20], "deg"),
+        "condition": binding("temperature", [10, 10, 20, 20], "K"),
+        "intensity": binding("intensity", [-2, 0, 1, 8], "count"),
+    }), Event())
+    image = doc.graph(name).images[0]
+    assert image.color_table == "ColdWarm"
+    assert image.color_range == (-8, 8)
 
 
 def test_xrd_reference_cif_uses_selected_file_and_wavelength(tmp_path: Path):
@@ -139,6 +152,8 @@ def test_mpms_uses_confirmed_masses_and_independent_fc_coordinates():
     catalog = document.render_source()
     traces = document.graph(name).traces
     assert len(traces) == 2
+    legend = document.graph(name).annotations[0].raw
+    assert "1000 Oe" in legend and "500 Oe" in legend and "mass" not in legend
     zfc, fc = [catalog.wave(trace.y_wave) for trace in traces]
     assert zfc is not None and fc is not None
     np.testing.assert_allclose(zfc.data, [.2, .3])
@@ -169,3 +184,53 @@ def test_ppms_squares_temperature_and_applies_same_conversion_to_errors():
     np.testing.assert_allclose(y.data, [10, 20])
     np.testing.assert_allclose(error.data, [1, 2])
     assert y.data_units == error.data_units == "mJ/(mol K²)"
+
+
+def test_large_residual_keeps_profile_readable_and_raw_difference():
+    doc = empty_document()
+    request = TemplateRequest("xrd_rietveld", {
+        "angle": binding("angle", [10, 20, 30], "deg"),
+        "observed": binding("observed", [1, 100, 1], "count"),
+        "calculated": binding("calculated", [1, 1, 100], "count"),
+        "phase_1_angle": binding("bragg", [15, 25], "deg"),
+    }, phases=(Phase("Reference"),))
+    _, doc.current = add_template(doc, request, Event())
+    bounds = doc.graph("profile").axes[1].limits
+    assert bounds and 100 < bounds[1] < 150
+    residual = doc.graph("residual")
+    assert "×" in residual.axes[1].label_raw
+    wave = doc.render_source().wave(residual.traces[0].y_wave)
+    assert wave is not None
+    np.testing.assert_array_equal(wave.data, [0, 99, -99])
+
+
+@pytest.mark.parametrize("minimum, log", [(0.001, 1), (0, 0), (-1, 0)])
+def test_transport_scale_considers_every_series(minimum, log):
+    doc = empty_document()
+    request = TemplateRequest("rho_t", {
+        "temperature": binding("temperature", [1, 100, 300], "K"),
+        "rho": binding("rho", [1, 2, 3], "Ω cm"),
+        "rho2": binding("rho2", [minimum, 1, 2], "Ω cm"),
+    })
+    name, doc.current = add_template(doc, request, Event())
+    graph = doc.graph(name)
+    assert graph.axes[1].style.log == log
+    assert graph.axes[0].limits and graph.axes[0].limits[0] == 0
+    assert graph.traces[0].line_style == graph.traces[1].line_style == 0
+    assert graph.traces[0].color_igor != graph.traces[1].color_igor
+    assert graph.traces[0].marker != graph.traces[1].marker
+    assert len(graph.annotations[0].raw.splitlines()) == 2
+
+
+@pytest.mark.parametrize("count, mode", [(30, 4), (80, 4), (81, 0), (500, 0)])
+def test_xy_density_keeps_all_samples(count, mode):
+    doc = empty_document()
+    values = np.arange(count)
+    name, doc.current = add_template(doc, TemplateRequest("xy", {
+        "x": binding("x", values, "1"), "y": binding("y", values, "1"),
+    }), Event())
+    trace = doc.graph(name).traces[0]
+    assert trace.mode == mode
+    wave = doc.render_source().wave(trace.y_wave)
+    assert wave is not None
+    np.testing.assert_array_equal(wave.data, values)

@@ -33,6 +33,10 @@
    `repository`, `ref`, `previous` and `head` plus `compound_compositions_absent`
    and `measured_data_absent` set to `true` after review. The hook checks the exact
    push range and accepts regular text source, workflow and documentation changes.
+   For an existing same-fork development PR to main, set `MDS_ACTIONS_PR` to its
+   number for one push to delegate tests to Actions. Verify the updated PR checks
+   before merging. This mode retains history, privacy and secret scans and cannot
+   be used on upstream, new branches or tags. It creates no local test certificate.
 4. **Checks.** The validation runner executes the full tests (reusing a hashed successful result only when application/test/data/Python inputs are unchanged), Ruff, source/test
    Pyright, static publication checks and documentation links. New behavior needs
    relevant tests. A GitHub quota block may use the same successful local checks;
@@ -114,6 +118,8 @@ raw bytes and text after verifying the upstream archive against the pinned
 SHA-256. Application images still require their normal image and provenance checks.
 
 ## 日本語
+
+開発フォーク内の既存の `codex/` ブランチから同じフォークのmainへのPRを更新するときは、push時だけ `MDS_ACTIONS_PR` にPR番号を指定してテストをActionsに委ねられます。マージ前に更新後のCI結果を確認してください。履歴・個人情報・秘密情報の検査は維持し、ローカル合格記録は作成しません。上流、新規ブランチ、タグには使えません。
 
 1. 既定の送信先は `tanabe0719/MaterialsDataStudio-public` のみ。2026-10-30に最終検査後のpublic化が明示許可された（MPのDB配布は撤回、未署名と明記）。通常のpush・Release指示を可視性変更の許可と解釈しない。開発履歴のあるツリーに公開用remoteを追加しない。
 2. allowlist方式のexportを使用し、`.publication-root` を持つ単一のroot commitから履歴を始める。以降は通常のcommitを重ねる。私的履歴・旧タグ・監査原文・研究データを持ち込まない。mirror/all/force、タグ上書き、hook回避は禁止。

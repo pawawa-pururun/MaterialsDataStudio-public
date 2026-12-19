@@ -13,6 +13,7 @@ from materials_data_studio.modules.xrd.radiation import (
     DOUBLET,
     alpha2_position,
 )
+from materials_data_studio.plotting.palettes import CLASSIC
 
 
 def phase_key(result: dict[str, Any]) -> str:
@@ -26,7 +27,7 @@ def phase_label(result: dict[str, Any]) -> str:
 
 
 def phase_color(index: int) -> str:
-    palette = ("#16a34a", "#ea580c", "#2563eb", "#a855f7", "#0891b2", "#db2777")
+    palette = CLASSIC.series
     if index < len(palette):
         return palette[index]
     return "#" + "".join(f"{round(v * 255):02x}" for v in colorsys.hsv_to_rgb((index * .61803398875) % 1, .7, .8))

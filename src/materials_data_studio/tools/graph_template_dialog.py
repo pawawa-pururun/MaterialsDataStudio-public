@@ -37,6 +37,7 @@ from shiboken6 import isValid
 
 from materials_data_studio.core.settings import create_settings
 from materials_data_studio.graph_mcp.inputs import MAX_CELLS
+from materials_data_studio.plotting.palettes import FIGURE_PALETTES
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_figure_templates import PRESETS, create_figure, figure_slots
 from materials_data_studio.tools.graph_templates import (
@@ -189,6 +190,14 @@ class GraphTemplateDialog(QDialog):
         for key, title in TEMPLATE_NAMES.items():
             self.kind.addItem(tr(title), key)
         filters.addRow(tr("Graph template"), self.kind)
+        self.palette_combo = QComboBox()
+        self.palette_combo.setProperty("mdsLiteralData", True)
+        for key, palette in FIGURE_PALETTES.items():
+            self.palette_combo.addItem(palette.label, key)
+        filters.addRow(tr("Color palette"), self.palette_combo)
+        self.kind.currentIndexChanged.connect(
+            lambda index: self.palette_combo.setEnabled(index >= 0 and self.current_kind() != "xrd_map")
+        )
         layout.addLayout(filters)
         self.install_presets(layout)
         self.description = QLabel()
@@ -350,7 +359,7 @@ class GraphTemplateDialog(QDialog):
                                row.legend.text() if row.legend else ""]
             elif not row.slot.required:
                 fields[key] = None
-        recipe = dict(kind=self.current_kind(), count=self.scan_count.value(), normalize=self.normalize.isChecked(),
+        recipe = dict(kind=self.current_kind(), palette=self.palette_combo.currentData(), count=self.scan_count.value(), normalize=self.normalize.isChecked(),
                       phases=[bool(row.cif or row.expect_cif) for row in self.phase_rows], fields=fields)
         if self.figure is not None:
             recipe = dict(figure=self.figure, fields=fields)
@@ -395,6 +404,7 @@ class GraphTemplateDialog(QDialog):
                 self.kind.setPlaceholderText(tr("Saved figure"))
                 self.kind.blockSignals(True)
                 self.kind.setCurrentIndex(-1)
+                self.palette_combo.setEnabled(False)
                 self.kind.blockSignals(False)
                 self.preset.setCurrentIndex(index)
                 self.description.setText(tr("Assign each input once. For matrices and text, select a document wave."))
@@ -410,6 +420,8 @@ class GraphTemplateDialog(QDialog):
                 raise ValueError
             self.kind.blockSignals(True)
             self.kind.setCurrentIndex(kind)
+            self.palette_combo.setCurrentIndex(max(0, self.palette_combo.findData(recipe.get("palette", "journal_classic"))))
+            self.palette_combo.setEnabled(self.current_kind() != "xrd_map")
             self.kind.blockSignals(False)
             self.preset.setCurrentIndex(0)
             self.phase_count.setValue(self.phase_count.minimum())
@@ -885,7 +897,7 @@ class GraphTemplateDialog(QDialog):
                 raise ValueError(tr("Enter positive sample and molar masses."))
         return TemplateRequest(self.current_kind(), bindings, tuple(labels),
                                tuple(phase.value() for phase in self.phase_rows),
-                               self.normalize.isChecked(), mass, molar)
+                               self.normalize.isChecked(), mass, molar, palette=self.palette_combo.currentData())
 
     def make_graph(self) -> None:
         if self.busy:

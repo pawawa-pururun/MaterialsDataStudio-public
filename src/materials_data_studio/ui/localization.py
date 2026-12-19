@@ -551,6 +551,7 @@ JA.update({
     "Create Graph from Template…": "テンプレートから作図…",
     "Create Graph from Template": "テンプレートから作図",
     "Create Graph": "グラフを作成",
+    "Color palette": "カラーパレット",
     "Graph template": "作図テンプレート",
     "XY plot": "XYグラフ",
     "XRD stacked scans": "XRD 縦積み",

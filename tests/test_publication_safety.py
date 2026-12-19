@@ -755,3 +755,22 @@ def test_macos_ci_refuses_changed_asset_before_creating_a_tag(monkeypatch, tmp_p
     monkeypatch.setattr(ci.release, "api", lambda *_args, **_kwargs: pytest.fail("Unexpected GitHub call"))
     with pytest.raises(ValueError, match="changed before publication"):
         ci.publish("owner/repo", version, tmp_path, commit)
+
+
+def test_actions_testing_requires_matching_open_development_pr(monkeypatch):
+    repository = "example/development"
+    head = {"repo": {"full_name": repository}, "ref": "codex/topic", "sha": "a" * 40}
+    pr = {"state": "open", "base": {"ref": "main"}, "head": head}
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: json.dumps(pr))
+    refs = [("refs/heads/codex/topic", "a" * 40)]
+    guard.require_actions_pr(repository, "17", refs)
+    for invalid in ([], refs * 2, [("refs/tags/v1", "a" * 40)], [("refs/heads/main", "a" * 40)],
+                    [("refs/heads/codex/topic", "0" * 40)], [("refs/heads/codex/topic", "b" * 40)]):
+        with pytest.raises(ValueError):
+            guard.require_actions_pr(repository, "17", invalid)
+    for field, value in (("state", "closed"), ("base", {"ref": "other"}),
+                         ("head", {**head, "repo": {"full_name": "example/other"}})):
+        with monkeypatch.context() as context:
+            context.setattr(subprocess, "check_output", lambda *a, key=field, item=value, **kw: json.dumps({**pr, key: item}))
+            with pytest.raises(ValueError):
+                guard.require_actions_pr(repository, "17", refs)

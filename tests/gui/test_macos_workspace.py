@@ -925,9 +925,11 @@ def test_native_standard_template_from_fresh_workspace(tmp_path, monkeypatch):
     initial = workspace.snapshot()
     assert not initial["graphTemplates"]
     assert any(t["id"] == "mr" for t in initial["standardTemplates"])
-    result = workspace.dispatch({"command": "graph_template_standard", "name": "mr",
+    assert len(initial["figurePalettes"]) == 7
+    result = workspace.dispatch({"command": "graph_template_standard", "name": "mr", "palette": "high_contrast_slide",
                                  "bindings": {"field": "root:h", "resistance": "root:r"}})
     trace = doc.graph(result["selected"]).traces[0]
+    assert trace.color_igor == (0x1111,) * 3
     np.testing.assert_allclose(doc.render_source().wave(trace.y_wave).data, [10, 0, 10])
     workspace.dispatch({"command": "undo"})
     assert not doc.current.graphs

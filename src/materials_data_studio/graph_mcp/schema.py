@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
+from materials_data_studio.plotting.palettes import PaletteId
+
 Id = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")]
 Text = Annotated[str, Field(min_length=1, max_length=160, pattern=r"^[^\\\x00-\x1f\x7f]+$")]
 Unit = Annotated[str, Field(min_length=1, max_length=80)]
@@ -137,6 +139,7 @@ class Trace(XY):
     label: Text | None = None
     color: Color | None = None
     style: Literal["line", "points", "line_points", "sticks"] = "line"
+    line_width_pt: Annotated[FiniteFloat, Field(ge=0.25, le=12)] | None = None
     dash: Literal["solid", "dashed", "dotted"] = "solid"
     offset_y: FiniteFloat = 0
     error_y: Id | None = Field(
@@ -189,6 +192,7 @@ class Inset(Request):
 
 
 class XYPlot(Request):
+    palette: PaletteId = "journal_classic"
     kind: Literal["xy"]
     panels: list[Panel] = Field(min_length=1, max_length=6)
     layout: Literal["vertical", "horizontal"] = "vertical"
@@ -220,6 +224,7 @@ Reference = Annotated[PeakTable | CifReference, Field(discriminator="kind")]
 
 
 class XrdStack(Request):
+    palette: PaletteId = "journal_classic"
     kind: Literal["xrd_stack"]
     scans: list[Scan] = Field(
         min_length=1, max_length=8, description="Conditions in order from bottom to top."
@@ -231,9 +236,11 @@ class XrdStack(Request):
 
 
 class XrdRietveld(Request):
+    palette: PaletteId = "journal_classic"
     kind: Literal["xrd_rietveld"]
     observed: XY
     calculated: XY
+    residual_scale: Literal["shared", "adaptive"] = "shared"
     phases: list[Reference] = Field(min_length=1, max_length=6)
     angle_limits_deg: Limits | None = None
     angle_tolerance_deg: float = Field(default=1e-8, ge=0, le=0.1)

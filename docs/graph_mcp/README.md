@@ -35,3 +35,10 @@ use the [XRD](../../.agents/skills/materials-xrd-figures/SKILL.md) and
 
 The [XRD parent-structure and pressure-map examples](../graph_examples/README.md)
 provide CSVs and ready-to-run MCP recipes for those two plots.
+
+## Colors
+
+Set `plot.palette` for `xy`, `xrd_stack` or `xrd_rietveld`. Explicit `trace.color` takes priority. The default is `journal_classic`.
+
+- `journal_classic`, `nature_muted`, `cvd_safe`, `monochrome_accent`, `high_contrast_slide`
+- `thermal_blue_red`, `sequential_ink`

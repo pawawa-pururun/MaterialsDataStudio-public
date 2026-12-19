@@ -2,6 +2,13 @@
 
 ローカルの実験ファイルを読み、Graph Editorで再編集できる `.mdsg` と、タイトルを省いた PNG・SVG・PDF を作成します。`manifest.json` に列対応、元の単位、明示された計算、図とwaveの識別子を保存します。完成済みの個別PDFは、別のツールでタイトル・しおり付き一覧にまとめられます。
 
+## 配色
+
+`xy`、`xrd_stack`、`xrd_rietveld` で `plot.palette` を指定できます。個別の `trace.color` が優先されます。既定値は `journal_classic` です。
+
+- `journal_classic`, `nature_muted`, `cvd_safe`, `monochrome_accent`, `high_contrast_slide`
+- `thermal_blue_red`, `sequential_ink`
+
 ## 起動
 
 Pythonとuvを用意します。`<repo>` はこのブランチのチェックアウト、`<experiment-root>` は実験ファイルと出力を置く既存のローカルフォルダの絶対パスです。

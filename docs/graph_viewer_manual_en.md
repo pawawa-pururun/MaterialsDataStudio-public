@@ -234,7 +234,21 @@ The template preserves axes, traces, error-bar references, annotations, insets a
 
 ### Standard templates
 
+[Compare all 27 templates in the figure gallery](template_gallery/README.md)
+
 All 27 templates are available on first launch. On Windows and Linux choose **Graph > Create Graph from Template…** and select a graph template. On Mac import waves into the document and open **Figure Templates > Standard Templates**. Confirm the displayed units, which are used when wave units are blank. Edit the result and save it under a new name to create a personal template.
+
+Choose a **Color palette** for comparisons (Journal Classic, Nature Muted, CVD Safe, Monochrome + Accent or High Contrast) or ordered sweeps (Thermal or Sequential Ink). Sort the series by increasing temperature or pressure before applying a sweep palette. The same choices are available in the analysis workspace. XRD condition maps use a separate intensity scale.
+
+Journal Classic draws single curves, bands and phonon branches in black. Comparison series start with black, deep blue and red. Observations use dark gray, models use red and XPS backgrounds use dashed gray lines. Offset Raman spectra display intensity in arbitrary units.
+
+New Arrhenius plots use 1000/T instead of 1/T. For identical data the slope is now 1/1000 of the previous slope. Multiply the new slope by 1000 to recover the slope against 1/T. Existing saved figures are unchanged.
+
+**Reading the figure**
+
+- XRD condition maps use Viridis for nonnegative intensity. When a large residual would compress the Rietveld profile, the residual axis shows its vertical magnification relative to the profile as “ΔI ×…”. The stored difference remains observed minus calculated.
+- Resistivity, carrier density and mobility use a logarithmic Y axis when every series is positive and the overall maximum is at least 1,000 times the minimum. You can change the scale in the axis settings.
+- Comparison curves use solid lines. Faint dashed lines mark references such as zero. XY curves with more than 80 samples connect every point without markers. Scatter plots and observations overlaid on models keep their markers. The ZFC and FC legends show the field for each series only when it is constant.
 
 | Figure | Inputs and processing |
 |---|---|
@@ -242,7 +256,7 @@ All 27 templates are available on first launch. On Windows and Linux choose **Gr
 | Inverse susceptibility, M–H | Supply background-corrected χ−χ₀ for inversion and an optional fit in inverse units. M–H preserves sweep order and adds an inset when at least two distinct fields lie within 10% of the maximum absolute field around zero. |
 | ρ–T, Cp–T, carrier density and mobility | Supply temperature (K) and converted values. Resistivity and molar heat capacity accept a second series. |
 | MR, Hall | MR uses one positive R(0) per sweep to compute the percentage change. Hall checks opposite fields row by row and halves the signal difference. |
-| Arrhenius, 3D Mott VRH | Supply T (K) and ρ (Ω cm) to plot ln(ρ / 1 Ω cm) against 1/T or T⁻¹⁄⁴. |
+| Arrhenius, 3D Mott VRH | Supply T (K) and ρ (Ω cm) to plot ln(ρ / 1 Ω cm) against 1000/T or T⁻¹⁄⁴. |
 | Bands + DOS, phonons | Supply path coordinates and energies relative to the Fermi level or frequencies. The DOS panel shares the energy axis. |
 | Nyquist, Raman, XPS | Supply Re Z and original Im Z for an equal-scale Nyquist plot. Raman offsets a second series. XPS reverses binding energy and plots measured minus supplied model below. Background and component curves are optional. |
 | Tauc | Supply photon energy (eV) and absorption coefficient (cm⁻¹). Choose direct (exponent 2) or indirect (exponent 1/2) according to the transition. |

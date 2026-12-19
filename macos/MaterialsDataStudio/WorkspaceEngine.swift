@@ -417,6 +417,7 @@ struct WorkspaceState: Decodable {
     var graphFitSummary: String?
     var waves: [WorkspaceItem]?
     var graphTemplates: [FigureTemplate]?
+    var figurePalettes: [WorkspaceItem]?
     var standardTemplates: [FigureTemplate]?
     var tables: [WorkspaceItem]?
 }

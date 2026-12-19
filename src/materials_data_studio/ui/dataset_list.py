@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from materials_data_studio.core.models import Dataset, ModuleType
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.plotting.colors import color_code, qt_color
-from materials_data_studio.plotting.palettes import PALETTE_STOPS, apply_palette, gradient_colors
+from materials_data_studio.plotting.palettes import PALETTE_STOPS, apply_palette, comparison_colors
 from materials_data_studio.ui.action_layout import (
     DATASET_SUBTITLE,
     DatasetRowDelegate,
@@ -289,11 +289,12 @@ class DatasetList(QWidget):
         dataset_action(buttons[-1], "palette")
 
         def update_swatches():
-            for index, stops in enumerate((*PALETTE_STOPS.values(), self._custom_stops)):
+            for index, source in enumerate((*PALETTE_STOPS, self._custom_stops)):
                 pixmap = QPixmap(54, 12)
                 painter = QPainter(pixmap)
-                for column, color in enumerate(gradient_colors(tuple(reversed(stops)) if self._palette_reversed else stops, 18)):
-                    painter.fillRect(column * 3, 0, 3, 12, qt_color(color))
+                colors = comparison_colors(source, 6, reverse=self._palette_reversed)
+                for column, color in enumerate(colors):
+                    painter.fillRect(column * 9, 0, 9, 12, qt_color(color))
                 painter.end()
                 self.palette_combo.setItemIcon(index, QIcon(pixmap))
 
@@ -308,8 +309,8 @@ class DatasetList(QWidget):
         return palette_section(self.palette_combo, [*buttons, icon_action("Reverse color order", "reverse", reverse)], key)
 
     def _palette_stops(self):
-        stops = self._custom_stops if self.palette_combo.currentText() == "Custom" else PALETTE_STOPS[self.palette_combo.currentText()]
-        return tuple(reversed(stops)) if self._palette_reversed else stops
+        name = self.palette_combo.currentText()
+        return self._custom_stops if name == "Custom" else name
 
     def _set_all_visible(self, visible: bool) -> None:
         changed = False
@@ -334,7 +335,7 @@ class DatasetList(QWidget):
     def _apply_palette(self) -> None:
         datasets = self.datasets()
         stops = self._palette_stops()
-        apply_palette(datasets, stops)
+        apply_palette(datasets, stops, reverse=self._palette_reversed)
         self.state.modified = bool(datasets) or self.state.modified
         self.refresh_style_indicators()
         self.datasets_changed.emit()

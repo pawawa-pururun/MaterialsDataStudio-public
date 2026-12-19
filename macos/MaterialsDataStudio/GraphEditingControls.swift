@@ -234,6 +234,7 @@ private struct FigureInputEditor: View {
     @State private var wavelength = ""
     @State private var mass = ""
     @State private var molar = ""
+    @State private var palette = "journal_classic"
     @State private var assignments: [String: String] = [:]
     @State private var error: String?
     private var waves: [WorkspaceItem] { model.workspace.waves ?? [] }
@@ -261,6 +262,13 @@ private struct FigureInputEditor: View {
         VStack(spacing: 0) {
             Form {
                 Section {
+                    if template.title != nil && template.id != "xrd_map" {
+                        Picker("Color palette", selection: $palette) {
+                            ForEach(model.workspace.figurePalettes ?? []) { item in
+                                Text(verbatim: item.name).tag(item.id)
+                            }
+                        }
+                    }
                     if template.mass == true {
                         TextField("Sample mass (mg)", text: $mass)
                         TextField("Molar mass (g/mol)", text: $molar)
@@ -292,7 +300,7 @@ private struct FigureInputEditor: View {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create Graph") {
                     let command = template.title == nil ? "graph_template_apply" : "graph_template_standard"
-                    let values: [String: Any] = ["name": template.id, "bindings": assignments, "mass": mass,
+                    let values: [String: Any] = ["name": template.id, "bindings": assignments, "mass": mass, "palette": palette,
                                                  "molar": molar, "cif": cif?.path ?? "", "wavelength": wavelength]
                     model.run(command, values) { ok in
                         if ok { dismiss() }

@@ -7,6 +7,7 @@ Start with installation, then choose the guide for your workspace. / 導入後�
 | Install and upgrade / 導入・更新 | [Installation](installation.md) | [インストール](installation_ja.md) |
 | XRD / MPMS / PPMS | [User manual](user_manual_en.md) | [ユーザーマニュアル](user_manual.md) |
 | Graph Editor | [Graph Editor manual](graph_viewer_manual_en.md) | [Graph Editorマニュアル](graph_viewer_manual.md) |
+| Standard templates / 標準テンプレート | [Gallery of 27 figures](template_gallery/README.md) | [全27種類の作図例](template_gallery/README_ja.md) |
 | COD / MP / user CIF | [Reference databases](reference_databases.md) | [参照DB](reference_databases_ja.md) |
 | Rights and corresponding source / 権利・対応ソース | [Licenses and rebuilding](building_and_licenses.md) | [ライセンス・再ビルド](building_and_licenses_ja.md) |
 

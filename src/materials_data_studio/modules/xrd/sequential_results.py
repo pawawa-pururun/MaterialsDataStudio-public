@@ -20,9 +20,10 @@ from materials_data_studio.modules.xrd.sequential import (
     decode_fit_array,
 )
 from materials_data_studio.modules.xrd.transforms import two_theta_to_d
+from materials_data_studio.plotting.palettes import CLASSIC
 from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 
-PALETTE = ("#087F8C", "#BF8029", "#7B56A0", "#3477C4", "#AD4058", "#3F8459")
+PALETTE = CLASSIC.series
 UNITS = {**dict.fromkeys(CELL[:3], "Å"), **dict.fromkeys(CELL[3:], "deg"),
          "Volume": "Å³", "fwhm": "deg", "wavelength": "Å", "zero_shift": "deg", "Seconds": "s"}
 MAP_AXES = ("2θ (deg)", "d (Å)", "Q (Å⁻¹)")
@@ -237,11 +238,11 @@ def csv_summary(path: Path, rows: list[dict[str, Any]]) -> None:
 
 def pattern_curves(fit, label):
     curves = [CurveSpec(fit.x, values, label(name), PlotStyle(color=color, line_style=line))
-              for name, values, color, line in (("Observed", fit.observed, "#637794", "-"),
-                                                ("Calculated", fit.calculated, "#BC4343", "--"),
-                                                ("Background", fit.background, "#A78334", "-"))]
+              for name, values, color, line in (("Observed", fit.observed, CLASSIC.observed, "-"),
+                                                ("Calculated", fit.calculated, CLASSIC.fit, "--"),
+                                                ("Background", fit.background, CLASSIC.background, "-"))]
     residual = CurveSpec(fit.x, np.where(fit.fit_mask, fit.residual, np.nan), label("Residual"),
-                         PlotStyle(color="#7288AC"))
+                         PlotStyle(color=CLASSIC.residual))
     return curves, [residual]
 
 
@@ -252,7 +253,7 @@ def preview_curves(fit, label):
     if len(ticks):
         floor = float(np.nanmin(fit.observed))
         curves.append(CurveSpec(ticks, np.full_like(ticks, floor), label("Reflections"),
-                                PlotStyle(color="#357ACC", line_style="none", marker="|", marker_size=6)))
+                                PlotStyle(color=CLASSIC.background, line_style="none", marker="|", marker_size=6)))
     return curves, residual
 
 

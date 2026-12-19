@@ -9,6 +9,7 @@ import numpy as np
 from materials_data_studio.graph_mcp.data import Data
 from materials_data_studio.graph_mcp.inputs import Array, PlotError, paired
 from materials_data_studio.graph_mcp.schema import Axis, Limits, Panel, XYPlot
+from materials_data_studio.plotting.palettes import FIGURE_PALETTES, series_colors
 from materials_data_studio.tools.pxp_model import (
     PxpAnnotation,
     PxpAnnotationStyle,
@@ -21,7 +22,6 @@ from materials_data_studio.tools.pxp_model import (
     PxpTrace,
 )
 
-PALETTE = ("#0072B2", "#D55E00", "#009E73", "#9E4B80", "#B88500", "#46546A", "#00878F", "#774C29")
 FONT = "DejaVu Sans"
 MODES = {"line": 0, "points": 3, "line_points": 4, "sticks": 1}
 DASHES = {"solid": 0, "dashed": 3, "dotted": 2}
@@ -87,9 +87,12 @@ def geometry(
             font_size=font_size,
             tick=2,
             mirror=1,
-            thickness=0.8,
-            major_length=4.5,
-            minor_length=2.5,
+            thickness=0.9,
+            axis_color=rgb("#111111"),
+            major_thickness=0.9,
+            minor_thickness=0.7,
+            major_length=5,
+            minor_length=2.8,
             minor_enabled=True,
             tick_count=tick_count,
         ),
@@ -112,7 +115,7 @@ def legend(
                 y_percent=-4,
                 frame=0,
                 transparent=True,
-                font_size=10,
+                font_size=11,
             ),
         ),
     )
@@ -126,16 +129,16 @@ def legend_space(count: int, height: float) -> float:
     return 0.06 + count * 13 / height if count else 0.06
 
 
-def drawing(axis: str, value: float) -> PxpDrawing:
+def drawing(axis: str, value: float, palette: str = "journal_classic") -> PxpDrawing:
     return PxpDrawing(
-        "line",
+        "DrawLine",
         (value, 0, value, 1) if axis == "x" else (0, value, 1, value),
         xcoord="bottom" if axis == "x" else "prel",
         ycoord="left" if axis == "y" else "prel",
         layer="UserBack",
-        color=rgb("#B4BDC7"),
+        color=rgb(FIGURE_PALETTES[palette].guide),
         line_width=0.75,
-        line_style=1,
+        line_style=3,
     )
 
 
@@ -200,8 +203,10 @@ def _panel(
     *,
     width: float,
     height: float,
+    palette: str,
     inset: bool = False,
     show_x: bool = True,
+    show_y: bool = True,
 ) -> PxpGraph:
     if inset and (panel.legend_notes or any(trace.label for trace in panel.traces)):
         raise PlotError(
@@ -215,6 +220,7 @@ def _panel(
         )
     traces, entries = [], []
     x_spans, y_spans = [], []
+    colors = series_colors(palette, len(panel.traces))
     for i, spec in enumerate(panel.traces):
         data.same_units(panel.traces[0].x, spec.x, panel.name)
         data.same_units(panel.traces[0].y, spec.y, panel.name)
@@ -255,10 +261,12 @@ def _panel(
             data.wave(spec.y).igor_path,
             data.wave(spec.x).igor_path,
             mode=MODES[spec.style],
-            marker=8,
-            marker_size=2.3,
-            line_width=1.45,
-            color_igor=rgb(spec.color or PALETTE[i % len(PALETTE)]),
+            marker=(8, 5, 6, 7, 22, 45, 48, 51)[i % 8],
+            marker_size=2.1 if x.size <= 30 else (1.5 if x.size <= 80 else 0.85),
+            marker_thickness=0.85 if x.size <= 80 else 0.65,
+            opaque=spec.style == "line_points",
+            line_width=spec.line_width_pt or 1.3,
+            color_igor=rgb(spec.color or colors[i]),
             line_style=DASHES[spec.dash],
             offset=(0, spec.offset_y),
             error_low=error_path,
@@ -303,6 +311,11 @@ def _panel(
             y_bounds = 1 / upper, 1 / lower
         else:
             y_bounds = padded(y_data, top_fraction=legend_space(count, height), logarithmic=log_y)
+    if not panel.y.limits and all(t.style == "sticks" for t in panel.traces):
+        if y_data[0] == 0:
+            y_bounds = 0.0, y_bounds[1]
+        elif y_data[1] == 0:
+            y_bounds = y_bounds[0], 0.0
     if panel.equal_units:
         if panel.x.scale != "linear" or panel.y.scale != "linear" or inset:
             raise PlotError(
@@ -318,23 +331,42 @@ def _panel(
                 "The limits yield an impractical plot height at equal-unit scale. Adjust the axis limits.",
             )
     style = (
-        geometry(width, height, bottom=52 if show_x else 8)
+        geometry(width, height, bottom=52 if show_x else 8, left=74 if show_y else 6)
         if not inset
-        else geometry(width, height, left=35, bottom=31, top=7, right=9, font_size=8, tick_count=3)
+        else geometry(width, height, left=35, bottom=31, top=7, right=9, font_size=9, tick_count=4)
     )
     x_axis = _axis(data, panel.name, panel.x, "bottom", x_bounds)
+    y_axis = _axis(data, panel.name, panel.y, "left", y_bounds)
+    if not show_y:
+        y_axis = replace(y_axis, label_raw="", style=replace(y_axis.style, no_label=2))
     if not show_x:
         x_axis = replace(x_axis, label_raw="", style=replace(x_axis.style, no_label=2))
+    annotations = legend(entries, notes=panel.legend_notes)
+    if annotations:
+        # Keep the legend opposite the busier end of rising/falling data.
+        xl, xh = x_bounds
+        yl, yh = y_bounds
+        mid = np.sqrt(xl) * np.sqrt(xh) if panel.x.scale == "log" else (xl + xh) / 2
+        middle_y = np.sqrt(yl) * np.sqrt(yh) if log_y else (yl + yh) / 2
+        balance = 0
+        for spec in panel.traces:
+            x = data.numeric(spec.x)
+            y = data.numeric(spec.y) + spec.offset_y
+            upper = y < middle_y if panel.y.reverse else y > middle_y
+            balance += int(np.count_nonzero(upper & (x > mid)) - np.count_nonzero(upper & (x < mid)))
+        if (-balance if panel.x.reverse else balance) > 0:
+            item = annotations[0]
+            annotations = (replace(item, style=replace(item.style, anchor="LT", x_percent=3)),)
     return PxpGraph(
         panel.name,
         tuple(traces),
         (
             x_axis,
-            _axis(data, panel.name, panel.y, "left", y_bounds),
+            y_axis,
         ),
         style=style,
-        annotations=legend(entries, notes=panel.legend_notes),
-        drawings=tuple(drawing(g.axis, g.value) for g in panel.guides),
+        annotations=annotations,
+        drawings=tuple(drawing(g.axis, g.value, palette) for g in panel.guides),
     )
 
 
@@ -401,6 +433,8 @@ def xy_graphs(data: Data, plot: XYPlot) -> tuple[str, list[PxpGraph]]:
             panel,
             width=width,
             height=height,
+            palette=plot.palette,
+            show_y=shared != "y" or index == 0,
             show_x=shared != "x" or index == len(plot.panels) - 1,
         )
         for index, (panel, width, height) in enumerate(
@@ -441,7 +475,7 @@ def xy_graphs(data: Data, plot: XYPlot) -> tuple[str, list[PxpGraph]]:
         )
         children.append(
             replace(
-                _panel(data, inset.panel, width=width, height=height, inset=True),
+                _panel(data, inset.panel, width=width, height=height, palette=plot.palette, inset=True),
                 host=host.name,
                 host_rect=rect,
             )
