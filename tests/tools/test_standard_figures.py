@@ -206,7 +206,7 @@ def test_mr_uses_only_closest_zero_readings(fields):
 def test_transport_rejects_excessive_field_offsets():
     doc = empty_document()
     doc.current = put_waves(doc, [make_wave("h", [0.01, 1]), make_wave("r", [10, 11]), make_wave("hn", [0, -1])])
-    with pytest.raises(ValueError, match="R[(]0[)]"):
+    with pytest.raises(ValueError, match=r"R[(]0[)]"):
         build(doc, {"name": "mr", "bindings": {"field": "h", "resistance": "r"}})
     with pytest.raises(ValueError, match="row by row"):
         build(doc, {"name": "hall", "bindings": {"field": "h", "raw": "r", "opposite": "hn", "other": "r"}})
