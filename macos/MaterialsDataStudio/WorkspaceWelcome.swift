@@ -30,6 +30,11 @@ struct WorkspaceWelcome: View {
             Text("Analyze measurements and prepare scientific figures.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Button("Try demo data") {
+                if let url = Bundle.main.url(forResource: "xrd_observed", withExtension: "xy") {
+                    _ = model.acceptDrop([url])
+                }
+            }.disabled(model.busy)
             DiffractionIllustration()
                 .padding(.top, 16)
                 .accessibilityHidden(true)
@@ -77,6 +82,11 @@ struct WorkspaceWelcome: View {
             } else {
                 List(model.workspace.recents, id: \.self, selection: $selectedRecent) { path in
                     recentDocument(URL(fileURLWithPath: path)).tag(path)
+                        .contextMenu {
+                            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                            Button("Remove from Recents") { model.run("recent_remove", ["path": path]) }
+                            Button("Remove missing files") { model.run("recent_remove", ["missing": true]) }
+                        }
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)

@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from matplotlib.figure import Figure
 
+from materials_data_studio import macos_figure_actions as figures
 from materials_data_studio.core.models import ModuleType
 from materials_data_studio.core.recent_documents import recent_documents, remember_document
 from materials_data_studio.core.recovery import (
@@ -103,6 +104,8 @@ class Workspace:
         self.command_output: list[str] = []
         self.table_is_wave = False
         self.kind = "welcome"
+        self.stop = figures.StopToken()
+        self.template_files: dict[str, Any] = {}
         self.import_preview: dict[str, Any] | None = None
         self.cif_structure: CifWorkspace | None = None
         self.phase: PhaseWorkspace | None = None
@@ -335,6 +338,7 @@ class Workspace:
                     return
                 parser = parse_xrd_rasx if path.suffix.lower() == ".rasx" else parse_xrd_text
                 source = import_source(path, parser)
+                self.stop.check()
                 if source.result.ambiguous and path.suffix.lower() != ".rasx":
                     from materials_data_studio.modules.xrd.parser import parse_mapped_xrd_rows
                     from materials_data_studio.tools.graph_waves import (
@@ -360,9 +364,12 @@ class Workspace:
                 else:
                     widget._finish_text_import(path, source)
             case ModuleType.MPMS:
-                widget._finish_import(path, import_source(path, parse_mpms_dc))
+                source = import_source(path, parse_mpms_dc)
+                self.stop.check()
+                widget._finish_import(path, source)
             case ModuleType.PPMS:
                 source = import_source(path, _parse_source)
+                self.stop.check()
                 kind, parsed = source.result
                 target = {"heat_capacity": widget.heat_capacity, "resistivity": widget.resistivity,
                           "generic": widget.generic}[kind]
@@ -379,7 +386,7 @@ class Workspace:
             self.cif_structure = structure
             return
         settings = {**structure.settings, **options, "width": options["width"] if options["broadened"] else None}
-        structure.apply(widget, {"settings": settings})
+        structure.apply(widget, {"settings": settings}, self.stop)
         self.analysis.checkpoint()
         self.cif_structure = None
 
@@ -402,7 +409,7 @@ class Workspace:
         elif action == "save":
             self.cif_structure.save_as(request)
         elif action == "apply":
-            self.cif_structure.apply(widget, request)
+            self.cif_structure.apply(widget, request, self.stop)
             self.analysis.checkpoint()
             self.cif_structure = None
         else:
@@ -733,6 +740,7 @@ class Workspace:
         return {
             "name": self.table_name, "start": start, "total": count,
             "columnCount": len(model.columns),
+            "stats": [figures.stats(model, col) for col in range(columns)],
             "columns": [column_title(model.table, wave, col) for wave, col, _ in model.columns[:columns]],
             "rows": [[model.value(row, col) for col in range(columns)]
                      for row in range(start, min(start + 50, count))],
@@ -757,9 +765,13 @@ class Workspace:
         if action == "open":
             path = Path(request["path"])
             if path.suffix.lower() == ".itx":
-                editor.commit(document.current, append_itx_waves(document, read_itx(path)), "Load Igor Text waves")
+                loaded = append_itx_waves(document, read_itx(path))
+                self.stop.check()
+                editor.commit(document.current, loaded, "Load Igor Text waves")
                 return self.snapshot(include_preview=False)
-            self.graph_import = GraphTextImport(path)
+            mapping = GraphTextImport(path)
+            self.stop.check()
+            self.graph_import = mapping
         elif action == "apply" and self.graph_import is not None:
             updated = self.graph_import.apply(document, request)
             editor.commit(document.current, updated, "Load general text waves")
@@ -775,7 +787,7 @@ class Workspace:
         preview = self.graph_import.preview(request)
         return {**self.snapshot(include_preview=False), "graphImport": preview}
 
-    def transfer_plot(self) -> None:
+    def transfer_plot(self, note: str = "") -> None:
         from materials_data_studio.plotting.igor_export import GraphExportState
         from materials_data_studio.tools.graph_workflows import from_plot_spec
 
@@ -785,7 +797,11 @@ class Workspace:
             raise ValueError("Import or select a dataset first.")
         state = GraphExportState("MDS", "", "", "", [])
         self.analysis.add_waves(state)
-        self.open_graph_document(from_plot_spec(spec, extra_waves=state.waves))
+        doc = from_plot_spec(spec, extra_waves=state.waves)
+        if note.strip() and doc.current.graphs:
+            first, *rest = doc.current.graphs
+            doc.current = replace(doc.current, graphs=(figures.annotated(first, note.strip()), *rest))
+        self.open_graph_document(doc)
 
     def workbench_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
         assert self.analysis is not None
@@ -837,7 +853,8 @@ class Workspace:
         if action == "graph_template_standard":
             from materials_data_studio.macos_standard_figures import build
 
-            selected, state = build(doc, request)
+            selected, state = build(doc, request, self.template_files, self.stop)
+            self.template_files.clear()
             self.editor.commit(doc.current, state, "Create Graph from Template")
             self.selection = selected
             self.graph_fit_summary = None
@@ -1027,7 +1044,11 @@ class Workspace:
             self.export_analysis(path, options)
         elif self.kind == "graph" and (self.selection or path.suffix.lower() == ".h5xp"):
             assert self.editor is not None
-            export_graph(path, self.editor.document, self.selection, options)
+            if "panels" in options:
+                doc = figures.panels(self.editor.document, options["panels"], options["columns"])
+                export_graph(path, doc, "Figure", options)
+            else:
+                export_graph(path, self.editor.document, self.selection, options)
         else:
             raise ValueError("Select a graph to export.")
 
@@ -1156,10 +1177,11 @@ class Workspace:
             dpi = min(145, 1700 / max(width, height))
             figure = Figure(figsize=(width, height), dpi=dpi)
             FigureCanvasAgg(figure)
-            IgorMatplotlibRenderer().render(figure, document, self.selection)
+            mapping = IgorMatplotlibRenderer().render(figure, document, self.selection)
+            image = render_preview(figure, transparent=True)
+            return {"preview": image, "geometry": figures.info(figure, mapping, self.selection)}
         else:
             return {"preview": None}
-        return {"preview": render_preview(figure)}
 
     def snapshot(self, *, include_preview: bool = True) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -1177,6 +1199,13 @@ class Workspace:
             "previewUnchanged": not include_preview,
             "preview": None,
         }
+        current = self.editor if self.kind == "graph" else self.analysis
+        if current is not None:
+            history = current.history
+            if history.canUndo():
+                result["undoName"] = getattr(history.command(history.position - 1), "title", "Edit Analysis")
+            if history.canRedo():
+                result["redoName"] = getattr(history.command(history.position), "title", "Edit Analysis")
         for name in ("phase", "fit", "sequence", "workbench"):
             if getattr(self, name) is None:
                 self.plots.pop(name, None)
@@ -1281,6 +1310,7 @@ class Workspace:
 
     def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request["command"]
+        self.stop = figures.StopToken(request.get("cancelFile", ""))
         if action in {"plot_redraw", "plot_cursor"}:
             for plot in self.plots.values():
                 if plot.token == request["token"]:
@@ -1434,6 +1464,24 @@ class Workspace:
                            else reset_preferences())
             self.refresh_preferences()
             return {**self.snapshot(), "preferences": preferences}
+        elif action == "recent_remove":
+            from materials_data_studio.core.recent_documents import change_recent
+
+            for item in recent_documents():
+                if item.path == request.get("path") or (request.get("missing") and not Path(item.path).exists()):
+                    change_recent(Path(item.path), pinned=None)
+        elif action == "template_files" and self.kind == "graph":
+            from materials_data_studio.macos_standard_figures import file_columns
+
+            columns = file_columns(request["paths"], self.stop)
+            self.stop.check()
+            self.template_files = columns
+            return {**self.snapshot(include_preview=False),
+                    "fileColumns": [dict(id=key, name=column.display, detail=column.unit) for key, column in columns.items()]}
+        elif action in {"recolor", "graph_zoom", "move_annotation"} and self.kind == "graph":
+            figures.graph_edit(self.editor, self.selection, request)
+        elif action == "mask" and self.table_name:
+            figures.mask(self.editor, self.table_model(), request)
         elif action == "welcome":
             self.kind = "welcome"
         elif action == "analysis":
@@ -1441,7 +1489,7 @@ class Workspace:
         elif action == "graph":
             self.start_graph()
         elif action == "transfer" and self.kind == "analysis":
-            self.transfer_plot()
+            self.transfer_plot(request.get("note", ""))
         elif action == "resume" and request["value"] in {"analysis", "graph"}:
             if ((request["value"] == "analysis" and self.analysis is None)
                     or (request["value"] == "graph" and self.editor is None)):
@@ -1490,7 +1538,19 @@ class Workspace:
         elif action == "save":
             self.save(Path(request["path"]))
         elif action == "export":
-            self.export(Path(request["path"]), request.get("options", {}))
+            path = Path(request["path"])
+            options = request.get("options", {})
+            if request.get("cancelFile") and path.suffix.lower() in {".png", ".pdf", ".svg", ".jpg", ".jpeg", ".tiff"}:
+                from tempfile import TemporaryDirectory
+
+                with TemporaryDirectory(dir=path.parent) as folder:
+                    target = Path(folder) / path.name
+                    self.export(target, options)
+                    self.stop.check()
+                    target.replace(path)
+            else:
+                self.export(path, options)
+            return self.snapshot(include_preview=False)
             if self.kind == "analysis":
                 return self.snapshot(include_preview=False)
         elif action == "send_to_igor":

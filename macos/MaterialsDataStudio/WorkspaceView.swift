@@ -28,6 +28,9 @@ struct WorkspaceView: View {
     @State private var showRecovery = false
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
+    @State private var paper = 0
+    @State private var tab = 0
+    @State private var showPanels = false
     @State private var dropTargeted = false
     @State private var showProgress = false
 
@@ -43,6 +46,9 @@ struct WorkspaceView: View {
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
             }
+            .sheet(isPresented: $model.showingActions) { actions }
+            .sheet(item: $model.template) { FigureInputEditor(model: model, template: $0) }
+            .sheet(isPresented: $showPanels) { PanelEditor(model: model) }
             .task(id: shouldPollAnalysis) { await pollAnalysis() }
             .alert("Materials Data Studio", isPresented: errorPresented) {
                 Button("OK", role: .cancel) { model.error = nil }
@@ -67,6 +73,45 @@ struct WorkspaceView: View {
             #endif
     }
 
+    private var actions: some View {
+        var commands: [WorkspaceAction] = [
+            WorkspaceAction("Open…") { model.openDocument() }
+        ]
+        if !isWelcome {
+            commands.append(WorkspaceAction("Save") { model.save() })
+            commands.append(WorkspaceAction("Import Data") { model.importData() })
+            if state.exportOptions != nil {
+                commands.append(WorkspaceAction("Export…") { showPlotExport = true })
+                commands.append(WorkspaceAction("Copy PDF") { model.copyFigure("pdf") })
+                commands.append(WorkspaceAction("Copy PNG") { model.copyFigure("png") })
+            }
+        }
+        if isGraph {
+            for item in (state.standardTemplates ?? []) + (state.graphTemplates ?? []) {
+                commands.append(WorkspaceAction(item.title ?? item.id) { model.template = item })
+            }
+            if state.traces?.isEmpty == false {
+                for item in state.figurePalettes ?? [] {
+                    commands.append(WorkspaceAction(item.name) { applyPalette(item) })
+                }
+                commands.append(WorkspaceAction("Arrange panels…") { showPanels = true })
+            }
+        } else {
+            commands.append(WorkspaceAction("Graph Editor") { model.openWorkspace("graph") })
+            commands.append(WorkspaceAction("Materials Analysis") { model.openWorkspace("analysis") })
+            if state.module == "xrd" && !items.isEmpty {
+                commands.append(WorkspaceAction("Peak Fitting") { model.run("peak_fit_open") })
+                commands.append(WorkspaceAction("Phase Search–Match") { model.run("phase_open") })
+                commands.append(WorkspaceAction("Sequential Le Bail") { model.run("sequence_open") })
+            }
+        }
+        return WorkspaceActions(model: model, commands: commands)
+    }
+
+    private func applyPalette(_ item: WorkspaceItem) {
+        model.run("recolor", ["graph": state.selected ?? "", "palette": item.id])
+    }
+
     private var shouldPollAnalysis: Bool { state.analysisJobBusy == true && model.error == nil }
 
     private var errorPresented: Binding<Bool> {
@@ -85,6 +130,7 @@ struct WorkspaceView: View {
     private var workspaceLayout: some View {
         if isWelcome {
             WorkspaceWelcome(model: model)
+                .dropDestination(for: URL.self) { urls, _ in model.acceptDrop(urls) }
                 .navigationTitle("Materials Data Studio")
                 .toolbar { secondaryCommands }
         } else {
@@ -258,6 +304,19 @@ struct WorkspaceView: View {
                 Divider()
                 Button(isGraph ? "Export Graph…" : "Export Analysis Plot…") { showPlotExport = true }
                     .disabled(state.exportOptions == nil)
+                Button("Copy PDF") { model.copyFigure("pdf") }.disabled(model.preview == nil)
+                Button("Copy PNG") { model.copyFigure("png") }.disabled(model.preview == nil)
+                if isGraph {
+                    Button("Arrange panels…") { showPanels = true }.disabled(items.isEmpty)
+                } else if let controls = state.analysisControls {
+                    ForEach(controls) { group in
+                        ForEach(group.results, id: \.self) { result in
+                            Button {
+                                if !state.hasGraph || model.mayReplace() { model.run("transfer", ["note": result]) }
+                            } label: { Text("Annotate plot: \(String(result.prefix(36)))") }
+                        }
+                    }
+                }
                 Button("Send to Igor Pro…") { model.run("send_to_igor") }
                     .disabled(model.preview == nil)
             }
@@ -513,7 +572,7 @@ struct WorkspaceView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             if let table = state.table {
-                DataTable(page: table, model: model).id(table.name)
+                DataTable(page: table, model: model).id(table.name + String(table.start))
             } else {
                 plotCanvas
             }
@@ -521,9 +580,7 @@ struct WorkspaceView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .top) {
             if showProgress {
-                ProgressView().progressViewStyle(.linear)
-                    .accessibilityLabel("Processing")
-                    .allowsHitTesting(false)
+                TaskStatus(model: model)
             }
         }
         .task(id: model.busy) {
@@ -544,16 +601,7 @@ struct WorkspaceView: View {
                         } : nil)
                             .padding(8)
                     } else if let image = model.preview {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(nsImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: max(1, (geometry.size.width - 56) * zoom),
-                                       height: max(1, (geometry.size.height - 82) * zoom))
-                                .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
-                                .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 58)
-                                .accessibilityLabel("Scientific figure")
-                        }
+                        FigureCanvas(model: model, image: image, space: geometry.size, zoom: $zoom, paper: paper)
                     } else {
                         ContentUnavailableView {
                             Label(isGraph ? "Select a Graph" : "No Measurements", systemImage: "chart.xyaxis.line")
@@ -578,14 +626,24 @@ struct WorkspaceView: View {
 
     private var zoomBar: some View {
         ControlGroup {
-            Button("Zoom Out", systemImage: "minus") { zoom = max(1, zoom - 0.25) }
-                .disabled(zoom <= 1)
+            Menu {
+                Picker("Preview background", selection: $paper) {
+                    Text("White paper").tag(0)
+                    Text("Checkerboard").tag(1)
+                    Text("System").tag(2)
+                }
+            } label: { Label("Preview background", systemImage: "checkerboard.rectangle") }
+            Button("Zoom Out", systemImage: "minus") { zoom = max(0.25, zoom - 0.25) }
+                .keyboardShortcut("-")
+                .disabled(zoom <= 0.25)
                 .help("Zoom Out")
             Button { zoom = 1 } label: { Text("\(Int(zoom * 100))%").monospacedDigit() }
+                .keyboardShortcut("0")
                 .accessibilityLabel("Reset zoom")
                 .help("Reset zoom")
-            Button("Zoom In", systemImage: "plus") { zoom = min(4, zoom + 0.25) }
-                .disabled(zoom >= 4)
+            Button("Zoom In", systemImage: "plus") { zoom = min(6, zoom + 0.25) }
+                .keyboardShortcut("+")
+                .disabled(zoom >= 6)
                 .help("Zoom In")
         }
         .labelStyle(.iconOnly)
@@ -603,31 +661,36 @@ struct WorkspaceView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else if isGraph {
-                    if let targets = state.formatting, !targets.isEmpty {
-                        FormattingInspector(model: model, targets: targets).id(state.selected)
-                    }
+                    Picker("Inspector", selection: $tab) {
+                        Text("Appearance").tag(0)
+                        Text("Axes").tag(1)
+                        Text("Fit & notes").tag(2)
+                    }.labelsHidden().pickerStyle(.segmented)
                     FigureTemplateControls(model: model)
-                    if state.selected?.isEmpty == false {
-                        GraphEditingControls(model: model).id(state.selected)
-                    }
-                    if let traces = state.traces, !traces.isEmpty {
-                        TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
-                    }
-                    if let axes = state.axes, !axes.isEmpty {
-                        ForEach(axes) { axis in
-                            AxisEditor(axis: axis) { values in model.run("axis", values) }
-                                .id(axis)
+                    if tab == 0 {
+                        if let traces = state.traces, !traces.isEmpty {
+                            Menu("Color palette") {
+                                ForEach(state.figurePalettes ?? []) { item in
+                                    Button(item.name) { applyPalette(item) }
+                                }
+                            }
+                            TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
                         }
+                        if let targets = state.formatting, !targets.isEmpty {
+                            FormattingInspector(model: model, targets: targets).id(state.selected)
+                        }
+                    } else if tab == 1 {
+                        ForEach(state.axes ?? []) { axis in
+                            AxisEditor(axis: axis) { values in model.run("axis", values) }.id(axis)
+                        }
+                    } else if state.selected?.isEmpty == false {
+                        GraphEditingControls(model: model).id(state.selected)
                         if let series = state.series, !series.isEmpty {
                             QuickFitEditor(series: series, models: state.graphFitModels ?? ["line"], summary: state.graphFitSummary) {
                                 model.run("fit", $0)
-                            }
-                                .id(state.selected)
+                            }.id(state.selected)
                         }
-                    } else {
-                        Text("Select a graph to inspect its axes.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
+                    } else { Text("Select a graph to inspect its axes.") }
                 } else {
                     tabSelector("Workspace", group: "workspace")
                     tabSelector("View", group: "plot")

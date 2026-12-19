@@ -57,6 +57,7 @@ struct CifStructureEditor: View {
             .frame(minWidth: 720, idealWidth: 880, minHeight: 450, idealHeight: 550)
             .background(Color(nsColor: .windowBackgroundColor))
             .disabled(model.busy)
+            .overlay(alignment: .top) { if model.busy { TaskStatus(model: model) } }
             .alert("CIF Structure", isPresented: Binding(
                 get: { model.error != nil }, set: { if !$0 { model.error = nil } }
             )) { Button("OK", role: .cancel) { model.error = nil } } message: { Text(model.error ?? "") }

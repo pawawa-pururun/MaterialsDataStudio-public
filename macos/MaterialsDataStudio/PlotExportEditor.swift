@@ -62,6 +62,7 @@ struct PlotExportEditor: View {
             Divider()
             HStack {
                 Spacer()
+                if model.busy { TaskStatus(model: model) }
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Export…", action: export)
                     .buttonStyle(.borderedProminent)
@@ -69,7 +70,7 @@ struct PlotExportEditor: View {
             }
             .padding(16)
         }
-        .frame(width: 450, height: 390)
+        .frame(width: 450, height: 464)
         .alert(title, isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
         } message: {
@@ -79,6 +80,11 @@ struct PlotExportEditor: View {
 
     @ViewBuilder
     private var imageOptions: some View {
+        Menu("Publication size") {
+            Button("APS / Nature · 8.6 cm") { resize(8.6) }
+            Button("Two columns · 17.8 cm") { resize(17.8) }
+            Button("Slide · 16:9") { customSize = true; options.width = 25.6; options.height = 14.4 }
+        }
         if isGraph {
             Toggle("Custom Figure Size", isOn: $customSize)
         }
@@ -120,6 +126,13 @@ struct PlotExportEditor: View {
                 }
             ))
         }
+    }
+
+    private func resize(_ width: Double) {
+        let ratio = options.width > 0 ? options.height / options.width : 0.75
+        customSize = true
+        options.width = width
+        options.height = max(2, width * ratio)
     }
 
     private func export() {

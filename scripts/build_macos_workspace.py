@@ -32,6 +32,7 @@ def build_macos_workspace(bundle: Path, *, debug: bool = False, identity: str = 
     )
     for localization in (ROOT / "macos" / "MaterialsDataStudio").glob("*.lproj"):
         shutil.copytree(localization, contents / "Resources" / localization.name, dirs_exist_ok=True)
+    shutil.copyfile(ROOT / "docs" / "demo_data" / "xrd_observed.xy", contents / "Resources" / "xrd_observed.xy")
     plist = contents / "Info.plist"
     info = plistlib.loads(plist.read_bytes()) if plist.is_file() else {
         "CFBundleIdentifier": "org.kageyamalab.MaterialsDataStudio.Workspace",

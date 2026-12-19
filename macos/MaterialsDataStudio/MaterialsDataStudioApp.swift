@@ -4,12 +4,16 @@ import Darwin
 import SwiftUI
 
 @MainActor
-final class ApplicationDelegate: NSObject, NSApplicationDelegate {
-    weak var model: WorkspaceModel?
+final class ApplicationDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+    @Published var active = WorkspaceModel()
+    var started = false
+    let models = NSHashTable<WorkspaceModel>.weakObjects()
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model else { return .terminateNow }
-        return !model.busy && !model.toolIsBusy && model.mayReplace() ? .terminateNow : .terminateCancel
+        for model in models.allObjects where model.busy || model.toolIsBusy || !model.mayReplace() {
+            return .terminateCancel
+        }
+        return .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -18,16 +22,96 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 @main
 struct MaterialsDataStudioApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
-    @StateObject private var model = WorkspaceModel()
-    @State private var showInspector = true
-    @State private var showSidebar = true
 
+    var body: some Scene {
+        WindowGroup("Materials Data Studio", id: "workspace") {
+            WorkspaceHost(delegate: delegate)
+        }
+        .defaultSize(width: 1260, height: 800)
+        .windowToolbarStyle(.unified)
+        .commands { WorkspaceMenus(model: delegate.active) }
+        Settings {
+            WorkspacePreferences(model: delegate.active)
+                .preferredColorScheme(delegate.active.colorScheme)
+        }
+    }
+}
+
+private struct WorkspaceMenus: Commands {
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject var model: WorkspaceModel
     private func openManual(_ name: String) {
         let repository = "https://github.com/pawawa-pururun/MaterialsDataStudio-public"
         if let url = URL(string: repository + "/blob/main/docs/" + name) {
             NSWorkspace.shared.open(url)
         }
     }
+
+
+    var body: some Commands {
+            UpdateCommands(model: model)
+            ToolbarCommands()
+            CommandGroup(replacing: .sidebar) {
+                Button(model.showSidebar ? "Hide Sidebar" : "Show Sidebar") { model.showSidebar.toggle() }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                    .disabled(model.workspace.kind == "welcome")
+                Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
+                    .keyboardShortcut("i", modifiers: [.control, .command])
+                    .disabled(model.workspace.kind == "welcome")
+            }
+            CommandGroup(replacing: .newItem) {
+                Button("New Window") { openWindow(id: "workspace") }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+                Button("New Analysis") { if model.mayReplace() { model.run("analysis") } }
+                    .keyboardShortcut("n")
+                Button("New Graph Document") { if model.mayReplace() { model.run("graph") } }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Open…") { model.openDocument() }.keyboardShortcut("o")
+                Divider()
+                Menu("Open Recent") {
+                    ForEach(model.workspace.recents, id: \.self) { path in
+                        Button(URL(fileURLWithPath: path).lastPathComponent) { model.open(URL(fileURLWithPath: path)) }
+                            .help(path)
+                    }
+                }
+                Button("Command Palette…") { model.showingActions = true }.keyboardShortcut("k")
+                    .disabled(model.busy || model.toolIsOpen)
+                Button("Copy PDF") { model.copyFigure("pdf") }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .disabled(model.busy || model.preview == nil)
+                Button("Copy PNG") { model.copyFigure("png") }
+                    .keyboardShortcut("c", modifiers: [.command, .option, .shift])
+                    .disabled(model.busy || model.preview == nil)
+                Button("Save") { model.save() }.keyboardShortcut("s")
+                    .disabled(model.workspace.kind == "welcome" || model.busy)
+                Button("Save As…") { model.save(asNew: true) }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(model.workspace.kind == "welcome" || model.busy)
+                Button("Workspaces") { model.run("welcome") }
+                    .disabled(model.workspace.kind == "welcome" || model.busy || model.toolIsBusy || model.toolIsOpen)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button(String(localized: "Undo") + (model.workspace.undoName.map { " " + NSLocalizedString($0, comment: "") } ?? "")) { model.run("undo") }.keyboardShortcut("z")
+                    .disabled(model.workspace.canUndo != true || model.busy)
+                Button(String(localized: "Redo") + (model.workspace.redoName.map { " " + NSLocalizedString($0, comment: "") } ?? "")) { model.run("redo") }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(model.workspace.canRedo != true || model.busy)
+            }
+            CommandGroup(replacing: .help) {
+                Button("User Manual (English)") { openManual("user_manual_en.md") }
+                Button("User Manual (Japanese)") { openManual("user_manual.md") }
+                Divider()
+                Button("Graph Editor Manual (English)") { openManual("graph_viewer_manual_en.md") }
+                Button("Graph Editor Manual (Japanese)") { openManual("graph_viewer_manual.md") }
+            }
+    }
+}
+
+private struct WorkspaceHost: View {
+    let delegate: ApplicationDelegate
+    @StateObject private var model = WorkspaceModel()
+    @State private var started = false
+    @Environment(\.controlActiveState) private var activity
 
     #if DEBUG
     private func verifyReplies(_ path: String) -> Never {
@@ -203,9 +287,9 @@ struct MaterialsDataStudioApp: App {
         }
     }
 
-    var body: some Scene {
-        Window("Materials Data Studio", id: "workspace") {
-            WorkspaceView(model: model, showInspector: $showInspector, showSidebar: $showSidebar)
+
+    var body: some View {
+            WorkspaceView(model: model, showInspector: $model.showInspector, showSidebar: $model.showSidebar)
                 .frame(minWidth: 820, minHeight: 520)
                 .controlSize(model.interfaceSize)
                 .preferredColorScheme(model.colorScheme)
@@ -213,7 +297,14 @@ struct MaterialsDataStudioApp: App {
                 .task(id: model.workspace.update?.inProgress) { await pollUpdate() }
                 .task(id: model.workspace.hasUnsaved) { await autosaveWhileDirty() }
                 .task {
-                    delegate.model = model
+                    guard !started else { return }
+                    started = true
+                    let first = !delegate.started
+                    delegate.started = true
+                    if !first {
+                        model.run("welcome")
+                        return
+                    }
                     #if DEBUG
                     if let path = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_DECODE"] {
                         verifyReplies(path)
@@ -232,56 +323,15 @@ struct MaterialsDataStudioApp: App {
                     model.run("startup")
                     #endif
                 }
-        }
-        .defaultSize(width: 1260, height: 800)
-        .windowToolbarStyle(.unified)
-        .commands {
-            UpdateCommands(model: model)
-            ToolbarCommands()
-            CommandGroup(replacing: .sidebar) {
-                Button(showSidebar ? "Hide Sidebar" : "Show Sidebar") { showSidebar.toggle() }
-                    .keyboardShortcut("s", modifiers: [.control, .command])
-                    .disabled(model.workspace.kind == "welcome")
-                Button(showInspector ? "Hide Inspector" : "Show Inspector") { showInspector.toggle() }
-                    .keyboardShortcut("i", modifiers: [.control, .command])
-                    .disabled(model.workspace.kind == "welcome")
+            .onAppear {
+                delegate.models.add(model)
+                delegate.active = model
             }
-            CommandGroup(replacing: .newItem) {
-                Button("New Analysis") { if model.mayReplace() { model.run("analysis") } }
-                    .keyboardShortcut("n")
-                Button("New Graph Document") { if model.mayReplace() { model.run("graph") } }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("Open…") { model.openDocument() }.keyboardShortcut("o")
-                Divider()
-                Button("Save") { model.save() }.keyboardShortcut("s")
-                    .disabled(model.workspace.kind == "welcome" || model.busy)
-                Button("Save As…") { model.save(asNew: true) }
-                    .keyboardShortcut("s", modifiers: [.command, .shift])
-                    .disabled(model.workspace.kind == "welcome" || model.busy)
-                Button("Workspaces") { model.run("welcome") }
-                    .disabled(model.workspace.kind == "welcome" || model.busy || model.toolIsBusy || model.toolIsOpen)
+            .onChange(of: activity) { _, value in
+                if value != .inactive { delegate.active = model }
             }
-            CommandGroup(replacing: .undoRedo) {
-                Button("Undo") { model.run("undo") }.keyboardShortcut("z")
-                    .disabled(model.workspace.canUndo != true || model.busy)
-                Button("Redo") { model.run("redo") }
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(model.workspace.canRedo != true || model.busy)
-            }
-            CommandGroup(replacing: .help) {
-                Button("User Manual (English)") { openManual("user_manual_en.md") }
-                Button("User Manual (Japanese)") { openManual("user_manual.md") }
-                Divider()
-                Button("Graph Editor Manual (English)") { openManual("graph_viewer_manual_en.md") }
-                Button("Graph Editor Manual (Japanese)") { openManual("graph_viewer_manual.md") }
-            }
-        }
-        Settings { settings }
-    }
-
-    private var settings: some View {
-        WorkspacePreferences(model: model)
-            .preferredColorScheme(model.colorScheme)
+            .onDisappear { delegate.models.remove(model) }
+            .background(WindowCloseGuard(model: model))
             #if DEBUG
             .onChange(of: model.workspace.preferences != nil) { _, ready in
                 let env = ProcessInfo.processInfo.environment
@@ -298,6 +348,40 @@ struct MaterialsDataStudioApp: App {
     }
 }
 
+// Keep SwiftUI's window delegate for normal window management and state restoration.
+private struct WindowCloseGuard: NSViewRepresentable {
+    let model: WorkspaceModel
+    final class GuardView: NSView, NSWindowDelegate {
+        weak var model: WorkspaceModel?
+        weak var previous: NSWindowDelegate?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window.delegate !== self else { return }
+            previous = window.delegate
+            window.delegate = self
+        }
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || previous?.responds(to: selector) == true
+        }
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            if previous?.responds(to: selector) == true { return previous }
+            return super.forwardingTarget(for: selector)
+        }
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            if let model, model.busy || model.toolIsBusy || !model.mayReplace() { return false }
+            return previous?.windowShouldClose?(sender) ?? true
+        }
+    }
+    func makeNSView(context: Context) -> GuardView {
+        let view = GuardView()
+        view.model = model
+        return view
+    }
+    func updateNSView(_ view: GuardView, context: Context) {}
+    static func dismantleNSView(_ view: GuardView, coordinator: ()) {
+        if view.window?.delegate === view { view.window?.delegate = view.previous }
+    }
+}
 
 private struct UpdateCommands: Commands {
     @Environment(\.openSettings) private var openSettings

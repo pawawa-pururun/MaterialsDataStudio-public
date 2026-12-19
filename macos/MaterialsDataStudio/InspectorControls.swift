@@ -264,6 +264,8 @@ private struct TraceAppearanceFields: View {
 struct DataTable: View {
     let page: TablePage
     @ObservedObject var model: WorkspaceModel
+    @State private var anchor: Cell?
+    @State private var end: Cell?
     @State private var cell: Cell?
     @State private var value = ""
 
@@ -275,8 +277,37 @@ struct DataTable: View {
 
     private let width: CGFloat = 124
 
+    private func selected(_ row: Int, _ col: Int) -> Bool {
+        guard let a = anchor, let b = end else { return false }
+        return (min(a.row, b.row)...max(a.row, b.row)).contains(row)
+            && (min(a.column, b.column)...max(a.column, b.column)).contains(col)
+    }
+
+    private func copySelection() {
+        let lines = page.rows.enumerated().compactMap { i, row -> String? in
+            let cells = row.indices.filter { selected(i, $0) }.map { row[$0] }
+            return cells.isEmpty ? nil : cells.joined(separator: "\t")
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+    }
+
+    @ViewBuilder private var selectionTools: some View {
+        if let a = anchor, let b = end, page.columns.indices.contains(a.column) {
+            HStack {
+                Text(page.stats?[a.column] ?? "").font(.caption).textSelection(.enabled)
+                Spacer()
+                Button("Copy TSV") { copySelection() }
+                Button("Mask") {
+                    model.run("mask", ["start": page.start + min(a.row, b.row), "end": page.start + max(a.row, b.row), "column": a.column])
+                }.disabled(a.column != b.column || model.busy)
+            }.padding(8)
+        } else { Text("Click to select, Shift-click for a range, double-click to edit.").font(.caption).padding(6) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            selectionTools
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 0) {
@@ -294,15 +325,18 @@ struct DataTable: View {
                             Text("\(page.start + index)").foregroundStyle(.secondary)
                                 .frame(width: 55, alignment: .trailing)
                             ForEach(Array(row.enumerated()), id: \.offset) { column, text in
-                                Button {
-                                    value = text
-                                    cell = Cell(row: page.start + index, column: column)
-                                } label: {
-                                    Text(text).lineLimit(1).frame(width: width, alignment: .trailing)
-                                        .contentShape(Rectangle())
-                                }
-                                .help(text)
-                                .buttonStyle(.plain)
+                                Text(text).lineLimit(1).frame(width: width, alignment: .trailing)
+                                    .background(selected(index, column) ? Color.accentColor.opacity(0.2) : Color.clear)
+                                    .contentShape(Rectangle()).help(text)
+                                    .onTapGesture(count: 2) {
+                                        value = text
+                                        cell = Cell(row: page.start + index, column: column)
+                                    }
+                                    .onTapGesture {
+                                        let point = Cell(row: index, column: column)
+                                        if anchor == nil || !NSEvent.modifierFlags.contains(.shift) { anchor = point }
+                                        end = point
+                                    }
                             }
                         }
                         .font(.system(.callout, design: .monospaced))
