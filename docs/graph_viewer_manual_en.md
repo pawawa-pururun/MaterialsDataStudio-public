@@ -255,7 +255,7 @@ New Arrhenius plots use 1000/T instead of 1/T. For identical data the slope is n
 | XRD parent comparison | Add reference peak positions and relative intensities or a CIF and measured wavelength (Å) to your 2θ and intensity data. |
 | Inverse susceptibility, M–H | Supply background-corrected χ−χ₀ for inversion and an optional fit in inverse units. M–H preserves sweep order and adds an inset when at least two distinct fields lie within 10% of the maximum absolute field around zero. |
 | ρ–T, Cp–T, carrier density and mobility | Supply temperature (K) and converted values. Resistivity and molar heat capacity accept a second series. |
-| MR, Hall | MR uses one positive R(0) per sweep to compute the percentage change. Hall checks opposite fields row by row and halves the signal difference. |
+| MR, Hall | MR uses the mean positive resistance at zero field. If no exact zero exists, it takes the closest readings within 0.5% of the peak absolute field. Hall halves the signal difference when the paired fields sum to zero within the same tolerance on each row. |
 | Arrhenius, 3D Mott VRH | Supply T (K) and ρ (Ω cm) to plot ln(ρ / 1 Ω cm) against 1000/T or T⁻¹⁄⁴. |
 | Bands + DOS, phonons | Supply path coordinates and energies relative to the Fermi level or frequencies. The DOS panel shares the energy axis. |
 | Nyquist, Raman, XPS | Supply Re Z and original Im Z for an equal-scale Nyquist plot. Raman offsets a second series. XPS reverses binding energy and plots measured minus supplied model below. Background and component curves are optional. |
@@ -268,9 +268,11 @@ New Arrhenius plots use 1000/T instead of 1/T. For identical data the slope is n
 3. Use the preview to confirm the column and unit for each role. Recognizable headers are suggested. Leave **Data rows** blank to use every row, or enter `1:50` for the first 50 measurement rows, excluding headings and comments.
 4. Click **Create Graph** to add an editable figure and its plotting waves to the current document. Existing waves and graphs are retained. One Undo removes the entire addition. Edit, save as `.mdsg` or export as with other graphs.
 
-**To repeat a figure**, assign the inputs and choose **Save template…**. Next time, select the name under **My templates** and add files in the same order. The dialog matches column headings or document wave paths and reuses units, row ranges, series count, custom legend labels and normalization. Assign ambiguous or missing columns manually. Follow the prompt at the bottom and supply masses, CIFs and wavelengths again. Measurement data is excluded. Save under the same name to update a template.
+**To repeat a figure**, assign the inputs and choose **Save template…**. Next time, select the name under **My templates** and add files in the same order. The dialog matches column headings or document wave paths and reuses units, row ranges, series count, custom legend labels and normalization. Assign ambiguous or missing columns manually. Qt restores masses, phase labels and wavelengths. Check these against the new sample and measurement conditions and select the CIFs again. Measurement data is excluded. Save under the same name to update a template.
 
 For **XRD stacked scans**, drop up to eight two-column measurements together with parent CIF files, or use **Add reference CIF…**. Check the bottom-to-top order and enter the measured wavelength for each phase.
+
+On macOS, add up to five CIFs for stacked scans or parent comparisons and six for Rietveld plots. All phases share the measured wavelength. You can normalize each scan to a maximum of 100 or normalize a condition map by its global maximum.
 
 | Template | Inputs |
 |---|---|

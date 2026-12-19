@@ -54,6 +54,7 @@ from materials_data_studio.tools.graph_templates import (
     add_template,
     clean_label,
     heading_parts,
+    parse_wavelength,
     read_template_table,
     template_slots,
 )
@@ -66,7 +67,7 @@ DATA_FILES = "Measurement files (*.csv *.tsv *.txt *.dat *.xy *.rasx);;All files
 DESCRIPTIONS: dict[TemplateKind, str] = {
     **dict.fromkeys(STANDARD, "Check the listed quantities and units before plotting."),
     "inverse_chi": "Supply background-corrected susceptibility. The optional fit must already be in inverse units.",
-    "mr": "Select a single sweep with exactly one positive resistance at zero field.",
+    "mr": "MR averages positive readings at zero field. If absent, the closest readings within 0.5% of peak field are used.",
     "hall": "Pair H and −H values row by row. Use the same units for each pair.",
     "nyquist": "Enter Im Z with its original sign. The vertical axis displays −Im Z.",
     "arrhenius": "Enter T in K and resistivity in Ω cm. The logarithm uses 1 Ω cm as reference.",
@@ -102,7 +103,8 @@ class PhaseControls(QWidget):
         super().__init__(parent)
         self.expect_cif = False
         self.cif: Path | None = None
-        self.label = QLineEdit(f"Phase {number}")
+        self.default_label = f"Phase {number}"
+        self.label = QLineEdit(self.default_label)
         self.label.setPlaceholderText(tr("Phase label"))
         self.wavelength = QLineEdit()
         self.wavelength.setPlaceholderText(tr("Wavelength (Å)"))
@@ -120,12 +122,12 @@ class PhaseControls(QWidget):
         self.changed = changed
 
     def choose_cif(self) -> None:
-        name, _filter = QFileDialog.getOpenFileName(self, tr("Select reference CIF"), "", "CIF (*.cif)")
+        name, _filter = QFileDialog.getOpenFileName(self, tr("Select reference CIF"), "", "CIF (*.cif *.CIF)")
         if name:
             self.set_cif(Path(name).resolve())
 
     def set_cif(self, path: Path | None) -> None:
-        if path and (self.label.text().startswith("Phase ") or (self.cif and self.label.text() == self.cif.stem)):
+        if path and (self.label.text() == self.default_label or (self.cif and self.label.text() == clean_label(self.cif.stem))):
             self.label.setText(clean_label(path.stem))
         self.expect_cif = False
         self.cif = path
@@ -141,11 +143,9 @@ class PhaseControls(QWidget):
         wavelength = None
         if self.cif is not None:
             try:
-                wavelength = float(wave)
+                wavelength = parse_wavelength(wave)
             except ValueError as error:
                 raise ValueError(tr("Enter the measured X-ray wavelength in Å.")) from error
-            if not np.isfinite(wavelength) or wavelength <= 0:
-                raise ValueError(tr("Enter the measured X-ray wavelength in Å."))
         return Phase(self.label.text().strip(), self.cif, wavelength)
 
 
@@ -360,7 +360,11 @@ class GraphTemplateDialog(QDialog):
             elif not row.slot.required:
                 fields[key] = None
         recipe = dict(kind=self.current_kind(), palette=self.palette_combo.currentData(), count=self.scan_count.value(), normalize=self.normalize.isChecked(),
-                      phases=[bool(row.cif or row.expect_cif) for row in self.phase_rows], fields=fields)
+                      phases=[bool(row.cif or row.expect_cif) for row in self.phase_rows],
+                      phase_labels=["" if row.cif and row.label.text() == clean_label(row.cif.stem)
+                                    else row.label.text().strip() for row in self.phase_rows],
+                      phase_wavelengths=[row.wavelength.text().strip() for row in self.phase_rows],
+                      mass=self.mass.text().strip(), molar=self.molar.text().strip(), fields=fields)
         if self.figure is not None:
             recipe = dict(figure=self.figure, fields=fields)
         if not self.store_presets({**self.saved, name: recipe}):
@@ -426,16 +430,19 @@ class GraphTemplateDialog(QDialog):
             self.preset.setCurrentIndex(0)
             self.phase_count.setValue(self.phase_count.minimum())
             self.change_template()
-            self.mass.clear()
-            self.molar.clear()
+            self.mass.setText(str(recipe.get("mass", "")))
+            self.molar.setText(str(recipe.get("molar", "")))
             self.custom_scan_count = True
             self.scan_count.setValue(recipe["count"])
             self.normalize.setChecked(recipe["normalize"])
             self.phase_count.setValue(len(recipe["phases"]))
+            saved_labels = recipe.get("phase_labels", [])
+            saved_wavelengths = recipe.get("phase_wavelengths", [])
             for i, phase in enumerate(self.phase_rows):
                 phase.set_cif(None)
-                phase.label.setText(f"Phase {i+1}")
-                phase.wavelength.clear()
+                label = saved_labels[i] if i < len(saved_labels) and saved_labels[i] else f"Phase {i+1}"
+                phase.label.setText(label)
+                phase.wavelength.setText(saved_wavelengths[i] if i < len(saved_wavelengths) else "")
                 phase.expect_cif = recipe["phases"][i]
                 if phase.expect_cif:
                     phase.choose.setText(tr("Select reference CIF"))

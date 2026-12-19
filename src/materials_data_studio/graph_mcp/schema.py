@@ -102,6 +102,7 @@ class MolarSusceptibility(Derived):
 class Magnetoresistance(Derived):
     op: Literal["magnetoresistance"]
     field: Id
+    average_zero: bool = Field(default=False, description="Average repeated zero-field readings.")
     zero_tolerance: float = Field(
         default=0, ge=0, description="Zero-field tolerance in the field wave's units."
     )

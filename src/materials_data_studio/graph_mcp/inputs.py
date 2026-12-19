@@ -255,4 +255,7 @@ def finite(values: Array, field: str) -> None:
 
 
 def unit_key(unit: str) -> str:
-    return unit.replace(" ", "").replace("µ", "u").replace("μ", "u").replace("Ω", "ohm")
+    key = unit.replace(" ", "").replace("µ", "u").replace("μ", "u").replace("Ω", "ohm")
+    if key in {"deg", "Deg", "deg.", "°", "°2θ", "Degree", "degrees", "Degrees"}:
+        return "degree"
+    return {"Kelvin": "K", "kelvin": "K", "Oersted": "Oe", "oersted": "Oe", "oe": "Oe"}.get(key, key)

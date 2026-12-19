@@ -894,5 +894,10 @@
 "Heat-capacity uncertainty" = "熱容量の不確かさ";
 "Supplied Cp/T model" = "計算済みCp/Tモデル";
 "Select reference CIF…" = "参照CIFを選択…";
+"Remove reference CIF" = "参照CIFを削除";
+"Select at most %d more CIF files." = "追加できるCIFファイルはあと%d件までです。";
+"Add reference CIF…" = "参照CIFを追加…";
+"Normalize each scan to 100" = "各スキャンの最大値を100に規格化";
+"Normalize to global maximum" = "全体の最大値で規格化";
 "Use peak columns" = "ピーク列を使用";
 "Color palette" = "カラーパレット";

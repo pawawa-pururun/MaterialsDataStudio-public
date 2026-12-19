@@ -60,7 +60,7 @@ INTENSITY_LABEL = "Intensity (arb. units)"
 
 
 def _angles(data: Data, name: str) -> Array:
-    data.require_unit(name, {"degree", "degrees", "deg", "°"}, "degrees 2θ")
+    data.require_unit(name, {"degree"}, "degrees 2θ")
     values = data.numeric(name)
     finite(values, name)
     if (values < 0).any() or (values > 180).any():

@@ -208,7 +208,7 @@ def _compute(
     paired(raw, field_values, transform.name)
     if isinstance(transform, MolarSusceptibility):
         data.require_unit(transform.wave, {"emu"}, "emu")
-        data.require_unit(transform.field, {"Oe", "oe", "oersted"}, "Oe")
+        data.require_unit(transform.field, {"Oe"}, "Oe")
         result, _ = calculate_susceptibility(
             raw,
             field_values,
@@ -219,13 +219,15 @@ def _compute(
     finite(field_values, transform.field)
     if isinstance(transform, Magnetoresistance):
         zero = np.flatnonzero(np.abs(field_values) <= transform.zero_tolerance)
-        if len(zero) != 1 or not np.isfinite(raw[zero[0]]) or raw[zero[0]] <= 0:
+        if len(zero) > 1 and not transform.average_zero:
+            raise PlotError("zero_field_reference", transform.name, "Select a sweep with one R(0) inside the tolerance.")
+        if len(zero) == 0 or not np.isfinite(raw[zero]).all() or (raw[zero] <= 0).any():
             raise PlotError(
                 "zero_field_reference",
                 transform.name,
-                "Select a sweep with one finite positive R(0) inside the specified tolerance.",
+                "Select a sweep with finite positive R(0) inside the specified tolerance.",
             )
-        reference = raw[zero[0]]
+        reference = float(np.mean(raw[zero]))
         return 100 * (raw - reference) / reference, "%", valid
     assert isinstance(transform, Antisymmetrize)
     other = data.numeric(transform.other)
