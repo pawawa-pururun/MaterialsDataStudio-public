@@ -343,7 +343,7 @@ struct PhaseSearchEditor: View {
                     Text(LocalizedStringKey(field.label))
                     TextField(LocalizedStringKey(field.label), text: Binding(
                         get: { draft[field.id] ?? display(field) }, set: { draft[field.id] = $0 }
-                    ))
+                    ), prompt: Text("Enter value"))
                     .labelsHidden()
                     .frame(minWidth: 65, maxWidth: 115)
                     .monospacedDigit()

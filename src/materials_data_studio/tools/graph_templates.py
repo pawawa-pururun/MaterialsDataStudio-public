@@ -29,12 +29,14 @@ from materials_data_studio.graph_mcp.schema import (
     Binary,
     CifReference,
     Column,
+    ConditionScan,
     FigurePlot,
     Guide,
     Inset,
     Log,
     Magnetoresistance,
     MapLongTable,
+    MapScans,
     MolarCp,
     MolarSusceptibility,
     Panel,
@@ -129,6 +131,21 @@ STANDARD: dict[TemplateKind, tuple[str, tuple[Slot, ...]]] = {
 TEMPLATE_NAMES.update({key: title for key, (title, _) in STANDARD.items()})
 
 
+VARIABLE_SERIES = {"bands": "band", "phonon": "frequency", "xps": "component",
+                   "rho_t": "rho", "cp_t": "cp", "raman": "intensity"}
+
+
+def series_slots(kind: TemplateKind, count: int) -> tuple[Slot, ...]:
+    slots = STANDARD[kind][1]
+    if kind not in VARIABLE_SERIES:
+        return slots
+    prefix = VARIABLE_SERIES[kind]
+    base = next(s for s in slots if s.key == prefix)
+    first = 2 if kind == "xps" else 3
+    return slots + tuple(replace(base, key=f"{prefix}{i}", label=f"{base.label} {i}", required=False)
+                         for i in range(first, count + 1))
+
+
 def _curve_style(count: int) -> Literal["line", "line_points"]:
     return "line" if count > 80 else "line_points"
 
@@ -141,7 +158,7 @@ def _impedance_bounds(values: Array) -> tuple[float, float]:
 
 def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_classic") -> XYPlot:
     colors = FIGURE_PALETTES[palette]
-    slots = STANDARD[kind][1]
+    slots = series_slots(kind, 28)
     x, y = slots[0].key, slots[1].key
     xlabel, ylabel = slots[0].label, slots[1].label
     guides = []
@@ -190,7 +207,7 @@ def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_
         derive(data, Scale(op="scale", wave=y, name="negative_imag", factor=-1, unit=data.unit(y)))
         y, ylabel = "negative_imag", "−Im Z"
     elif kind == "xps":
-        extras = ["model", "background", "component"]
+        extras = [slot.key for slot in slots[2:]]
         data.same_units(y, "model", "model")
         derive(data, Binary(op="subtract", wave=y, other="model", name="residual", unit=data.unit(y)))
     else:
@@ -212,7 +229,10 @@ def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_
     labels.update(inverse="Inverse susceptibility", intensity="Observed" if kind == "xps" else "Intensity 1")
     traces = []
     branches = kind in {"bands", "phonon"}
+    offset = 0.0
     for i, key in enumerate(keys):
+        if i and kind in VARIABLE_SERIES:
+            data.same_units(y, key, key)
         trace = Trace(name=key, x=x, y=key)
         if len(keys) > 1 and not branches:
             trace.label = labels[key]
@@ -226,8 +246,9 @@ def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_
             trace.color = colors.background
             trace.dash = "dashed"
             trace.line_width_pt = 0.95
-        elif key == "component":
-            trace.color = next(c for c in colors.series[1:] if c != colors.fit)
+        elif key.startswith("component"):
+            components = [c for c in colors.series[1:] if c != colors.fit]
+            trace.color = components[(int(key[9:] or "1") - 1) % len(components)]
             trace.line_width_pt = 1.0
         elif kind in {"nyquist", "xps", "inverse_chi"}:
             trace.color = colors.observed if len(keys) > 1 else colors.single
@@ -235,7 +256,8 @@ def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_
         elif kind != "raman":
             trace.style = _curve_style(data.numeric(key).size)
         if kind == "raman" and i:
-            trace.offset_y = float(np.max(data.numeric(y)) - np.min(data.numeric(key)) + 0.1 * np.ptp(data.numeric(y)))
+            offset += float(np.max(data.numeric(keys[i - 1])) - np.min(data.numeric(key)) + 0.1 * np.ptp(data.numeric(y)))
+            trace.offset_y = offset
         traces.append(trace)
     panel = Panel(name="main_plot", x=axis(xlabel, x, kind == "xps"), y=axis(ylabel, y),
                   traces=traces, guides=guides, equal_units=kind == "nyquist")
@@ -523,8 +545,17 @@ def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifRefere
             for i, label in enumerate(request.scan_labels, 1)
         ], normalization="peak100" if request.normalize else "none", references=refs)
     if request.kind == "xrd_map":
-        return XrdMap(kind="xrd_map", data=MapLongTable(kind="long_table", x="angle", condition="condition",
-                                                       intensity="intensity"),
+        source: MapLongTable | MapScans
+        if "scan_1" in request.bindings:
+            conditions = data.numeric("condition")
+            if len(conditions) != len(request.scan_labels):
+                raise ValueError("Provide one condition per scan.")
+            source = MapScans(kind="scans", scans=[
+                ConditionScan(x=_scan_angle(request, f"angle_{i}", f"scan_{i}"), y=f"scan_{i}", condition=float(value))
+                for i, value in enumerate(conditions, 1)])
+        else:
+            source = MapLongTable(kind="long_table", x="angle", condition="condition", intensity="intensity")
+        return XrdMap(kind="xrd_map", data=source,
                       condition_label=_axis_label(request, "condition", "Condition"),
                       condition_unit=data.unit("condition"),
                       normalization="global_max" if request.normalize else "none")
@@ -636,6 +667,10 @@ def add_template(
     data = Data(folder=f"root:Templates:Figure_{i}")
     peak_phases = tuple(i for i, phase in enumerate(request.phases, 1) if phase.cif is None)
     slots = template_slots(request.kind, len(request.scan_labels), peak_phases)
+    if request.kind in VARIABLE_SERIES:
+        slots = series_slots(request.kind, 28)
+    if request.kind == "xrd_map" and "scan_1" in request.bindings:
+        slots = (slots[1], *template_slots("xrd_stack", len(request.scan_labels)))
     for slot in slots:
         binding = request.bindings.get(slot.key)
         if binding is None:

@@ -131,9 +131,9 @@ struct SequenceEditor: View {
 
     private var labelEditor: some View {
         Form {
-            TextField("Sequence", text: $name)
-            TextField("Condition", text: $variable)
-            TextField("Unit", text: $unit)
+            TextField("Sequence", text: $name, prompt: Text("Series A"))
+            TextField("Condition", text: $variable, prompt: Text("300"))
+            TextField("Unit", text: $unit, prompt: Text("K"))
             Button("Apply") {
                 model.run("sequence_labels", ["name": name, "variable": variable, "unit": unit]) { ok in
                     if ok { editLabels = false }
@@ -159,8 +159,8 @@ struct SequenceEditor: View {
             GridRow {
                 HStack {
                     Text("2θ (°)")
-                    TextField("Minimum", text: $minimum)
-                    TextField("Maximum", text: $maximum)
+                    TextField("Minimum", text: $minimum, prompt: Text("0"))
+                    TextField("Maximum", text: $maximum, prompt: Text("100"))
                 }
                 Button("Use measured limits") { minimum = ""; maximum = "" }
             }
@@ -216,7 +216,7 @@ struct SequenceEditor: View {
                     .lineLimit(1).help(row.name)
                 Spacer()
                 TextField("Condition", text: Binding(get: { conditions[row.id] ?? row.condition },
-                                                     set: { conditions[row.id] = $0 }))
+                                                     set: { conditions[row.id] = $0 }), prompt: Text("300"))
                     .frame(width: 95).onSubmit { update(row, row.enabled) }
                 if let draft = conditions[row.id], draft != row.condition {
                     Button { update(row, row.enabled) } label: { Image(systemName: "checkmark.circle") }
@@ -297,8 +297,8 @@ struct SequenceEditor: View {
     private func assignmentEditor(_ row: RefinementState.Pattern) -> some View {
         Form {
             Text(row.name).font(.headline)
-            TextField("Branch", text: $branch)
-            TextField("Segment", text: $segment)
+            TextField("Branch", text: $branch, prompt: Text("A"))
+            TextField("Segment", text: $segment, prompt: Text("1"))
             HStack {
                 Button("Cancel") { assignment = nil }
                 Button("Apply") {
@@ -312,10 +312,10 @@ struct SequenceEditor: View {
 
     private var conditionEditor: some View {
         Form {
-            TextField("Prefix", text: $prefix)
-            TextField("Suffix", text: $suffix)
-            TextField("Regular expression", text: $expression)
-            TextField("Scale factor", text: $factor)
+            TextField("Prefix", text: $prefix, prompt: Text("run_"))
+            TextField("Suffix", text: $suffix, prompt: Text("_K"))
+            TextField("Regular expression", text: $expression, prompt: Text("[0-9]+"))
+            TextField("Scale factor", text: $factor, prompt: Text("1"))
             HStack {
                 Button("Cancel") { infer = false }
                 Button("Apply") {

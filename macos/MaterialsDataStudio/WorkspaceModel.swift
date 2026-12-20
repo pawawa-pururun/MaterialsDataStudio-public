@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class WorkspaceModel: ObservableObject {
+    static let recentsChanged = Notification.Name("MDSRecentsChanged")
+    @Published var showInspector = true
+    @Published var showSidebar = true
     var reopenSequence = false
     @Published var workspace = WorkspaceState()
     @Published var preview: NSImage?
@@ -14,6 +17,50 @@ final class WorkspaceModel: ObservableObject {
     @Published var workbenchPlotInfo: PlotInfo?
     @Published var workbenchPreview: NSImage?
     @Published var busy = false
+    @Published var template: FigureTemplate?
+    @Published var showingActions = false
+    @Published var operation = ""
+    @Published var cancelFile: URL?
+    @Published var stopping = false
+
+    func stop() {
+        guard let marker = cancelFile else { return }
+        do {
+            try Data().write(to: marker, options: .atomic)
+            pendingImports = []
+            stopping = true
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func acceptDrop(_ urls: [URL]) -> Bool {
+        guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL }), !busy else { return false }
+        if urls.count == 1 && ["mdss", "mdsession", "mdsg", "pxp", "h5xp"].contains(urls[0].pathExtension.lowercased()) {
+            open(urls[0])
+            return true
+        }
+        if workspace.hasAnalysis && !mayReplace() { return false }
+        run("analysis") { ok in
+            if ok { _ = self.importFiles(urls) }
+        }
+        return true
+    }
+
+    func copyFigure(_ suffix: String) {
+        guard !busy, preview != nil else { return }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
+        run("export", ["path": file.path, "options": ["dpi": 600]]) { ok in
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard ok else { return }
+            do {
+                let data = try Data(contentsOf: file)
+                let board = NSPasteboard.general
+                board.clearContents()
+                if !board.setData(data, forType: suffix == "pdf" ? .pdf : .png) {
+                    self.error = String(localized: "Could not copy figure.")
+                }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
     @Published var requestedUpdateCheck = false
     @Published var error: String?
     private let engine = WorkspaceEngine()
@@ -81,10 +128,26 @@ final class WorkspaceModel: ObservableObject {
         var request = values
         let appearance = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
         request["systemTheme"] = appearance == .darkAqua ? "dark" : "light"
+        switch command {
+        case "template_files", "import", "graph_import_open": operation = String(localized: "Reading data…")
+        case "graph_template_standard", "graph_template_apply": operation = String(localized: "Building figure…")
+        case "cif_edit_apply": operation = String(localized: "Calculating CIF…")
+        case "export": operation = String(localized: "Exporting figure…")
+        default: operation = String(localized: "Processing")
+        }
+        let formats = ["png", "pdf", "svg", "jpg", "jpeg", "tiff"]
+        let graphical = command == "export" && formats.contains(((values["path"] as? String ?? "") as NSString).pathExtension.lowercased())
+        if graphical || ["template_files", "import", "graph_import_open", "cif_edit_apply", "graph_template_standard", "graph_template_apply"].contains(command) {
+            cancelFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            request["cancelFile"] = cancelFile?.path
+        }
         busy = true
         Task {
             var succeeded = false
             defer {
+                if let marker = cancelFile { try? FileManager.default.removeItem(at: marker) }
+                cancelFile = nil
+                stopping = false
                 busy = false
                 completion?(succeeded)
                 openQueuedDocumentIfReady()
@@ -94,6 +157,7 @@ final class WorkspaceModel: ObservableObject {
                 if result.previewUnchanged {
                     result.preview = workspace.preview
                     result.plotInfo = workspace.plotInfo
+                    result.geometry = workspace.geometry
                 } else if result.preview != workspace.preview {
                     preview = result.preview.flatMap { NSImage(data: $0) }
                 }
@@ -124,7 +188,13 @@ final class WorkspaceModel: ObservableObject {
                     workbenchPreview = nil
                     workbenchPlotInfo = nil
                 }
+                if ["open", "save"].contains(command), let path = result.path {
+                    NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: path))
+                }
                 workspace = result
+                if ["open", "save", "recent_remove"].contains(command) {
+                    NotificationCenter.default.post(name: Self.recentsChanged, object: result.recents)
+                }
                 succeeded = true
             } catch {
                 self.error = error.localizedDescription

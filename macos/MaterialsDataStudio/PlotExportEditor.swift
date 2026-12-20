@@ -62,14 +62,15 @@ struct PlotExportEditor: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                if model.busy { TaskStatus(model: model) }
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.busy)
                 Button("Export…", action: export)
                     .buttonStyle(.borderedProminent)
                     .disabled(model.busy || (isData && selectedSeries.isEmpty) || (isImage && !dimensionsAreValid))
             }
             .padding(16)
         }
-        .frame(width: 450, height: 390)
+        .frame(width: 450, height: 464)
         .alert(title, isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
         } message: {
@@ -79,15 +80,20 @@ struct PlotExportEditor: View {
 
     @ViewBuilder
     private var imageOptions: some View {
+        Menu("Publication size") {
+            Button("APS / Nature · 8.6 cm") { resize(8.6) }
+            Button("Two columns · 17.8 cm") { resize(17.8) }
+            Button("Slide · 16:9") { customSize = true; options.width = 25.6; options.height = 14.4 }
+        }
         if isGraph {
             Toggle("Custom Figure Size", isOn: $customSize)
         }
         if !isGraph || customSize {
-            TextField("Width (cm)", value: $options.width, format: .number)
-            TextField("Height (cm)", value: $options.height, format: .number)
+            TextField("Width (cm)", value: $options.width, format: .number, prompt: Text("8.6"))
+            TextField("Height (cm)", value: $options.height, format: .number, prompt: Text("6.4"))
         }
         if !isVector {
-            TextField("Resolution (DPI)", value: $options.dpi, format: .number)
+            TextField("Resolution (DPI)", value: $options.dpi, format: .number, prompt: Text("600"))
         }
         if canBeTransparent {
             Toggle("Transparent Background", isOn: $options.transparent)
@@ -120,6 +126,13 @@ struct PlotExportEditor: View {
                 }
             ))
         }
+    }
+
+    private func resize(_ width: Double) {
+        let ratio = options.width > 0 ? options.height / options.width : 0.75
+        customSize = true
+        options.width = width
+        options.height = max(2, width * ratio)
     }
 
     private func export() {

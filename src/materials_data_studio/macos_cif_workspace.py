@@ -59,7 +59,7 @@ class CifWorkspace:
         update_cif_tables(document, cell, sites, symmetry)
         return document
 
-    def apply(self, widget: Diffraction, request: dict[str, Any]) -> None:
+    def apply(self, widget: Diffraction, request: dict[str, Any], stop: Any = None) -> None:
         values = request["settings"]
         lower, upper, wavelength, step, scale, offset = map(float, (values["minimum"], values["maximum"], values["wavelength"],
                                                                   values["step"], values["scale"], values["offset"]))
@@ -75,6 +75,8 @@ class CifWorkspace:
         document = self.edited_document(request) if "cell" in request else self.document
         pattern = simulate_cif(document, wavelength_a=wavelength, two_theta_range=(lower, upper), fwhm_deg=width,
                                profile_step_deg=step, radiation=radiation)
+        if stop is not None:
+            stop.check()
         widget._finish_cif_import(document.source_path, document, settings, pattern)
 
     def save_as(self, request: dict[str, Any]) -> None:

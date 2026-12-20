@@ -28,6 +28,7 @@ from materials_data_studio.plotting.igor_export import (
 class Revision:
     def __init__(self, session: AnalysisSession, before: WorkspaceSnapshot, after: WorkspaceSnapshot):
         self.session, self.before, self.after = session, before, after
+        self.title = session.operation
 
     def undo(self) -> None:
         self.session.restore(self.before)
@@ -42,6 +43,7 @@ class AnalysisSession:
         self.state = state
         self.modules: dict[ModuleType, Any] = {}
         self.history = EditHistory()
+        self.operation = "Edit Analysis"
         self.fingerprinter = WorkspaceFingerprinter()
         self.recovery_path = None
         self.reset()

@@ -216,6 +216,17 @@ Density normalization includes finite observations outside explicit bins, so a t
 
 ## 5. Creating graphs, traces and axes
 
+### Creating figures on macOS
+
+1. Choose a category in **Figure Templates** or search by name with **⌘K**. Drop measurement files such as RASX, XY, CSV or DAT on the sheet and search the wave list for each input. New file columns appear first. Check the measured wavelength when using a reference CIF. Cu Kα and Mo Kα buttons fill in common values.
+2. Use **Input options** to set rows (one-based and inclusive, for example 1:50), override units or label comparison scans. A unit override does not rescale values. Follow the required-input hint. Saved figures also accept numeric file columns. Select matching document waves for matrices or text.
+3. **Add series** allows up to 28 bands, phonon branches, XPS components, ρ–T, Cp–T or Raman series. In XRD maps, **One condition per scan** accepts two to eight scans on a common angle grid. Provide a condition column with one value per scan in order.
+4. Change the palette under **Appearance** or switch to **Axes** or **Fit & notes**. Pinch or use **⌘+ / ⌘− / ⌘0** to change preview magnification. Hover to read primary coordinates on an individual graph. Drag a rectangle to change axis limits or drag a legend or annotation to reposition it. White paper, checkerboard and system backgrounds affect the preview only.
+5. **⌘⇧C** copies PDF and **⌥⌘⇧C** copies 600 dpi PNG. Choose **Arrange panels…** from the save and export menu. Assign individual graphs to a 2×2, 1×3 or 3×1 grid to export one lettered PDF or SVG. Original graphs stay intact.
+
+Click a table cell and Shift-click to select a range on the current page. Inspect column statistics and copy TSV. **Mask** replaces selected floating-point cells in one column with NaN and supports undo. Double-click to edit a cell. For more than 64 columns use the column controls in the inspector.
+
+
 ### Turn your own figure into a template
 
 On macOS, choose **Figure Templates > Save Figure as Template…** in the SwiftUI inspector. Import new data into the document, select the saved name from the same menu, check the wave assignments and click **Create Graph**. The steps below apply to Windows and Linux.

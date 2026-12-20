@@ -80,7 +80,7 @@ struct RefinementOptionsEditor: View {
     }
 
     private func number(_ label: LocalizedStringKey, _ value: Binding<Double>) -> some View {
-        TextField(label, value: value, format: .number.precision(.significantDigits(1...14)))
+        TextField(label, value: value, format: .number.precision(.significantDigits(1...14)), prompt: Text("0"))
     }
 
     private func rangeFields(_ pair: Binding<[Double]>) -> some View {
@@ -97,7 +97,7 @@ struct RefinementOptionsEditor: View {
             }
             selection("Radiation", $options.radiation, state.choices["radiation"]?.items ?? [])
                 .onChange(of: options.radiation) { _, _ in options.wavelength = nil }
-            TextField("Wavelength (Å)", value: $options.wavelength, format: .number.precision(.significantDigits(1...12)))
+            TextField("Wavelength (Å)", value: $options.wavelength, format: .number.precision(.significantDigits(1...12)), prompt: Text("1.5406"))
             number("Doublet intensity ratio", $options.alpha2_ratio)
             number("Grouping factor", $options.peak_grouping)
             selection("Weighting", $options.weighting, ["uniform", "poisson", "custom"])
@@ -129,7 +129,7 @@ struct RefinementOptionsEditor: View {
                     selection("Initial value", Binding(get: { options.policies[key] ?? "" }, set: {
                         options.policies[key] = $0.isEmpty ? nil : $0
                     }), [""] + state.policies)
-                    TextField("Reference", value: $options.values[key], format: .number.precision(.significantDigits(1...14)))
+                    TextField("Reference", value: $options.values[key], format: .number.precision(.significantDigits(1...14)), prompt: Text("0"))
                     if let pair = Binding($options.bounds[key]) {
                         rangeFields(pair)
                         Button("Reset bounds") { options.bounds[key] = nil }
@@ -154,14 +154,14 @@ struct RefinementOptionsEditor: View {
         Section {
             HStack {
                 Toggle("Enabled", isOn: item.enabled)
-                TextField("Name", text: item.name)
+                TextField("Name", text: item.name, prompt: Text("Series A"))
                 Button("Move Up") { options.stages.swapAt(i, i - 1) }.disabled(i == 0)
                 Button("Move Down") { options.stages.swapAt(i, i + 1) }.disabled(i + 1 == options.stages.count)
                 Button("Duplicate") { options.stages.insert(item.wrappedValue, at: i + 1) }
                 Button("Remove") { options.stages.remove(at: i) }
             }
-            TextField("Cycles", value: item.cycles, format: .number)
-            TextField("Maximum evaluations", value: item.max_evaluations, format: .number)
+            TextField("Cycles", value: item.cycles, format: .number, prompt: Text("5"))
+            TextField("Maximum evaluations", value: item.max_evaluations, format: .number, prompt: Text("100"))
             number("Tolerance", item.tolerance)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)]) {
                 ForEach(state.parameters, id: \.self) { key in
@@ -179,7 +179,7 @@ struct RefinementOptionsEditor: View {
             selection("Background", $options.background, state.backgrounds)
             number("Background smoothness", $options.smoothness)
             number("Convergence ratio", $options.background_ratio)
-            TextField("Maximum iterations", value: $options.background_iterations, format: .number)
+            TextField("Maximum iterations", value: $options.background_iterations, format: .number, prompt: Text("100"))
             selection("On failure", $options.failure, state.failures)
             number("Maximum Rwp (fraction)", $options.max_rwp)
             number("Maximum cell change", $options.max_cell_change)

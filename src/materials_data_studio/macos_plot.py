@@ -13,9 +13,9 @@ from matplotlib.figure import Figure
 from materials_data_studio.plotting.plot_spec import PlotSpec
 
 
-def render_preview(figure: Figure) -> str:
+def render_preview(figure: Figure, *, transparent: bool = False) -> str:
     buffer = BytesIO()
-    figure.savefig(buffer, format="png", dpi=figure.dpi)
+    figure.savefig(buffer, format="png", dpi=figure.dpi, transparent=transparent)
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 

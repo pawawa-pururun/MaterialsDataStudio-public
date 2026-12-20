@@ -112,7 +112,7 @@ struct MeasurementEditor: View {
             }.frame(maxWidth: 300)
             Spacer()
             Text("Rows").foregroundStyle(.secondary)
-            TextField("First row", value: $first, format: .number.grouping(.never))
+            TextField("First row", value: $first, format: .number.grouping(.never), prompt: Text("0"))
                 .frame(width: 80).onSubmit { request(start: first) }
             Text("– \(max(0, page.start + page.rows.count - 1))  /  \(page.total)")
             Button("Previous") { request(start: page.start - 100) }.disabled(page.start == 0)
@@ -149,7 +149,7 @@ struct MeasurementEditor: View {
                                 if page.source == "columns" && page.columns[col].id == column {
                                     TextField(page.columns[col].name, text: Binding(
                                         get: { changes[index] ?? value }, set: { changes[index] = $0 }
-                                    )).frame(width: 165)
+                                    ), prompt: Text("Enter value")).frame(width: 165)
                                 } else {
                                     Text(value).textSelection(.enabled).frame(width: 165, alignment: .trailing)
                                 }
@@ -176,10 +176,10 @@ struct MeasurementEditor: View {
                 LazyVStack {
                     ForEach($branches) { $row in
                         HStack {
-                            TextField("Name", text: $row.name)
-                            TextField("Start", value: $row.start, format: .number.grouping(.never)).frame(width: 80)
+                            TextField("Name", text: $row.name, prompt: Text("Series A"))
+                            TextField("Start", value: $row.start, format: .number.grouping(.never), prompt: Text("0")).frame(width: 80)
                             Text("–")
-                            TextField("End", value: $row.stop, format: .number.grouping(.never)).frame(width: 80)
+                            TextField("End", value: $row.stop, format: .number.grouping(.never), prompt: Text("0")).frame(width: 80)
                             if page.kind == "heat_capacity" {
                                 Toggle("Average pairs", isOn: $row.average)
                             } else if page.kind == "resistivity" {

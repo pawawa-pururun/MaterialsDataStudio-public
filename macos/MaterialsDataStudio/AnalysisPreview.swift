@@ -147,12 +147,16 @@ private struct PlotPanel: View {
             Toggle("Cu Kα2 and Kβ Guides", isOn: $radiation).disabled(!cursor)
         }
         Button("Export PNG…", action: save)
+        if info.token == model.workspace.plotInfo?.token && !model.toolIsOpen {
+            Button("Export PDF…") { exportVector("pdf") }
+            Button("Export SVG…") { exportVector("svg") }
+        }
     }
 
     private var limitEditor: some View {
         VStack {
             ForEach(0..<4, id: \.self) { i in
-                TextField(["X min", "X max", "Y min", "Y max"][i], text: $limits[i])
+                TextField(["X min", "X max", "Y min", "Y max"][i], text: $limits[i], prompt: Text("0"))
             }
             Button("Apply") {
                 var values = limits.compactMap { Double($0) }
@@ -176,7 +180,13 @@ private struct PlotPanel: View {
                         Toggle(isOn: $legend) { Label("Legend", systemImage: "list.bullet.rectangle") }
                             .disabled(!info.hasLegend).help("Legend")
                         Toggle(isOn: $cursor) { Label("Plot Cursor", systemImage: "scope") }.help("Plot Cursor")
-                        Button("Export PNG…", systemImage: "square.and.arrow.up", action: save).help("Export PNG…")
+                        Menu {
+                            Button("Export PNG…", action: save)
+                            if info.token == model.workspace.plotInfo?.token && !model.toolIsOpen {
+                                Button("Export PDF…") { exportVector("pdf") }
+                                Button("Export SVG…") { exportVector("svg") }
+                            }
+                        } label: { Label("Export…", systemImage: "square.and.arrow.up") }
                     }.toggleStyle(.button).fixedSize()
                     Color.clear.frame(width: 0, height: 0)
                 }
@@ -216,6 +226,10 @@ private struct PlotPanel: View {
         }
         .onChange(of: grid) { _, _ in if expanded == focused { revision += 1 } }
         .onChange(of: legend) { _, _ in if expanded == focused { revision += 1 } }
+    }
+
+    private func exportVector(_ suffix: String) {
+        if let path = model.destination(suffix: suffix) { model.run("export", ["path": path]) }
     }
 
     private func save() {

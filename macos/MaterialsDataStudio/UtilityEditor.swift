@@ -71,7 +71,7 @@ struct UtilityEditor: View {
     private var molecularWeight: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                TextField("Formula", text: $input).onSubmit(calculate)
+                TextField("Formula", text: $input, prompt: Text("Enter value")).onSubmit(calculate)
                 Button("Calculate", action: calculate).buttonStyle(.borderedProminent)
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -113,7 +113,7 @@ struct UtilityEditor: View {
     private var shannonRadii: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                TextField("Element Symbol", text: $input).onSubmit(searchRadii)
+                TextField("Element Symbol", text: $input, prompt: Text("Si")).onSubmit(searchRadii)
                 Button("Look Up", action: searchRadii).buttonStyle(.borderedProminent)
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

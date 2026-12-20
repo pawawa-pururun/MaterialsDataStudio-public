@@ -29,7 +29,8 @@ struct AnalysisOptionEditor: View {
         } else if let current = option.text {
             VStack(alignment: .leading, spacing: 4) {
                 Text(LocalizedStringKey(option.label)).foregroundStyle(.secondary)
-                TextField(LocalizedStringKey(option.label), text: $text)
+                TextField(LocalizedStringKey(option.label), text: $text, prompt: Text("Enter value"))
+                    .textFieldStyle(.roundedBorder)
                     .labelsHidden()
                     .onAppear { text = current }
                     .onChange(of: current) { _, value in text = value }
@@ -37,7 +38,8 @@ struct AnalysisOptionEditor: View {
             }
         } else if let value = option.number {
             LabeledContent {
-                TextField(LocalizedStringKey(option.label), text: $number)
+                TextField(LocalizedStringKey(option.label), text: $number, prompt: Text("0"))
+                    .textFieldStyle(.roundedBorder)
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
@@ -110,8 +112,10 @@ struct QuickFitEditor: View {
                     }
                 }
                 HStack {
-                    TextField("Minimum X", text: $minimum)
-                    TextField("Maximum X", text: $maximum)
+                    TextField("Minimum X", text: $minimum, prompt: Text("0"))
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Maximum X", text: $maximum, prompt: Text("100"))
+                        .textFieldStyle(.roundedBorder)
                 }
                 Toggle("Weight by Y Uncertainty", isOn: $weighted)
                 Toggle("Add Fit Report to Graph", isOn: $addReport)
@@ -264,6 +268,8 @@ private struct TraceAppearanceFields: View {
 struct DataTable: View {
     let page: TablePage
     @ObservedObject var model: WorkspaceModel
+    @State private var anchor: Cell?
+    @State private var end: Cell?
     @State private var cell: Cell?
     @State private var value = ""
 
@@ -275,8 +281,37 @@ struct DataTable: View {
 
     private let width: CGFloat = 124
 
+    private func selected(_ row: Int, _ col: Int) -> Bool {
+        guard let a = anchor, let b = end else { return false }
+        return (min(a.row, b.row)...max(a.row, b.row)).contains(row)
+            && (min(a.column, b.column)...max(a.column, b.column)).contains(col)
+    }
+
+    private func copySelection() {
+        let lines = page.rows.enumerated().compactMap { i, row -> String? in
+            let cells = row.indices.filter { selected(i, $0) }.map { row[$0] }
+            return cells.isEmpty ? nil : cells.joined(separator: "\t")
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+    }
+
+    @ViewBuilder private var selectionTools: some View {
+        if let a = anchor, let b = end, page.columns.indices.contains(a.column) {
+            HStack {
+                Text(page.stats?[a.column] ?? "").font(.caption).textSelection(.enabled)
+                Spacer()
+                Button("Copy TSV") { copySelection() }
+                Button("Mask") {
+                    model.run("mask", ["start": page.start + min(a.row, b.row), "end": page.start + max(a.row, b.row), "column": a.column + (page.firstColumn ?? 0)])
+                }.disabled(a.column != b.column || model.busy)
+            }.padding(8)
+        } else { Text("Click to select, Shift-click for a range, double-click to edit.").font(.caption).padding(6) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            selectionTools
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 0) {
@@ -294,15 +329,18 @@ struct DataTable: View {
                             Text("\(page.start + index)").foregroundStyle(.secondary)
                                 .frame(width: 55, alignment: .trailing)
                             ForEach(Array(row.enumerated()), id: \.offset) { column, text in
-                                Button {
-                                    value = text
-                                    cell = Cell(row: page.start + index, column: column)
-                                } label: {
-                                    Text(text).lineLimit(1).frame(width: width, alignment: .trailing)
-                                        .contentShape(Rectangle())
-                                }
-                                .help(text)
-                                .buttonStyle(.plain)
+                                Text(text).lineLimit(1).frame(width: width, alignment: .trailing)
+                                    .background(selected(index, column) ? Color.accentColor.opacity(0.2) : Color.clear)
+                                    .contentShape(Rectangle()).help(text)
+                                    .onTapGesture(count: 2) {
+                                        value = text
+                                        cell = Cell(row: page.start + index, column: column + (page.firstColumn ?? 0))
+                                    }
+                                    .onTapGesture {
+                                        let point = Cell(row: index, column: column)
+                                        if anchor == nil || !NSEvent.modifierFlags.contains(.shift) { anchor = point }
+                                        end = point
+                                    }
                             }
                         }
                         .font(.system(.callout, design: .monospaced))
@@ -334,7 +372,8 @@ struct DataTable: View {
         .sheet(item: $cell) { selected in
             VStack(alignment: .leading, spacing: 14) {
                 Text(page.columns[selected.column]).font(.headline)
-                TextField("Value", text: $value)
+                TextField("Value", text: $value, prompt: Text("Enter value"))
+                    .textFieldStyle(.roundedBorder)
                 HStack {
                     Spacer()
                     Button("Cancel") { cell = nil }.keyboardShortcut(.cancelAction)
@@ -373,7 +412,8 @@ struct ImportMappingEditor: View {
             Text(URL(fileURLWithPath: mapping.path).lastPathComponent)
                 .foregroundStyle(.secondary)
             Form {
-                TextField("First data row", value: $start, format: .number)
+                TextField("First data row", value: $start, format: .number, prompt: Text("1"))
+                    .textFieldStyle(.roundedBorder)
                 Picker("X", selection: $x) { columns }
                 Picker("Intensity", selection: $y) { columns }
                 Picker("Standard uncertainty", selection: $sigma) {
@@ -385,7 +425,8 @@ struct ImportMappingEditor: View {
                     Text("2θ (radians)").tag("radians")
                     Text("TOF (µs)").tag("tof")
                 }
-                TextField("Intensity unit", text: $unit)
+                TextField("Intensity unit", text: $unit, prompt: Text("counts"))
+                    .textFieldStyle(.roundedBorder)
             }
             if !mapping.rows.isEmpty {
                 Divider()
@@ -442,7 +483,8 @@ struct GraphCommands: View {
             }
             .frame(height: 190)
             .background(Color(nsColor: .textBackgroundColor))
-            TextField("Command", text: $source)
+            TextField("Command", text: $source, prompt: Text("Display y vs x"))
+                .textFieldStyle(.roundedBorder)
                 .font(.system(.body, design: .monospaced))
                 .accessibilityIdentifier("graph-command")
                 .onSubmit(run)
@@ -512,7 +554,8 @@ struct GraphCreationEditor: View {
                     Text("Violin Plot").tag("violin")
                     Text("Data Table").tag("table")
                 }
-                TextField("Name", text: $name)
+                TextField("Name", text: $name, prompt: Text("Series A"))
+                    .textFieldStyle(.roundedBorder)
                 if kind == "graph" || kind == "box" || kind == "violin" {
                     Picker("X Wave", selection: $x) {
                         Text("Sample Index").tag("")

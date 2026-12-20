@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from matplotlib.figure import Figure
 
+from materials_data_studio import macos_figure_actions as figures
 from materials_data_studio.core.models import ModuleType
 from materials_data_studio.core.recent_documents import recent_documents, remember_document
 from materials_data_studio.core.recovery import (
@@ -99,10 +100,13 @@ class Workspace:
         self.selection = ""
         self.table_name = ""
         self.table_start = 0
+        self.column_start = 0
         self.commands: CommandEngine | None = None
         self.command_output: list[str] = []
         self.table_is_wave = False
         self.kind = "welcome"
+        self.stop = figures.StopToken()
+        self.template_files: dict[str, Any] = {}
         self.import_preview: dict[str, Any] | None = None
         self.cif_structure: CifWorkspace | None = None
         self.phase: PhaseWorkspace | None = None
@@ -202,6 +206,25 @@ class Workspace:
             self.fit = FitWorkspace(widget)
         if self.fit is None:
             raise ValueError("Open Peak Fitting first.")
+        if action == "transfer":
+            from materials_data_studio.tools.graph_workflows import from_plot_spec
+
+            window = self.fit.window
+            result = window._result
+            if self.fit.busy or window.sequence_apply is not None or result is None or window.main_plot is None:
+                raise ValueError("Complete a single fit first.")
+            lines = [f"Rwp = {result.statistics.r_wp:.3%}"]
+            for key, parameter in result.parameters.items():
+                if key in {"a", "b", "c", "alpha", "beta", "gamma"}:
+                    lines.append(f"{key} = {parameter.value:.6g} {parameter.unit}")
+            doc = from_plot_spec(window.main_plot)
+            first, *rest = doc.current.graphs
+            doc.current = replace(doc.current, graphs=(figures.annotated(first, "\n".join(lines)), *rest))
+            self.fit.save()
+            self.fit = None
+            self.fit_plot = None
+            self.open_graph_document(doc)
+            return self.snapshot()
         if action == "return":
             window = self.fit.window
             if self.fit.busy or window.sequence_apply is None:
@@ -335,6 +358,7 @@ class Workspace:
                     return
                 parser = parse_xrd_rasx if path.suffix.lower() == ".rasx" else parse_xrd_text
                 source = import_source(path, parser)
+                self.stop.check()
                 if source.result.ambiguous and path.suffix.lower() != ".rasx":
                     from materials_data_studio.modules.xrd.parser import parse_mapped_xrd_rows
                     from materials_data_studio.tools.graph_waves import (
@@ -360,9 +384,12 @@ class Workspace:
                 else:
                     widget._finish_text_import(path, source)
             case ModuleType.MPMS:
-                widget._finish_import(path, import_source(path, parse_mpms_dc))
+                source = import_source(path, parse_mpms_dc)
+                self.stop.check()
+                widget._finish_import(path, source)
             case ModuleType.PPMS:
                 source = import_source(path, _parse_source)
+                self.stop.check()
                 kind, parsed = source.result
                 target = {"heat_capacity": widget.heat_capacity, "resistivity": widget.resistivity,
                           "generic": widget.generic}[kind]
@@ -379,7 +406,7 @@ class Workspace:
             self.cif_structure = structure
             return
         settings = {**structure.settings, **options, "width": options["width"] if options["broadened"] else None}
-        structure.apply(widget, {"settings": settings})
+        structure.apply(widget, {"settings": settings}, self.stop)
         self.analysis.checkpoint()
         self.cif_structure = None
 
@@ -402,7 +429,7 @@ class Workspace:
         elif action == "save":
             self.cif_structure.save_as(request)
         elif action == "apply":
-            self.cif_structure.apply(widget, request)
+            self.cif_structure.apply(widget, request, self.stop)
             self.analysis.checkpoint()
             self.cif_structure = None
         else:
@@ -727,14 +754,16 @@ class Workspace:
     def table_data(self) -> dict[str, Any]:
         model = self.table_model()
         from materials_data_studio.tools.graph_cells import column_title
-        columns = min(64, len(model.columns))
+        first = min(self.column_start, max(0, (len(model.columns) - 1) // 64 * 64))
+        stop = min(first + 64, len(model.columns))
         count = model.rows
         start = max(0, min(self.table_start, max(0, (count - 1) // 50) * 50))
         return {
             "name": self.table_name, "start": start, "total": count,
-            "columnCount": len(model.columns),
-            "columns": [column_title(model.table, wave, col) for wave, col, _ in model.columns[:columns]],
-            "rows": [[model.value(row, col) for col in range(columns)]
+            "columnCount": len(model.columns), "firstColumn": first,
+            "stats": [figures.stats(model, col) for col in range(first, stop)],
+            "columns": [column_title(model.table, wave, col) for wave, col, _ in model.columns[first:stop]],
+            "rows": [[model.value(row, col) for col in range(first, stop)]
                      for row in range(start, min(start + 50, count))],
         }
 
@@ -757,9 +786,13 @@ class Workspace:
         if action == "open":
             path = Path(request["path"])
             if path.suffix.lower() == ".itx":
-                editor.commit(document.current, append_itx_waves(document, read_itx(path)), "Load Igor Text waves")
+                loaded = append_itx_waves(document, read_itx(path))
+                self.stop.check()
+                editor.commit(document.current, loaded, "Load Igor Text waves")
                 return self.snapshot(include_preview=False)
-            self.graph_import = GraphTextImport(path)
+            mapping = GraphTextImport(path)
+            self.stop.check()
+            self.graph_import = mapping
         elif action == "apply" and self.graph_import is not None:
             updated = self.graph_import.apply(document, request)
             editor.commit(document.current, updated, "Load general text waves")
@@ -775,7 +808,7 @@ class Workspace:
         preview = self.graph_import.preview(request)
         return {**self.snapshot(include_preview=False), "graphImport": preview}
 
-    def transfer_plot(self) -> None:
+    def transfer_plot(self, note: str = "") -> None:
         from materials_data_studio.plotting.igor_export import GraphExportState
         from materials_data_studio.tools.graph_workflows import from_plot_spec
 
@@ -785,7 +818,11 @@ class Workspace:
             raise ValueError("Import or select a dataset first.")
         state = GraphExportState("MDS", "", "", "", [])
         self.analysis.add_waves(state)
-        self.open_graph_document(from_plot_spec(spec, extra_waves=state.waves))
+        doc = from_plot_spec(spec, extra_waves=state.waves)
+        if note.strip() and doc.current.graphs:
+            first, *rest = doc.current.graphs
+            doc.current = replace(doc.current, graphs=(figures.annotated(first, note.strip()), *rest))
+        self.open_graph_document(doc)
 
     def workbench_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
         assert self.analysis is not None
@@ -817,14 +854,13 @@ class Workspace:
         return {**self.snapshot(include_preview=False), "workbench": workbench}
 
     def graph_template(self, request: dict[str, Any]) -> None:
-        from threading import Event
-
+        from materials_data_studio.macos_standard_figures import bind_column
         from materials_data_studio.tools.graph_figure_templates import (
             PRESETS,
             capture_figure,
             create_figure,
         )
-        from materials_data_studio.tools.graph_templates import Binding, InputColumn
+        from materials_data_studio.tools.graph_templates import InputColumn
 
         assert self.editor is not None
         doc = self.editor.document
@@ -837,7 +873,8 @@ class Workspace:
         if action == "graph_template_standard":
             from materials_data_studio.macos_standard_figures import build
 
-            selected, state = build(doc, request)
+            selected, state = build(doc, request, self.template_files, self.stop)
+            self.template_files.clear()
             self.editor.commit(doc.current, state, "Create Graph from Template")
             self.selection = selected
             self.graph_fit_summary = None
@@ -858,12 +895,17 @@ class Workspace:
             source = doc.render_source()
             bindings = {}
             for key, spec in figure["inputs"].items():
-                wave = source.wave(request["bindings"].get(key, ""))
-                if wave is None:
-                    raise ValueError(f"Select a wave for {key}.")
-                unit = wave.data_units or spec["unit"] or "1"
-                bindings[key] = Binding(InputColumn(wave.name, unit, wave), unit)
-            selected, state = create_figure(doc, figure, bindings, Event())
+                path = request["bindings"].get(key, "")
+                column = self.template_files.get(path)
+                if column is None:
+                    wave = source.wave(path)
+                    if wave is None:
+                        raise ValueError(f"Select a wave for {key}.")
+                    column = InputColumn(wave.name, wave.data_units or "", wave)
+                bindings[key] = bind_column(request, key, column, spec["unit"])
+            selected, state = create_figure(doc, figure, bindings, self.stop)
+            self.stop.check()
+            self.template_files.clear()
             self.editor.commit(doc.current, state, "Create Graph from Template")
             self.selection = selected
             self.graph_fit_summary = None
@@ -1027,7 +1069,11 @@ class Workspace:
             self.export_analysis(path, options)
         elif self.kind == "graph" and (self.selection or path.suffix.lower() == ".h5xp"):
             assert self.editor is not None
-            export_graph(path, self.editor.document, self.selection, options)
+            if "panels" in options:
+                doc = figures.panels(self.editor.document, options["panels"], options["columns"])
+                export_graph(path, doc, "Figure", options)
+            else:
+                export_graph(path, self.editor.document, self.selection, options)
         else:
             raise ValueError("Select a graph to export.")
 
@@ -1156,10 +1202,11 @@ class Workspace:
             dpi = min(145, 1700 / max(width, height))
             figure = Figure(figsize=(width, height), dpi=dpi)
             FigureCanvasAgg(figure)
-            IgorMatplotlibRenderer().render(figure, document, self.selection)
+            mapping = IgorMatplotlibRenderer().render(figure, document, self.selection)
+            image = render_preview(figure, transparent=True)
+            return {"preview": image, "geometry": figures.info(figure, mapping, self.selection)}
         else:
             return {"preview": None}
-        return {"preview": render_preview(figure)}
 
     def snapshot(self, *, include_preview: bool = True) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -1177,6 +1224,13 @@ class Workspace:
             "previewUnchanged": not include_preview,
             "preview": None,
         }
+        current = self.editor if self.kind == "graph" else self.analysis
+        if current is not None:
+            history = current.history
+            if history.canUndo():
+                result["undoName"] = getattr(history.command(history.position - 1), "title", "Edit Analysis")
+            if history.canRedo():
+                result["redoName"] = getattr(history.command(history.position), "title", "Edit Analysis")
         for name in ("phase", "fit", "sequence", "workbench"):
             if getattr(self, name) is None:
                 self.plots.pop(name, None)
@@ -1245,7 +1299,8 @@ class Workspace:
                 path=str(editor.path) if editor.path else None,
                 title=document.source.basename,
                 dirty=editor.dirty, canUndo=editor.history.canUndo(), canRedo=editor.history.canRedo(),
-                items=[{"id": item.name, "name": item.name} for item in document.current.graphs],
+                items=[{"id": item.name, "name": item.name, "canPanel": item.window_kind == "Graph"}
+                       for item in document.current.graphs],
                 selected=self.selection, table=self.table_data() if self.table_name else None,
                 commandOutput=self.command_output,
                 graphFitModels=[*MODELS, *(f"poly:{i}" for i in range(2, 11)), *(f"poly_XOffset:{i}" for i in range(2, 11))],
@@ -1281,6 +1336,14 @@ class Workspace:
 
     def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request["command"]
+        self.stop = figures.StopToken(request.get("cancelFile", ""))
+        if self.analysis is not None:
+            self.analysis.operation = {
+                "import": "Import Data", "palette": "Apply Palette", "analysis_style": "Edit Trace",
+                "cif_edit_apply": "Simulate", "analysis_run": "Run Analysis", "analysis_poll": "Run Analysis",
+                "peak_fit_poll": "Peak Fitting", "peak_fit_apply": "Peak Fitting", "measurement": "Edit Measurement",
+                "analysis_range": "Edit Axis", "dataset_edit": "Edit Dataset",
+            }.get(action, "Edit Analysis")
         if action in {"plot_redraw", "plot_cursor"}:
             for plot in self.plots.values():
                 if plot.token == request["token"]:
@@ -1434,6 +1497,26 @@ class Workspace:
                            else reset_preferences())
             self.refresh_preferences()
             return {**self.snapshot(), "preferences": preferences}
+        elif action == "recent_remove":
+            from materials_data_studio.core.recent_documents import change_recent
+
+            for item in recent_documents():
+                if item.path == request.get("path") or (request.get("missing") and not Path(item.path).exists()):
+                    change_recent(Path(item.path), pinned=None)
+        elif action == "template_files" and self.kind == "graph":
+            from materials_data_studio.macos_standard_figures import file_columns
+
+            columns = file_columns(request["paths"], self.stop)
+            self.stop.check()
+            self.template_files = columns
+            return {**self.snapshot(include_preview=False),
+                    "fileColumns": [dict(id=key, name=column.display, detail=column.unit) for key, column in columns.items()]}
+        elif action in {"recolor", "graph_zoom", "move_annotation"} and self.kind == "graph":
+            assert self.editor is not None
+            figures.graph_edit(self.editor, self.selection, request)
+        elif action == "mask" and self.kind == "graph" and self.table_name:
+            assert self.editor is not None
+            figures.mask(self.editor, self.table_model(), request)
         elif action == "welcome":
             self.kind = "welcome"
         elif action == "analysis":
@@ -1441,7 +1524,7 @@ class Workspace:
         elif action == "graph":
             self.start_graph()
         elif action == "transfer" and self.kind == "analysis":
-            self.transfer_plot()
+            self.transfer_plot(request.get("note", ""))
         elif action == "resume" and request["value"] in {"analysis", "graph"}:
             if ((request["value"] == "analysis" and self.analysis is None)
                     or (request["value"] == "graph" and self.editor is None)):
@@ -1471,7 +1554,9 @@ class Workspace:
             except Exception:
                 self.table_name, self.table_is_wave, self.table_start = previous
                 raise
+            self.column_start = 0
         elif action == "table_page" and self.table_name:
+            self.column_start = max(0, request.get("firstColumn", self.column_start))
             self.table_start = max(0, request["start"])
         elif action == "cell" and self.table_name:
             self.edit_cell(request)
@@ -1490,9 +1575,20 @@ class Workspace:
         elif action == "save":
             self.save(Path(request["path"]))
         elif action == "export":
-            self.export(Path(request["path"]), request.get("options", {}))
-            if self.kind == "analysis":
-                return self.snapshot(include_preview=False)
+            path = Path(request["path"])
+            options = request.get("options", {})
+            self.stop.check()
+            if request.get("cancelFile") and path.suffix.lower() in {".png", ".pdf", ".svg", ".jpg", ".jpeg", ".tiff"}:
+                from tempfile import TemporaryDirectory
+
+                with TemporaryDirectory(dir=path.parent) as folder:
+                    target = Path(folder) / path.name
+                    self.export(target, options)
+                    self.stop.check()
+                    target.replace(path)
+            else:
+                self.export(path, options)
+            return self.snapshot(include_preview=False)
         elif action == "send_to_igor":
             self.send_to_igor()
             return self.snapshot(include_preview=False)

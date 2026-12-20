@@ -253,7 +253,7 @@ struct WorkspacePreferences: View {
     private func number(_ label: LocalizedStringKey, _ key: String, _ values: Binding<[String: Double]>) -> some View {
         TextField(label, value: Binding(get: { values.wrappedValue[key, default: 0] },
                                         set: { values.wrappedValue[key] = $0 }),
-                  format: .number.precision(.fractionLength(0...6)))
+                  format: .number.precision(.fractionLength(0...6)), prompt: Text("0"))
             .monospacedDigit()
     }
 

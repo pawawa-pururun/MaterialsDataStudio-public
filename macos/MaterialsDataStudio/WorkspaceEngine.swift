@@ -24,6 +24,7 @@ struct WorkspaceItem: Decodable, Identifiable {
     var visible: Bool?
     var detail: String?
     var canEditStructure: Bool?
+    var canPanel: Bool?
     var tags: String?
     var parent: String?
 }
@@ -33,6 +34,7 @@ struct FigureTemplate: Decodable, Identifiable {
     var title: String?
     var mass: Bool?
     let inputs: [WorkspaceItem]
+    var extra: [WorkspaceItem]?
 }
 
 struct GraphAxis: Decodable, Identifiable, Hashable {
@@ -105,6 +107,8 @@ struct TablePage: Decodable {
     let name: String
     let start: Int
     let total: Int
+    let firstColumn: Int?
+    let stats: [String]?
     let columnCount: Int
     let columns: [String]
     let rows: [[String]]
@@ -363,6 +367,9 @@ struct PlotReading: Decodable {
 }
 
 struct WorkspaceState: Decodable {
+    var geometry: GraphGeometry?
+    var fileColumns: [WorkspaceItem]?
+    var undoName, redoName: String?
     var cursor: PlotReading?
     var kind = "welcome"
     var recents: [String] = []
@@ -429,10 +436,17 @@ struct EngineResponse: Decodable {
 
 struct WorkspaceError: LocalizedError {
     let message: String
-    var errorDescription: String? { message }
+    var errorDescription: String? {
+        if message == "Use a one-based range such as 1:50." || message == "Cancelled" {
+            return NSLocalizedString(message, comment: "")
+        }
+        return message
+    }
 }
 
 final class WorkspaceEngine: @unchecked Sendable {
+    deinit { try? input?.close() }
+
     private let queue = DispatchQueue(label: "org.kageyamalab.MaterialsDataStudio.Engine")
     private var process: Process?
     private var input: FileHandle?
