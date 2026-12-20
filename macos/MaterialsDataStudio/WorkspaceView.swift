@@ -29,6 +29,7 @@ struct WorkspaceView: View {
     @State private var dataset: WorkspaceItem?
     @State private var zoom = 1.0
     @State private var paper = 0
+    @State private var cvd = 0
     @State private var tab = 0
     @State private var showPanels = false
     @State private var dropTargeted = false
@@ -93,6 +94,24 @@ struct WorkspaceView: View {
             for item in (state.standardTemplates ?? []) + (state.graphTemplates ?? []) {
                 commands.append(WorkspaceAction(item.title ?? item.id) { model.template = item })
             }
+            if state.selected?.isEmpty == false {
+                commands.append(WorkspaceAction("Auto-Polish Figure") {
+                    model.run("auto_polish") { ok in
+                        if ok { model.showToast(String(localized: "Figure polished")) }
+                    }
+                })
+                commands.append(WorkspaceAction("Copy Style") { model.copyStyle() })
+                if state.hasCopiedStyle == true {
+                    commands.append(WorkspaceAction("Paste Style") { model.pasteStyle() })
+                }
+                if state.preflightIssues?.contains(where: \.fixable) == true {
+                    commands.append(WorkspaceAction("Fix Figure Preflight") {
+                        model.run("preflight_fix") { ok in
+                            if ok { model.showToast(String(localized: "Preflight issues fixed")) }
+                        }
+                    })
+                }
+            }
             if state.traces?.isEmpty == false {
                 for item in state.figurePalettes ?? [] {
                     commands.append(WorkspaceAction(item.name) { applyPalette(item) })
@@ -139,6 +158,7 @@ struct WorkspaceView: View {
         } else {
             workspaceDetail
                 .navigationTitle(model.name)
+                .modifier(OptionalNavigationDocument(path: state.path))
                 .toolbar { workspaceToolbar }
         }
     }
@@ -445,7 +465,7 @@ struct WorkspaceView: View {
                 inventory("Tables", state.tables ?? [], wave: false)
             }
         }
-        .listStyle(.inset)
+        .listStyle(.sidebar)
         .alert("Name and Tags", isPresented: Binding(get: { properties != nil }, set: { if !$0 { properties = nil } }),
                presenting: properties) { item in
             TextField("Name", text: $editedName, prompt: Text("Series A"))
@@ -604,7 +624,7 @@ struct WorkspaceView: View {
                         } : nil)
                             .padding(8)
                     } else if let image = model.preview {
-                        FigureCanvas(model: model, image: image, space: geometry.size, zoom: $zoom, paper: paper)
+                        FigureCanvas(model: model, image: image, space: geometry.size, zoom: $zoom, paper: paper, cvd: cvd)
                     } else {
                         ContentUnavailableView {
                             Label(isGraph ? "Select a Graph" : "No Measurements", systemImage: "chart.xyaxis.line")
@@ -620,39 +640,67 @@ struct WorkspaceView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                if isGraph && model.preview != nil {
-                    zoomBar.padding(.bottom, 16)
+                VStack(spacing: 8) {
+                    if let toast = model.toast {
+                        Label(toast, systemImage: "checkmark.circle.fill")
+                            .font(.callout.weight(.medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+                            .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                    if isGraph && model.preview != nil {
+                        zoomBar
+                    }
                 }
+                .padding(.bottom, 16)
+                .animation(.easeInOut(duration: 0.2), value: model.toast)
             }
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(Color(nsColor: .underPageBackgroundColor))
     }
 
     private var zoomBar: some View {
-        ControlGroup {
-            Menu {
-                Button("Zoom In") { zoom = min(6, zoom + 0.25) }.keyboardShortcut("=")
-                Divider()
-                Picker("Preview background", selection: $paper) {
-                    Text("White paper").tag(0)
-                    Text("Checkerboard").tag(1)
-                    Text("System").tag(2)
-                }
-            } label: { Label("Preview background", systemImage: "checkerboard.rectangle") }
-            Button("Zoom Out", systemImage: "minus") { zoom = max(0.25, zoom - 0.25) }
-                .keyboardShortcut("-")
-                .disabled(zoom <= 0.25)
-                .help("Zoom Out")
-            Button { zoom = 1 } label: { Text("\(Int(zoom * 100))%").monospacedDigit() }
-                .keyboardShortcut("0")
-                .accessibilityLabel("Reset zoom")
-                .help("Reset zoom")
-            Button("Zoom In", systemImage: "plus") { zoom = min(6, zoom + 0.25) }
-                .keyboardShortcut("+")
-                .disabled(zoom >= 6)
-                .help("Zoom In")
+        HStack(spacing: 6) {
+            ControlGroup {
+                Menu {
+                    Button("Zoom In") { zoom = min(6, zoom + 0.25) }.keyboardShortcut("=")
+                    Divider()
+                    Picker("Preview background", selection: $paper) {
+                        Text("White paper").tag(0)
+                        Text("Checkerboard").tag(1)
+                        Text("System").tag(2)
+                    }
+                    Divider()
+                    Picker("Color vision preview", selection: $cvd) {
+                        Text("Normal vision").tag(0)
+                        Text("Deuteranopia").tag(1)
+                        Text("Protanopia").tag(2)
+                        Text("Grayscale").tag(3)
+                    }
+                } label: { Label("Preview background", systemImage: cvd == 0 ? "checkerboard.rectangle" : "eye") }
+                Button("Zoom Out", systemImage: "minus") { zoom = max(0.25, zoom - 0.25) }
+                    .keyboardShortcut("-")
+                    .disabled(zoom <= 0.25)
+                    .help("Zoom Out")
+                Button { zoom = 1 } label: { Text("\(Int(zoom * 100))%").monospacedDigit() }
+                    .keyboardShortcut("0")
+                    .accessibilityLabel("Reset zoom")
+                    .help("Reset zoom")
+                Button("Zoom In", systemImage: "plus") { zoom = min(6, zoom + 0.25) }
+                    .keyboardShortcut("+")
+                    .disabled(zoom >= 6)
+                    .help("Zoom In")
+            }
+            .labelStyle(.iconOnly)
+            .fixedSize()
         }
-        .labelStyle(.iconOnly)
-        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
     }
 
     private var inspector: some View {
@@ -681,10 +729,34 @@ struct WorkspaceView: View {
                     }.labelsHidden().pickerStyle(.segmented)
                     FigureTemplateControls(model: model)
                     if tab == 0 {
+                        if state.selected?.isEmpty == false {
+                            HStack(spacing: 6) {
+                                StyleKitControls(model: model)
+                                Button {
+                                    model.run("auto_polish") { ok in
+                                        if ok { model.showToast(String(localized: "Figure polished")) }
+                                    }
+                                } label: {
+                                    Label("Auto-Polish", systemImage: "wand.and.stars")
+                                }
+                                .disabled(model.busy)
+                                .help("Apply publication ticks, typography, box frame and non-overlapping legend")
+                            }
+                            if let issues = state.preflightIssues {
+                                PreflightSection(issues: issues, model: model)
+                            }
+                        }
                         if let traces = state.traces, !traces.isEmpty {
                             Menu("Color palette") {
                                 ForEach(state.figurePalettes ?? []) { item in
-                                    Button(item.name) { applyPalette(item) }
+                                    Button { applyPalette(item) } label: {
+                                        HStack {
+                                            Text(verbatim: item.name)
+                                            if let colors = item.colors, !colors.isEmpty {
+                                                PaletteSwatch(colors: colors)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
@@ -916,6 +988,174 @@ private struct DocumentEditedIndicator: NSViewRepresentable {
     }
 }
 
+private struct OptionalNavigationDocument: ViewModifier {
+    let path: String?
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let path, !path.isEmpty {
+            content.navigationDocument(URL(fileURLWithPath: path))
+        } else {
+            content
+        }
+    }
+}
+
+private struct StyleKitControls: View {
+    @ObservedObject var model: WorkspaceModel
+    @State private var saving = false
+    @State private var name = ""
+
+    private var kits: [WorkspaceItem] { model.workspace.styleKits ?? [] }
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        Menu("Style Kit") {
+            Button("Copy Style") { model.copyStyle() }
+            Button("Paste Style") { model.pasteStyle() }
+                .disabled(model.workspace.hasCopiedStyle != true)
+            Divider()
+            Button("Save Style Kit…") {
+                name = model.workspace.selected ?? ""
+                saving = true
+            }
+            if !kits.isEmpty {
+                Divider()
+                ForEach(kits) { kit in
+                    Button {
+                        model.run("style_kit_apply", ["name": kit.id]) { ok in
+                            if ok { model.showToast(String(localized: "Style applied")) }
+                        }
+                    } label: {
+                        HStack {
+                            Text(verbatim: kit.name)
+                            if let colors = kit.colors, !colors.isEmpty {
+                                PaletteSwatch(colors: colors)
+                            }
+                        }
+                    }
+                }
+                Menu("Delete Style Kit…") {
+                    ForEach(kits) { kit in
+                        Button(kit.name, role: .destructive) {
+                            model.run("style_kit_delete", ["name": kit.id])
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Export Style Kit (.mdsstyle)…") { model.exportStyleKit() }
+            Button("Import Style Kit (.mdsstyle)…") { model.importStyleKit() }
+        }
+        .disabled(model.busy)
+        .alert("Save Style Kit…", isPresented: $saving) {
+            TextField("Style Kit Name", text: $name, prompt: Text("Journal Style"))
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                model.run("style_kit_save", ["name": trimmed]) { ok in
+                    if ok { model.showToast(String(localized: "Style Kit saved")) }
+                }
+            }.disabled(trimmed.isEmpty)
+        }
+    }
+}
+
+private struct PreflightSection: View {
+    let issues: [PreflightIssue]
+    @ObservedObject var model: WorkspaceModel
+    @State private var expanded = false
+
+    private var fixable: Bool { issues.contains(where: \.fixable) }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                if issues.isEmpty {
+                    Label("No preflight issues found.", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(issues) { issue in
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: issue.severity == "warning" ? "exclamationmark.triangle.fill" : "info.circle")
+                                .foregroundStyle(issue.severity == "warning" ? .orange : .secondary)
+                                .font(.caption)
+                            Text(issue.message)
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if fixable {
+                        Button("Auto-Fix") {
+                            model.run("preflight_fix") { ok in
+                                if ok { model.showToast(String(localized: "Preflight issues fixed")) }
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(model.busy)
+                    }
+                }
+            }
+            .padding(.top, 4)
+        } label: {
+            HStack(spacing: 6) {
+                Text("Figure Preflight")
+                Spacer()
+                if issues.isEmpty {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                } else {
+                    Text("\(issues.count)")
+                        .font(.caption2.monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .font(.callout)
+    }
+}
+
+private func formatScientificTypography(_ raw: String) -> String {
+    guard !raw.isEmpty, !raw.contains("\\") else { return raw }
+    var text = raw
+    let pairs: [(String, String)] = [
+        (#"\b2-?[Tt][Hh][Ee][Tt][Aa]\b"#, "2θ"),
+        (#"\btheta\b"#, "θ"),
+        (#"\bmu_?B\b"#, "μ_B"),
+        (#"\bchi\b"#, "χ"),
+        (#"\bOmega\b"#, "Ω"),
+        (#"\bDelta\b"#, "Δ"),
+        (#"\balpha\b"#, "α"),
+        (#"\bbeta\b"#, "β"),
+        (#"\bgamma\b"#, "γ"),
+        (#"\blambda\b"#, "λ"),
+        (#"\bsigma\b"#, "σ"),
+        (#"\brho\b"#, "ρ"),
+        (#"\bkappa\b"#, "κ"),
+        (#"\+/-"#, "±")
+    ]
+    for (pattern, replacement) in pairs {
+        text = text.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+    }
+    let superMap: [Character: Character] = [
+        "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+        "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+        "+": "⁺", "-": "⁻"
+    ]
+    if let regex = try? NSRegularExpression(pattern: #"\^([+-]?\d+)"#) {
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        for match in matches.reversed() {
+            let digits = ns.substring(with: match.range(at: 1))
+            let mapped = String(digits.map { superMap[$0] ?? $0 })
+            text = (text as NSString).replacingCharacters(in: match.range, with: mapped)
+        }
+    }
+    text = text.replacingOccurrences(of: #"(^|[\s(,=])-(?=\d)"#, with: "$1−", options: .regularExpression)
+    return text
+}
+
 private struct AxisEditor: View {
     let axis: GraphAxis
     let apply: ([String: Any]) -> Void
@@ -931,13 +1171,26 @@ private struct AxisEditor: View {
         _maximum = State(initialValue: axis.limits?.last.map { String($0) } ?? "")
     }
 
+    private var formattedPreview: String { formatScientificTypography(label) }
+
     var body: some View {
         DisclosureGroup(axis.id.capitalized) {
             VStack(alignment: .leading, spacing: 7) {
                 TextField("Axis label", text: $label, prompt: Text("Temperature (K)"))
+                if formattedPreview != label {
+                    HStack(spacing: 6) {
+                        Text(formattedPreview)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Format Typography") { label = formattedPreview }
+                            .controlSize(.mini)
+                    }
+                }
                 HStack {
-                    TextField("Minimum", text: $minimum, prompt: Text("0"))
-                    TextField("Maximum", text: $maximum, prompt: Text("100"))
+                    TextField("Minimum", text: $minimum, prompt: Text("0")).monospacedDigit()
+                    TextField("Maximum", text: $maximum, prompt: Text("100")).monospacedDigit()
                 }
                 Button("Apply") {
                     var values: [String: Any] = ["axis": axis.id, "label": label]

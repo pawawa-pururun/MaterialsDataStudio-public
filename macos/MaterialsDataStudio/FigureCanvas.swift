@@ -1,5 +1,58 @@
 import AppKit
+import CoreImage
 import SwiftUI
+
+extension Color {
+    init?(hex: String) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else { return nil }
+        self.init(
+            red: Double((value >> 16) & 0xff) / 255.0,
+            green: Double((value >> 8) & 0xff) / 255.0,
+            blue: Double(value & 0xff) / 255.0
+        )
+    }
+}
+
+struct PaletteSwatch: View {
+    let colors: [String]
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(colors.prefix(6).enumerated()), id: \.offset) { _, hex in
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color(hex: hex) ?? .secondary)
+                    .frame(width: 10, height: 10)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private enum CVDSimulator {
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
+
+    static func transform(_ image: NSImage, mode: Int) -> NSImage {
+        guard mode == 1 || mode == 2,
+              let tiff = image.tiffRepresentation,
+              let input = CIImage(data: tiff),
+              let filter = CIFilter(name: "CIColorMatrix") else { return image }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        if mode == 1 {
+            // Deuteranopia approximation (Machado et al.)
+            filter.setValue(CIVector(x: 0.367, y: 0.861, z: -0.228, w: 0), forKey: "inputRVector")
+            filter.setValue(CIVector(x: 0.280, y: 0.673, z: 0.047, w: 0), forKey: "inputGVector")
+            filter.setValue(CIVector(x: -0.012, y: 0.043, z: 0.969, w: 0), forKey: "inputBVector")
+        } else {
+            // Protanopia approximation (Machado et al.)
+            filter.setValue(CIVector(x: 0.152, y: 1.053, z: -0.205, w: 0), forKey: "inputRVector")
+            filter.setValue(CIVector(x: 0.115, y: 0.786, z: 0.099, w: 0), forKey: "inputGVector")
+            filter.setValue(CIVector(x: -0.004, y: -0.048, z: 1.052, w: 0), forKey: "inputBVector")
+        }
+        guard let output = filter.outputImage,
+              let cg = context.createCGImage(output, from: output.extent) else { return image }
+        return NSImage(cgImage: cg, size: image.size)
+    }
+}
 
 struct TaskStatus: View {
     @ObservedObject var model: WorkspaceModel
@@ -42,6 +95,7 @@ struct FigureCanvas: View {
     let space: CGSize
     @Binding var zoom: Double
     let paper: Int
+    var cvd: Int = 0
     @GestureState private var magnification: CGFloat = 1
     @State private var reading = ""
     @State private var selection: CGRect?
@@ -87,8 +141,10 @@ struct FigureCanvas: View {
     }
 
     var body: some View {
+        let rendered = cvd == 1 || cvd == 2 ? CVDSimulator.transform(image, mode: cvd) : image
         ScrollView([.horizontal, .vertical]) {
-            Image(nsImage: image).resizable().frame(width: size.width, height: size.height)
+            Image(nsImage: rendered).resizable().frame(width: size.width, height: size.height)
+                .saturation(cvd == 3 ? 0 : 1)
                 .background {
                     if paper == 0 { Color.white }
                     if paper == 1 {
@@ -108,6 +164,7 @@ struct FigureCanvas: View {
                             .frame(width: area.width, height: area.height).offset(x: area.minX, y: area.minY)
                     }
                 }
+                .shadow(color: paper == 2 ? .clear : .black.opacity(0.14), radius: 14, y: 4)
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
                     if case .active(let point) = phase, let info = model.workspace.geometry, box(info.rect).contains(point) {
@@ -125,7 +182,14 @@ struct FigureCanvas: View {
         }.onEnded { zoom = max(0.25, min(6, zoom * $0.magnification)) })
         .overlay(alignment: .topLeading) {
             if !reading.isEmpty {
-                Text(reading).font(.caption.monospacedDigit()).padding(4).background(.regularMaterial).allowsHitTesting(false)
+                Text(reading)
+                    .font(.caption.monospacedDigit())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+                    .padding(12)
+                    .allowsHitTesting(false)
             }
         }
     }

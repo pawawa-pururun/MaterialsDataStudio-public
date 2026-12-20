@@ -113,6 +113,19 @@ private struct ActiveWorkspaceMenus: Commands {
                 Button(String(localized: "Redo") + (model.workspace.redoName.map { " " + NSLocalizedString($0, comment: "") } ?? "")) { model.run("redo") }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(model.workspace.canRedo != true || model.busy)
+                Divider()
+                Button("Copy Style") { model.copyStyle() }
+                    .keyboardShortcut("c", modifiers: [.command, .option])
+                    .disabled(model.busy || model.workspace.kind != "graph" || model.workspace.selected?.isEmpty != false)
+                Button("Paste Style") { model.pasteStyle() }
+                    .keyboardShortcut("v", modifiers: [.command, .option])
+                    .disabled(model.busy || model.workspace.kind != "graph" || model.workspace.selected?.isEmpty != false || model.workspace.hasCopiedStyle != true)
+                Button("Auto-Polish Figure") {
+                    model.run("auto_polish") { ok in
+                        if ok { model.showToast(String(localized: "Figure polished")) }
+                    }
+                }
+                .disabled(model.busy || model.workspace.kind != "graph" || model.workspace.selected?.isEmpty != false)
             }
             CommandGroup(replacing: .help) {
                 Button("User Manual (English)") { openManual("user_manual_en.md") }

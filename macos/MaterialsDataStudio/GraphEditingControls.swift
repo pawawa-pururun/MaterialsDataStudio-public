@@ -282,6 +282,7 @@ struct FigureInputEditor: View {
                 files = data
                 cifs += references
                 columns = model.workspace.fileColumns ?? []
+                autoAssignWaves()
             } else { error = model.error; model.error = nil }
         }
     }
@@ -449,16 +450,59 @@ struct FigureInputEditor: View {
         .frame(width: 620, height: 510)
         .interactiveDismissDisabled(model.busy)
         .onDisappear { if !files.isEmpty && !model.busy { model.run("template_files", ["paths": [String]()]) } }
-        .onAppear {
-            for input in template.inputs {
-                let matches = waves.filter { $0.name == input.id.components(separatedBy: ":").last }
-                assignments[input.id] = waves.first { $0.id == input.id }?.id
-                    ?? (matches.count == 1 ? matches.first?.id : nil)
-            }
-        }
+        .onAppear { autoAssignWaves() }
         .alert("Figure Templates", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
         } message: { Text(error ?? "") }
+    }
+
+    private func autoAssignWaves() {
+        var used = Set(assignments.values.filter { !$0.isEmpty })
+        for input in inputs {
+            if let existing = assignments[input.id], !existing.isEmpty { continue }
+            if let exact = waves.first(where: { $0.id == input.id }) {
+                assignments[input.id] = exact.id
+                used.insert(exact.id)
+                continue
+            }
+            let suffix = input.id.components(separatedBy: ":").last ?? input.id
+            let exactNames = waves.filter { $0.name == suffix && !used.contains($0.id) }
+            if exactNames.count == 1, let only = exactNames.first {
+                assignments[input.id] = only.id
+                used.insert(only.id)
+                continue
+            }
+            let candidates = waves.filter { !used.contains($0.id) }
+            if let smart = smartMatchWave(for: input, in: candidates) {
+                assignments[input.id] = smart.id
+                used.insert(smart.id)
+            }
+        }
+    }
+
+    private func smartMatchWave(for input: WorkspaceItem, in candidates: [WorkspaceItem]) -> WorkspaceItem? {
+        let slotText = (input.id + " " + input.name + " " + (input.detail ?? "")).lowercased()
+        let keywordGroups: [(slotKeys: [String], colKeys: [String])] = [
+            (["2theta", "two_theta", "angle", "deg"], ["2theta", "two_theta", "twotheta", "2θ", "theta", "deg"]),
+            (["temp", "temperature"], ["temp", "temperature", "(k)", " t ", "t_k"]),
+            (["field", "magnetic field", "tesla", "oe"], ["field", "magnetic", "(t)", "(oe)", "oe", "tesla"]),
+            (["intensity", "counts"], ["intensity", "counts", "cps", "int"]),
+            (["moment", "magnetization", "chi", "susceptibility"], ["moment", "mag", "emu", "chi", "suscept"]),
+            (["heat", "cp", "capacity"], ["cp", "heat", "j/mol", "capacity"]),
+            (["resist", "rho"], ["rho", "resist", "ohm"]),
+            (["raman", "shift", "wavenumber"], ["shift", "raman", "cm-1", "cm^-1", "wavenumber"]),
+            (["energy", "binding", "photon"], ["energy", "ev", "binding"]),
+            (["freq", "frequency"], ["freq", "hz"]),
+        ]
+        for group in keywordGroups {
+            guard group.slotKeys.contains(where: { slotText.contains($0) }) else { continue }
+            let matched = candidates.filter { wave in
+                let hay = (wave.name + " " + (wave.detail ?? "")).lowercased()
+                return group.colKeys.contains(where: { hay.contains($0) })
+            }
+            if matched.count == 1 { return matched.first }
+        }
+        return nil
     }
 }
 

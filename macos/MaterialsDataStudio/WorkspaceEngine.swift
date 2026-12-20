@@ -27,6 +27,14 @@ struct WorkspaceItem: Decodable, Identifiable {
     var canPanel: Bool?
     var tags: String?
     var parent: String?
+    var colors: [String]?
+}
+
+struct PreflightIssue: Decodable, Identifiable, Hashable {
+    let id: String
+    let severity: String
+    let message: String
+    let fixable: Bool
 }
 
 struct FigureTemplate: Decodable, Identifiable {
@@ -425,6 +433,9 @@ struct WorkspaceState: Decodable {
     var waves: [WorkspaceItem]?
     var graphTemplates: [FigureTemplate]?
     var figurePalettes: [WorkspaceItem]?
+    var styleKits: [WorkspaceItem]?
+    var hasCopiedStyle: Bool?
+    var preflightIssues: [PreflightIssue]?
     var standardTemplates: [FigureTemplate]?
     var tables: [WorkspaceItem]?
 }

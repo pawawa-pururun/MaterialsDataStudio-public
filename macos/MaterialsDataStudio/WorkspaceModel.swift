@@ -22,6 +22,51 @@ final class WorkspaceModel: ObservableObject {
     @Published var operation = ""
     @Published var cancelFile: URL?
     @Published var stopping = false
+    @Published var toast: String?
+    private var toastTask: Task<Void, Never>?
+
+    func showToast(_ message: String) {
+        toastTask?.cancel()
+        toast = message
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(2.4))
+            if !Task.isCancelled { toast = nil }
+        }
+    }
+
+    func copyStyle() {
+        guard workspace.kind == "graph", workspace.selected?.isEmpty == false else { return }
+        run("style_copy") { ok in
+            if ok { self.showToast(String(localized: "Style copied")) }
+        }
+    }
+
+    func pasteStyle() {
+        guard workspace.kind == "graph", workspace.selected?.isEmpty == false, workspace.hasCopiedStyle == true else { return }
+        run("style_paste") { ok in
+            if ok { self.showToast(String(localized: "Style applied")) }
+        }
+    }
+
+    func exportStyleKit() {
+        guard workspace.kind == "graph", workspace.selected?.isEmpty == false else { return }
+        if let path = destination(suffix: "mdsstyle") {
+            let kitName = (URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent)
+            run("style_kit_export", ["path": path, "name": kitName]) { ok in
+                if ok { self.showToast(String(localized: "Style Kit exported")) }
+            }
+        }
+    }
+
+    func importStyleKit() {
+        guard workspace.kind == "graph" else { return }
+        let types = [UTType(filenameExtension: "mdsstyle") ?? .json, .json]
+        if let url = choose(types) {
+            run("style_kit_import", ["path": url.path]) { ok in
+                if ok { self.showToast(String(localized: "Style Kit imported")) }
+            }
+        }
+    }
 
     func stop() {
         guard let marker = cancelFile else { return }
@@ -57,6 +102,8 @@ final class WorkspaceModel: ObservableObject {
                 board.clearContents()
                 if !board.setData(data, forType: suffix == "pdf" ? .pdf : .png) {
                     self.error = String(localized: "Could not copy figure.")
+                } else {
+                    self.showToast(suffix == "pdf" ? String(localized: "Copied PDF") : String(localized: "Copied PNG"))
                 }
             } catch { self.error = error.localizedDescription }
         }

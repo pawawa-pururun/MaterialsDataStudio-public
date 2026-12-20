@@ -126,6 +126,7 @@ class Workspace:
         self.graph_import: GraphTextImport | None = None
         self.updates = WorkspaceUpdates()
         self.system_theme = "light"
+        self.copied_style: dict[str, Any] | None = None
         self.refresh_preferences()
 
     def refresh_preferences(self) -> None:
@@ -926,6 +927,77 @@ class Workspace:
         except (KeyError, TypeError, ValueError, AttributeError):
             return []
 
+    @staticmethod
+    def style_kit_list() -> list[dict[str, Any]]:
+        try:
+            saved = json.loads(str(create_settings().value("macos/style_kits", "{}")))
+            if not isinstance(saved, dict):
+                return []
+            items: list[dict[str, Any]] = []
+            for name, style in sorted(saved.items()):
+                if not isinstance(style, dict):
+                    continue
+                colors = [
+                    str(t["color"]) for t in style.get("traces", [])
+                    if isinstance(t, dict) and isinstance(t.get("color"), str)
+                ][:6]
+                items.append({"id": str(name), "name": str(name), "colors": colors})
+            return items
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return []
+
+    def style_action(self, action: str, request: dict[str, Any]) -> None:
+        assert self.editor is not None
+        if action == "style_copy":
+            graph = self.editor.document.graph(self.selection)
+            self.copied_style = figures.extract_style(graph)
+            return
+        if action == "style_paste":
+            if self.copied_style is None:
+                raise ValueError("Copy a figure style first.")
+            figures.apply_style(self.editor, self.selection, self.copied_style, "Paste Style")
+            return
+        if action == "style_kit_export":
+            graph = self.editor.document.graph(self.selection)
+            dest = Path(request["path"])
+            name = str(request.get("name") or dest.stem or self.selection).strip() or "Style Kit"
+            figures.save_style_file(dest, name, figures.extract_style(graph))
+            return
+        settings = create_settings()
+        try:
+            saved = json.loads(str(settings.value("macos/style_kits", "{}")))
+            if not isinstance(saved, dict):
+                saved = {}
+        except (TypeError, ValueError):
+            saved = {}
+        if action == "style_kit_import":
+            name, style = figures.load_style_file(Path(request["path"]))
+            saved[name] = style
+            settings.setValue("macos/style_kits", json.dumps(saved, ensure_ascii=False, allow_nan=False))
+            settings.sync()
+            if self.selection:
+                figures.apply_style(self.editor, self.selection, style, f"Apply Style Kit: {name}")
+            return
+        name = str(request.get("name", "")).strip()
+        if not name:
+            raise ValueError("Enter a style kit name.")
+        if action == "style_kit_save":
+            graph = self.editor.document.graph(self.selection)
+            saved[name] = figures.extract_style(graph)
+            settings.setValue("macos/style_kits", json.dumps(saved, ensure_ascii=False, allow_nan=False))
+            settings.sync()
+            return
+        if action == "style_kit_delete":
+            saved.pop(name, None)
+            settings.setValue("macos/style_kits", json.dumps(saved, ensure_ascii=False, allow_nan=False))
+            settings.sync()
+            return
+        if action == "style_kit_apply":
+            style = saved.get(name)
+            if not isinstance(style, dict):
+                raise ValueError("The style kit is no longer available.")
+            figures.apply_style(self.editor, self.selection, style, f"Apply Style Kit: {name}")
+
     def graph_command(self, source: str) -> None:
         assert self.editor is not None and self.commands is not None
         services = self.commands.services
@@ -1307,7 +1379,11 @@ class Workspace:
                 formatting=list(NativeProperties(editor, self.selection).snapshot()) if graph else [],
                 graphFitSummary=self.graph_fit_summary, graphTemplates=self.graph_template_list(),
                 standardTemplates=catalogue(),
-                figurePalettes=[dict(id=key, name=p.label) for key, p in FIGURE_PALETTES.items()],
+                figurePalettes=[dict(id=key, name=p.label, colors=list(p.series[:6]))
+                                for key, p in FIGURE_PALETTES.items()],
+                styleKits=self.style_kit_list(),
+                hasCopiedStyle=self.copied_style is not None,
+                preflightIssues=figures.preflight(graph) if graph else [],
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
                 series=[trace.name for trace in graph.traces] if graph else [],
@@ -1514,6 +1590,17 @@ class Workspace:
         elif action in {"recolor", "graph_zoom", "move_annotation"} and self.kind == "graph":
             assert self.editor is not None
             figures.graph_edit(self.editor, self.selection, request)
+        elif action in {"style_copy", "style_paste", "style_kit_save", "style_kit_apply",
+                        "style_kit_delete", "style_kit_export", "style_kit_import"} and self.kind == "graph":
+            self.style_action(action, request)
+            if action in {"style_copy", "style_kit_save", "style_kit_delete", "style_kit_export"}:
+                return self.snapshot(include_preview=False)
+        elif action == "preflight_fix" and self.kind == "graph":
+            assert self.editor is not None
+            figures.preflight_fix(self.editor, self.selection)
+        elif action == "auto_polish" and self.kind == "graph":
+            assert self.editor is not None
+            figures.auto_polish(self.editor, self.selection)
         elif action == "mask" and self.kind == "graph" and self.table_name:
             assert self.editor is not None
             figures.mask(self.editor, self.table_model(), request)
