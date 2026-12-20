@@ -121,17 +121,36 @@ def test_extract_apply_and_roundtrip_style_file(tmp_path: Path) -> None:
 def test_preflight_and_autofix() -> None:
     editor = _sample_controller()
     issues = preflight(editor.document.graph("Graph0"))
-    ids = {issue["id"] for issue in issues}
-    assert {"small_font", "ascii_notation", "duplicate_colors"} <= ids
+    by_id = {issue["id"]: issue for issue in issues}
+    assert {"small_font", "ascii_notation", "duplicate_colors"} <= set(by_id)
+    assert by_id["duplicate_colors"]["severity"] == "info"
+    assert by_id["duplicate_colors"]["fixable"] is False
 
     preflight_fix(editor, "Graph0")
     fixed_graph = editor.document.graph("Graph0")
     assert fixed_graph.style.font_size == 9.0
     assert fixed_graph.axes[0].label_raw == "2θ (deg)"
     assert fixed_graph.axes[1].label_raw == "χ⁻¹ (10⁻³ cm⁻¹)"
-    assert fixed_graph.traces[0].color_igor != fixed_graph.traces[1].color_igor
+    # Auto-Fix must preserve intentional trace colors instead of recoloring.
+    assert fixed_graph.traces[0].color_igor == (0, 0, 0)
+    assert fixed_graph.traces[1].color_igor == (0, 0, 0)
     remaining = [i for i in preflight(fixed_graph) if i["fixable"]]
     assert remaining == []
+
+
+def test_preflight_ignores_monochrome_branches_without_legend() -> None:
+    editor = _sample_controller()
+    graph = editor.document.graph("Graph0")
+    monochrome = PxpGraph(
+        name=graph.name,
+        axes=graph.axes,
+        traces=graph.traces,
+        legend_raw="",
+        style=graph.style,
+    )
+    editor.edit_graph(monochrome, "Clear Legend")
+    issues = preflight(editor.document.graph("Graph0"))
+    assert "duplicate_colors" not in {issue["id"] for issue in issues}
 
 
 def test_auto_polish_places_legend_in_sparse_quadrant() -> None:
