@@ -179,35 +179,56 @@ struct TraceAppearanceEditor: View {
     let traces: [GraphTrace]
     @ObservedObject var model: WorkspaceModel
     @State private var selected = ""
+    @State private var expanded = true
+
+    private var multiGraph: Bool { Set(traces.compactMap(\.graph)).count > 1 }
+
+    private func label(for trace: GraphTrace) -> String {
+        if multiGraph, let graph = trace.graph, !graph.isEmpty {
+            return "\(graph) · \(trace.id)"
+        }
+        return trace.id
+    }
+
+    private func runTrace(_ trace: GraphTrace, field: String, value: Any) {
+        var payload: [String: Any] = ["trace": trace.id, "field": field, "value": value]
+        if let graph = trace.graph, !graph.isEmpty {
+            payload["graph"] = graph
+        }
+        model.run("graph_trace", payload)
+    }
 
     var body: some View {
-        DisclosureGroup("Trace Appearance") {
+        DisclosureGroup("Trace Appearance", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 8) {
                 Picker("Trace", selection: $selected) {
-                    ForEach(traces) { Text($0.id).tag($0.id) }
+                    ForEach(traces, id: \.selectionKey) { trace in
+                        Text(label(for: trace)).tag(trace.selectionKey)
+                    }
                 }
-                if let trace = traces.first(where: { $0.id == selected }) {
+                if let trace = traces.first(where: { $0.selectionKey == selected }) {
+                    let group = traces.filter { $0.graph == trace.graph }
                     HStack {
                         Button {
-                            model.run("graph_trace", ["trace": trace.id, "field": "move", "value": -1])
+                            runTrace(trace, field: "move", value: -1)
                         } label: { Label("Move up", systemImage: "arrow.up") }
-                        .disabled(trace.id == traces.first?.id)
+                        .disabled(trace.selectionKey == group.first?.selectionKey)
                         Button {
-                            model.run("graph_trace", ["trace": trace.id, "field": "move", "value": 1])
+                            runTrace(trace, field: "move", value: 1)
                         } label: { Label("Move down", systemImage: "arrow.down") }
-                        .disabled(trace.id == traces.last?.id)
+                        .disabled(trace.selectionKey == group.last?.selectionKey)
                     }
                     TraceAppearanceFields(trace: trace) { property, value in
-                        model.run("graph_trace", ["trace": trace.id, "field": property, "value": value])
+                        runTrace(trace, field: property, value: value)
                     }
-                    .id(trace.id)
+                    .id(trace.selectionKey)
                 }
             }
             .padding(.top, 8)
         }
-        .onAppear { selected = traces.first?.id ?? "" }
-        .onChange(of: traces.map(\.id)) { _, names in
-            if !names.contains(selected) { selected = names.first ?? "" }
+        .onAppear { selected = traces.first?.selectionKey ?? "" }
+        .onChange(of: traces.map(\.selectionKey)) { _, keys in
+            if !keys.contains(selected) { selected = keys.first ?? "" }
         }
     }
 }

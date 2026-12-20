@@ -1112,11 +1112,12 @@ class Workspace:
             if recipe.get("preflightFix"):
                 figures.preflight_fix(self.editor, self.selection)
 
-    def graph_command(self, source: str) -> None:
+    def graph_command(self, source: str, *, graph_name: str | None = None) -> None:
         assert self.editor is not None and self.commands is not None
         services = self.commands.services
-        if self.selection:
-            services.context.update(graph=self.selection, selected_kind="graph")
+        target = graph_name if graph_name is not None else self.selection
+        if target:
+            services.context.update(graph=target, selected_kind="graph")
         else:
             services.context.pop("graph", None)
         output = execute_document_command(self.editor, self.commands, source)
@@ -1127,7 +1128,8 @@ class Workspace:
 
     def graph_trace(self, request: dict[str, Any]) -> None:
         assert self.editor is not None
-        graph = self.editor.document.graph(self.selection)
+        target_name = str(request.get("graph") or self.selection)
+        graph = self.editor.document.graph(target_name)
         index = next((i for i, trace in enumerate(graph.traces) if trace.name == request["trace"]), -1)
         if index < 0:
             raise ValueError("The trace is no longer available.")
@@ -1152,7 +1154,7 @@ class Workspace:
             option, argument = {"line_width": "lsize", "marker_size": "msize"}[field], str(float(value))
         else:
             raise ValueError("Choose a valid trace appearance setting.")
-        self.graph_command(f"ModifyGraph {option}[{index}]={argument}")
+        self.graph_command(f"ModifyGraph {option}[{index}]={argument}", graph_name=target_name)
 
     def validate_selection(self) -> None:
         if self.editor is None:
@@ -1163,18 +1165,81 @@ class Workspace:
 
     def graph_axis(self, request: dict[str, Any]) -> None:
         assert self.editor is not None
-        graph = self.editor.document.graph(self.selection)
-        name = request["axis"]
-        limits = request.get("limits")
-        if limits is not None:
-            if len(limits) != 2 or not all(math.isfinite(value) for value in limits) or limits[0] == limits[1]:
+        doc = self.editor.document
+        target_name = str(request.get("graph") or self.selection)
+        graph = doc.graph(target_name)
+        name = str(request["axis"])
+        raw_limits = request.get("limits")
+        limits: tuple[float, float] | None = None
+        if raw_limits is not None:
+            if not isinstance(raw_limits, list) or len(raw_limits) != 2 or not all(math.isfinite(float(v)) for v in raw_limits) or float(raw_limits[0]) == float(raw_limits[1]):
                 raise ValueError("Enter two different, finite axis limits.")
-            limits = tuple(limits)
+            limits = (float(raw_limits[0]), float(raw_limits[1]))
+        sync_layout_x = request.get("syncLayoutX", True) is not False
+        siblings = set(figures.layout_sibling_names(doc, target_name)) if (name == "bottom" and sync_layout_x) else set()
+        if graph.window_kind == "Layout":
+            if not siblings:
+                raise ValueError("Axis is unavailable.")
+            label_target = next(
+                (g.name for g in doc.current.graphs if g.name in siblings and any(a.name == name and a.label_raw for a in g.axes)),
+                next((g.name for g in doc.current.graphs if g.name in siblings and any(a.name == name for a in g.axes)), ""),
+            )
+            updated_graphs = []
+            for item in doc.current.graphs:
+                if item.name in siblings:
+                    item_axes = tuple(
+                        replace(a, label_raw=str(request["label"]) if item.name == label_target else a.label_raw, limits=limits)
+                        if a.name == name else a
+                        for a in item.axes
+                    )
+                    updated_graphs.append(replace(item, axes=item_axes))
+                else:
+                    updated_graphs.append(item)
+            self.editor.commit(doc.current, replace(doc.current, graphs=tuple(updated_graphs)), "Edit Axis")
+            return
         if name not in {axis.name for axis in graph.axes}:
             raise ValueError("Axis is unavailable.")
-        axes = tuple(replace(axis, label_raw=request["label"], limits=limits)
+        if len(siblings) > 1:
+            updated_graphs = []
+            for item in doc.current.graphs:
+                if item.name == target_name:
+                    item_axes = tuple(
+                        replace(a, label_raw=str(request["label"]), limits=limits) if a.name == name else a
+                        for a in item.axes
+                    )
+                    updated_graphs.append(replace(item, axes=item_axes))
+                elif item.name in siblings:
+                    item_axes = tuple(
+                        replace(a, limits=limits) if a.name == name else a
+                        for a in item.axes
+                    )
+                    updated_graphs.append(replace(item, axes=item_axes))
+                else:
+                    updated_graphs.append(item)
+            self.editor.commit(doc.current, replace(doc.current, graphs=tuple(updated_graphs)), "Edit Axis")
+            return
+        axes = tuple(replace(axis, label_raw=str(request["label"]), limits=limits)
                      if axis.name == name else axis for axis in graph.axes)
         self.editor.edit_graph(replace(graph, axes=axes), "Edit Axis")
+
+    def graph_annotation_edit(self, request: dict[str, Any]) -> None:
+        assert self.editor is not None
+        doc = self.editor.document
+        target_name = str(request.get("graph") or self.selection)
+        ann_name = str(request.get("name", ""))
+        new_text = str(request.get("text", ""))
+        graph = doc.graph(target_name)
+        if not any(a.name == ann_name for a in graph.annotations):
+            raise ValueError("Annotation is unavailable.")
+        updated_annotations = tuple(
+            replace(a, raw=new_text) if a.name == ann_name else a
+            for a in graph.annotations
+        )
+        updated_graphs = tuple(
+            replace(g, annotations=updated_annotations) if g.name == target_name else g
+            for g in doc.current.graphs
+        )
+        self.editor.commit(doc.current, replace(doc.current, graphs=updated_graphs), "Edit Annotation")
 
     def autosave(self) -> None:
         if self.analysis is not None:
@@ -1481,6 +1546,48 @@ class Workspace:
             from materials_data_studio.macos_standard_figures import catalogue
 
             size = IgorMatplotlibRenderer.export_size(graph) if graph else None
+            layout_children = (
+                [document.graph(name) for name in figures.layout_sibling_names(document, graph.name)]
+                if graph and graph.window_kind == "Layout" else []
+            )
+            in_layout = bool(graph and len(figures.layout_sibling_names(document, graph.name)) > 1)
+            snap_axes: list[dict[str, Any]] = []
+            if graph:
+                if graph.window_kind == "Layout":
+                    shared_bottom = next(
+                        (a for child in layout_children for a in child.axes if a.name == "bottom" and a.label_raw),
+                        next((a for child in layout_children for a in child.axes if a.name == "bottom"), None),
+                    )
+                    if shared_bottom is not None:
+                        snap_axes.append({"id": shared_bottom.name, "label": shared_bottom.label_raw, "limits": shared_bottom.limits})
+                else:
+                    snap_axes = [{"id": axis.name, "label": axis.label_raw, "limits": axis.limits} for axis in graph.axes]
+            trace_sources = layout_children if (graph and graph.window_kind == "Layout") else ([graph] if graph else [])
+            snap_traces: list[dict[str, Any]] = []
+            for src_graph in trace_sources:
+                src_app = document.current.layout.get(src_graph.name, {}).get("view", {}).get("traces", {})
+                for trace in src_graph.traces:
+                    snap_traces.append({
+                        "id": trace.name,
+                        "graph": src_graph.name,
+                        "mode": trace.mode,
+                        "visible": src_app.get(trace.name, {}).get("visible", True),
+                        "color": src_app.get(trace.name, {}).get("color") or (
+                            "#" + "".join(f"{round(channel / 257):02x}" for channel in trace.color_igor)
+                            if trace.color_igor else None
+                        ),
+                        "lineWidth": trace.line_width,
+                        "markerSize": trace.marker_size,
+                        "axis": trace.axis,
+                        "wave": trace.y_wave,
+                    })
+            snap_annotations = [
+                {"id": f"{src_graph.name}:{ann.name}", "graph": src_graph.name, "name": ann.name,
+                 "text": ann.raw, "kind": ann.kind}
+                for src_graph in trace_sources
+                for ann in src_graph.annotations
+                if ann.kind != "Legend"
+            ]
             result.update(
                 path=str(editor.path) if editor.path else None,
                 title=document.source.basename,
@@ -1503,8 +1610,10 @@ class Workspace:
                 workflowRecipes=self.workflow_recipe_list(),
                 hasCopiedStyle=self.copied_style is not None,
                 preflightIssues=figures.preflight(graph, document) if graph else [],
-                axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
-                      for axis in graph.axes] if graph else [],
+                inLayout=in_layout,
+                layoutPanels=[{"id": c.name, "name": c.name, "detail": f"{len(c.traces)} traces"} for c in layout_children],
+                annotations=snap_annotations,
+                axes=snap_axes,
                 series=[trace.name for trace in graph.traces] if graph else [],
                 exportOptions={"width": size[0] * 2.54, "height": size[1] * 2.54,
                                "dpi": 300, "transparent": False} if size else None,
@@ -1515,11 +1624,7 @@ class Workspace:
                     {"id": f"image:{image.wave}", "name": image.wave,
                      "visible": images.get(image.wave, {}).get("visible", not image.hidden)} for image in graph.images
                 ]) if graph else [],
-                traces=[{"id": trace.name, "mode": trace.mode, "visible": appearance.get(trace.name, {}).get("visible", True),
-                         "color": appearance.get(trace.name, {}).get("color") or ("#" + "".join(f"{round(channel / 257):02x}"
-                                                                                           for channel in trace.color_igor) if trace.color_igor else None),
-                         "lineWidth": trace.line_width, "markerSize": trace.marker_size,
-                         "axis": trace.axis, "wave": trace.y_wave} for trace in graph.traces] if graph else [],
+                traces=snap_traces,
                 waves=[{"id": wave.igor_path, "name": wave.name,
                         "detail": " × ".join(map(str, wave.shape))}
                        for wave in (document.current.waves if document.current.waves is not None
@@ -1786,6 +1891,8 @@ class Workspace:
             self.graph_fit(request)
         elif action == "axis" and self.kind == "graph":
             self.graph_axis(request)
+        elif action == "graph_annotation_edit" and self.kind == "graph":
+            self.graph_annotation_edit(request)
         elif action == "save":
             self.save(Path(request["path"]))
         elif action == "export":

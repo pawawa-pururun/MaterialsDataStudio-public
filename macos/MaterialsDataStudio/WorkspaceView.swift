@@ -364,6 +364,8 @@ struct WorkspaceView: View {
         if state.analysisJobBusy != true {
             if isGraph {
                 toolbarMenu("Add to Graph Document", symbol: "plus", disabled: model.busy) {
+                    Button("Create from Template…") { model.showingTemplateGallery = true }
+                    Divider()
                     Button("Load Waves…") { model.importData() }
                     Button("Create Graph or Table") { showCreateGraph = true }
                         .disabled(state.waves?.isEmpty != false)
@@ -686,13 +688,28 @@ struct WorkspaceView: View {
                         ContentUnavailableView {
                             Label(isGraph ? "Select a Graph" : "No Measurements", systemImage: "chart.xyaxis.line")
                         } description: {
-                            Text(isGraph ? "Open an experiment or send an analysis plot to Graph Editor."
+                            Text(isGraph ? "Create a figure from a template, open an experiment, or send an analysis plot to Graph Editor."
                                  : "Import a dataset or open a saved session.")
                         } actions: {
-                            Button(isGraph ? "Open Document…" : "Import Data…") {
-                                if isGraph { model.openDocument() } else { model.importData() }
+                            if isGraph {
+                                HStack(spacing: 10) {
+                                    Button("Create from Template…") {
+                                        model.showingTemplateGallery = true
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(model.busy)
+                                    Button("Open Document…") {
+                                        model.openDocument()
+                                    }
+                                    .disabled(model.busy)
+                                }
+                            } else {
+                                Button("Import Data…") {
+                                    model.importData()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(model.busy)
                             }
-                            .disabled(model.busy)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -831,17 +848,49 @@ struct WorkspaceView: View {
                             }
                             TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
                         }
+                        if let panels = state.layoutPanels, !panels.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Layout Panels").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                ForEach(panels) { panel in
+                                    Button {
+                                        model.run("select", ["value": panel.id])
+                                    } label: {
+                                        HStack {
+                                            Text(panel.name).lineLimit(1)
+                                            Spacer()
+                                            if let detail = panel.detail, !detail.isEmpty {
+                                                Text(detail).font(.caption).foregroundStyle(.secondary)
+                                            }
+                                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        if let annotations = state.annotations, !annotations.isEmpty, state.layoutPanels?.isEmpty == false {
+                            AnnotationListEditor(annotations: annotations, model: model).id(state.selected)
+                        }
                         if let targets = state.formatting, !targets.isEmpty {
                             FormattingInspector(model: model, targets: targets).id(state.selected)
                         }
                     } else if tab == 1 {
                         ForEach(state.axes ?? []) { axis in
-                            AxisEditor(axis: axis, initiallyExpanded: focusedAxis == axis.id) { values in
+                            AxisEditor(
+                                axis: axis,
+                                initiallyExpanded: focusedAxis == axis.id || (state.axes?.count == 1),
+                                inLayout: state.inLayout == true
+                            ) { values in
                                 model.run("axis", values)
-                            }.id("\(axis.id)-\(focusedAxis == axis.id)")
+                            }.id("\(axis.id)-\(focusedAxis == axis.id)-\(state.selected ?? "")")
                         }
                     } else if state.selected?.isEmpty == false {
                         GraphEditingControls(model: model).id(state.selected)
+                        if let annotations = state.annotations, !annotations.isEmpty {
+                            AnnotationListEditor(annotations: annotations, model: model).id(state.selected)
+                        }
                         if let series = state.series, !series.isEmpty {
                             QuickFitEditor(series: series, models: state.graphFitModels ?? ["line"], summary: state.graphFitSummary) {
                                 model.run("fit", $0)
@@ -1404,16 +1453,77 @@ private struct CustomPaletteEditor: View {
     }
 }
 
+private struct AnnotationListEditor: View {
+    let annotations: [GraphAnnotationItem]
+    @ObservedObject var model: WorkspaceModel
+    @State private var expanded = true
+    @State private var drafts: [String: String] = [:]
+
+    private var multiGraph: Bool { Set(annotations.map(\.graph)).count > 1 }
+
+    private func draftBinding(_ item: GraphAnnotationItem) -> Binding<String> {
+        Binding(
+            get: { drafts[item.id] ?? item.text },
+            set: { drafts[item.id] = $0 }
+        )
+    }
+
+    private func displayTitle(_ item: GraphAnnotationItem) -> String {
+        let base = item.name == "phase_label" ? String(localized: "Phase label") : item.name
+        return multiGraph ? "\(item.graph) · \(base)" : base
+    }
+
+    private func commit(_ item: GraphAnnotationItem) {
+        let text = drafts[item.id] ?? item.text
+        model.run("graph_annotation_edit", ["graph": item.graph, "name": item.name, "text": text]) { ok in
+            if ok { model.showToast(String(localized: "Annotation updated")) }
+        }
+    }
+
+    var body: some View {
+        DisclosureGroup("Annotations", isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(annotations) { item in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(displayTitle(item))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            TextField("Annotation Text", text: draftBinding(item))
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit { commit(item) }
+                            Button("Apply") { commit(item) }
+                                .controlSize(.small)
+                                .disabled((drafts[item.id] ?? item.text) == item.text || model.busy)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 8)
+        }
+        .font(.callout)
+        .padding(.vertical, 2)
+        .onChange(of: annotations) { _, items in
+            for item in items {
+                drafts[item.id] = item.text
+            }
+        }
+    }
+}
+
 private struct AxisEditor: View {
     let axis: GraphAxis
+    let inLayout: Bool
     let apply: ([String: Any]) -> Void
     @State private var expanded: Bool
     @State private var label: String
     @State private var minimum: String
     @State private var maximum: String
+    @State private var syncLayoutX = true
 
-    init(axis: GraphAxis, initiallyExpanded: Bool = false, apply: @escaping ([String: Any]) -> Void) {
+    init(axis: GraphAxis, initiallyExpanded: Bool = false, inLayout: Bool = false, apply: @escaping ([String: Any]) -> Void) {
         self.axis = axis
+        self.inLayout = inLayout
         self.apply = apply
         _expanded = State(initialValue: initiallyExpanded)
         _label = State(initialValue: axis.label)
@@ -1442,10 +1552,17 @@ private struct AxisEditor: View {
                     TextField("Minimum", text: $minimum, prompt: Text("0")).monospacedDigit()
                     TextField("Maximum", text: $maximum, prompt: Text("100")).monospacedDigit()
                 }
+                if inLayout && axis.id == "bottom" {
+                    Toggle("Sync X-axis across layout", isOn: $syncLayoutX)
+                        .font(.caption)
+                }
                 Button("Apply") {
                     var values: [String: Any] = ["axis": axis.id, "label": label]
                     if let lo = Double(minimum), let hi = Double(maximum) {
                         values["limits"] = [lo, hi]
+                    }
+                    if inLayout && axis.id == "bottom" {
+                        values["syncLayoutX"] = syncLayoutX
                     }
                     apply(values)
                 }

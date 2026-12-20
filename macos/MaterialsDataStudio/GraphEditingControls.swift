@@ -235,6 +235,7 @@ struct FigureInputEditor: View {
     let template: FigureTemplate
     @Environment(\.dismiss) private var dismiss
     @State private var cifs: [URL] = []
+    @State private var cifLabels: [URL: String] = [:]
     @State private var wavelength = ""
     @State private var normalize = false
     @State private var mass = ""
@@ -309,6 +310,10 @@ struct FigureInputEditor: View {
         Binding(get: { values.wrappedValue[key] ?? "" }, set: { values.wrappedValue[key] = $0 })
     }
 
+    private func cifLabelBinding(_ url: URL) -> Binding<String> {
+        Binding(get: { cifLabels[url] ?? "" }, set: { cifLabels[url] = $0 })
+    }
+
     @ViewBuilder private func inputRow(_ input: WorkspaceItem) -> some View {
         let id = input.id
         let unit = input.detail ?? ""
@@ -338,16 +343,21 @@ struct FigureInputEditor: View {
     @ViewBuilder private var reference: some View {
         if supportsCifs {
             ForEach(Array(cifs.enumerated()), id: \.offset) { index, file in
-                HStack {
-                    Text(file.lastPathComponent)
-                    Spacer()
-                    Button(role: .destructive) {
-                        cifs.remove(at: index)
-                    } label: {
-                        Image(systemName: "minus.circle")
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(file.lastPathComponent)
+                        Spacer()
+                        Button(role: .destructive) {
+                            let removed = cifs.remove(at: index)
+                            cifLabels.removeValue(forKey: removed)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .accessibilityLabel(Text("Remove reference CIF"))
+                        .buttonStyle(.borderless)
                     }
-                    .accessibilityLabel(Text("Remove reference CIF"))
-                    .buttonStyle(.borderless)
+                    TextField("Phase label", text: cifLabelBinding(file), prompt: Text(file.deletingPathExtension().lastPathComponent))
+                        .font(.caption)
                 }
             }
             if !cifs.isEmpty {
@@ -375,7 +385,10 @@ struct FigureInputEditor: View {
                     }
                 }
                 if !cifs.isEmpty && ["xrd_parent", "xrd_rietveld"].contains(template.id) {
-                    Button("Use peak columns") { cifs.removeAll() }
+                    Button("Use peak columns") {
+                        cifs.removeAll()
+                        cifLabels.removeAll()
+                    }
                 }
             }
         }
@@ -432,9 +445,13 @@ struct FigureInputEditor: View {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.busy)
                 Button("Create Graph") {
                     let command = template.title == nil ? "graph_template_apply" : "graph_template_standard"
+                    let cifEntries: [[String: String]] = cifs.map { url in
+                        let label = (cifLabels[url] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        return label.isEmpty ? ["path": url.path] : ["path": url.path, "label": label]
+                    }
                     let values: [String: Any] = ["name": template.id, "bindings": assignments.filter { pair in inputs.contains { $0.id == pair.key } },
                                                  "units": units, "rows": rows, "legends": legends, "mapScans": mapScans, "mass": mass, "palette": palette,
-                                                 "molar": molar, "cif": cifs.first?.path ?? "", "cifs": cifs.map(\.path),
+                                                 "molar": molar, "cif": cifs.first?.path ?? "", "cifs": cifEntries,
                                                  "wavelength": wavelength, "normalize": normalize]
                     model.run(command, values) { ok in
                         if ok {

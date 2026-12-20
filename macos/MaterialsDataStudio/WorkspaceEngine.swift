@@ -51,8 +51,9 @@ struct GraphAxis: Decodable, Identifiable, Hashable {
     let limits: [Double]?
 }
 
-struct GraphTrace: Decodable, Identifiable {
+struct GraphTrace: Decodable, Identifiable, Hashable {
     let id: String
+    var graph: String?
     let mode: Int?
     let visible: Bool
     let color: String?
@@ -60,6 +61,16 @@ struct GraphTrace: Decodable, Identifiable {
     let markerSize: Double?
     let axis: String
     let wave: String
+
+    var selectionKey: String { "\(graph ?? "")::\(id)" }
+}
+
+struct GraphAnnotationItem: Decodable, Identifiable, Hashable {
+    let id: String
+    let graph: String
+    let name: String
+    let text: String
+    let kind: String
 }
 
 struct AnalysisTabs: Decodable {
@@ -437,6 +448,9 @@ struct WorkspaceState: Decodable {
     var workflowRecipes: [WorkspaceItem]?
     var hasCopiedStyle: Bool?
     var preflightIssues: [PreflightIssue]?
+    var inLayout: Bool?
+    var layoutPanels: [WorkspaceItem]?
+    var annotations: [GraphAnnotationItem]?
     var standardTemplates: [FigureTemplate]?
     var tables: [WorkspaceItem]?
 }

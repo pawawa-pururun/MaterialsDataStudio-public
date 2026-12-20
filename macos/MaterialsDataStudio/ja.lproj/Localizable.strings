@@ -1061,3 +1061,11 @@
 "Include Preflight Auto-Fix" = "事前チェック一括修正を含める";
 "Recipe saved" = "レシピを保存しました";
 "Recipe applied" = "レシピを適用しました";
+"Create from Template…" = "テンプレートから作成…";
+"Create a figure from a template, open an experiment, or send an analysis plot to Graph Editor." = "テンプレートからグラフを作成するか、実験ファイルを開くか、解析プロットをグラフエディタに送ってください。";
+"Phase label" = "相ラベル";
+"Layout Panels" = "レイアウト内のパネル";
+"Annotations" = "注釈・ラベル";
+"Annotation updated" = "注釈を更新しました";
+"Sync X-axis across layout" = "レイアウト内の X 軸範囲を連動";
+"Edit Annotation" = "注釈を編集";
