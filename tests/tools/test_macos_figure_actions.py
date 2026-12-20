@@ -190,3 +190,123 @@ def test_custom_palette_recolor() -> None:
     )
     updated = editor.document.graph("Graph0")
     assert updated.traces[0].color_igor != updated.traces[1].color_igor
+
+
+def _layout_controller() -> GraphController:
+    from materials_data_studio.tools.pxp_model import PxpAnnotation, PxpLayoutItem
+
+    x = np.linspace(10.0, 80.0, 15)
+    y_exp = np.linspace(0.0, 100.0, 15)
+    y_sim = np.linspace(0.0, 50.0, 15)
+    exp_graph = PxpGraph(
+        name="xrd_stack",
+        axes=(
+            PxpAxis(name="bottom", label_raw="2\theta (deg)", limits=(10.0, 80.0)),
+            PxpAxis(name="left", label_raw="Intensity", limits=(0.0, 100.0)),
+        ),
+        traces=(PxpTrace(name="exp_trace", y_wave="root:y_exp", x_wave="root:x", axis="left", color_igor=(0, 0, 0)),),
+        style=PxpGraphStyle(width_points=240.0, height_points=140.0),
+    )
+    sim_graph = PxpGraph(
+        name="reference_1",
+        axes=(
+            PxpAxis(name="bottom", label_raw="", limits=(10.0, 80.0)),
+            PxpAxis(name="left", label_raw="", limits=(0.0, 50.0)),
+        ),
+        traces=(PxpTrace(name="sim_trace", y_wave="root:y_sim", x_wave="root:x", axis="left", color_igor=(65535, 0, 0)),),
+        annotations=(PxpAnnotation(name="phase_label", raw="ParentPhase · sim.", kind="TextBox"),),
+        style=PxpGraphStyle(width_points=240.0, height_points=60.0),
+    )
+    layout = PxpGraph(
+        name="xrd_parent",
+        window_kind="Layout",
+        layout_items=(
+            PxpLayoutItem(graph="xrd_stack", rect=(0.0, 0.0, 240.0, 140.0)),
+            PxpLayoutItem(graph="reference_1", rect=(0.0, 140.0, 240.0, 200.0)),
+        ),
+        style=PxpGraphStyle(width_points=240.0, height_points=200.0),
+    )
+    waves = (
+        _make_wave("x", x.tolist()),
+        _make_wave("y_exp", y_exp.tolist()),
+        _make_wave("y_sim", y_sim.tolist()),
+    )
+    graphs = (exp_graph, sim_graph, layout)
+    source = PxpDocument(
+        source_id="layout_sample",
+        basename="layout_sample.pxp",
+        sha256="0" * 64,
+        size=0,
+        igor_version="test",
+        backend="test",
+        backend_version="1.0",
+        waves=waves,
+        graphs=graphs,
+    )
+    doc = EditableGraphDocument(source=source, current=GraphState(graphs=graphs, waves=waves))
+    return GraphController(doc)
+
+
+def test_layout_sibling_names_and_zoom_sync() -> None:
+    from materials_data_studio.macos_figure_actions import layout_sibling_names
+
+    editor = _layout_controller()
+    assert layout_sibling_names(editor.document, "xrd_parent") == ["xrd_stack", "reference_1"]
+    assert layout_sibling_names(editor.document, "xrd_stack") == ["xrd_stack", "reference_1"]
+    assert layout_sibling_names(editor.document, "reference_1") == ["xrd_stack", "reference_1"]
+
+    graph_edit(
+        editor,
+        "xrd_stack",
+        {"command": "graph_zoom", "graph": "xrd_stack", "bounds": {"bottom": [20.0, 50.0], "left": [0.0, 80.0]}},
+    )
+    exp_bottom = next(a for a in editor.document.graph("xrd_stack").axes if a.name == "bottom")
+    sim_bottom = next(a for a in editor.document.graph("reference_1").axes if a.name == "bottom")
+    assert exp_bottom.limits == (20.0, 50.0)
+    assert sim_bottom.limits == (20.0, 50.0)
+
+    editor.history.undo()
+    assert next(a for a in editor.document.graph("xrd_stack").axes if a.name == "bottom").limits == (10.0, 80.0)
+    assert next(a for a in editor.document.graph("reference_1").axes if a.name == "bottom").limits == (10.0, 80.0)
+
+
+def test_layout_recolor_updates_all_child_panels() -> None:
+    editor = _layout_controller()
+    graph_edit(
+        editor,
+        "xrd_parent",
+        {"command": "recolor", "graph": "xrd_parent", "palette": "custom:Two"},
+        custom_palettes={"Two": ["#112233", "#445566"]},
+    )
+    c1 = editor.document.graph("xrd_stack").traces[0].color_igor
+    c2 = editor.document.graph("reference_1").traces[0].color_igor
+    assert c1 != c2
+    assert c1 != (0, 0, 0)
+
+
+def test_workspace_layout_axis_sync_annotation_edit_and_trace_edit() -> None:
+    from materials_data_studio.macos_workspace import Workspace
+
+    editor = _layout_controller()
+    ws = Workspace()
+    ws.kind = "graph"
+    ws.editor = editor
+    ws.selection = "xrd_parent"
+
+    # 1. Edit X-axis from Layout view syncs both child panels
+    ws.graph_axis({"axis": "bottom", "label": "2θ (deg)", "limits": [15.0, 65.0], "syncLayoutX": True})
+    assert next(a for a in editor.document.graph("xrd_stack").axes if a.name == "bottom").limits == (15.0, 65.0)
+    assert next(a for a in editor.document.graph("reference_1").axes if a.name == "bottom").limits == (15.0, 65.0)
+
+    # 2. Edit X-axis from child panel with syncLayoutX=False only updates that panel
+    ws.selection = "xrd_stack"
+    ws.graph_axis({"axis": "bottom", "label": "2θ (deg)", "limits": [25.0, 45.0], "syncLayoutX": False})
+    assert next(a for a in editor.document.graph("xrd_stack").axes if a.name == "bottom").limits == (25.0, 45.0)
+    assert next(a for a in editor.document.graph("reference_1").axes if a.name == "bottom").limits == (15.0, 65.0)
+
+    # 3. Edit child annotation (phase_label) from Layout view and undo
+    ws.selection = "xrd_parent"
+    ws.graph_annotation_edit({"graph": "reference_1", "name": "phase_label", "text": "Reference A · sim."})
+    assert editor.document.graph("reference_1").annotations[0].raw == "Reference A · sim."
+    editor.history.undo()
+    assert editor.document.graph("reference_1").annotations[0].raw == "ParentPhase · sim."

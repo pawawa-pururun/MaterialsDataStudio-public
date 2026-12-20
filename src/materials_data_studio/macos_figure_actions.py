@@ -521,19 +521,39 @@ def graph_edit(
         raise ValueError("Select the graph again.")
     if request["command"] == "recolor":
         palette = str(request.get("palette", ""))
-        if not graph.traces:
+        if graph.window_kind == "Layout":
+            siblings = layout_sibling_names(editor.document, name)
+            targets = [editor.document.graph(s) for s in siblings]
+            total = sum(len(g.traces) for g in targets)
+        else:
+            targets = [graph]
+            total = len(graph.traces)
+        if total == 0:
             raise ValueError("Select a graph with traces and a palette.")
         if palette in FIGURE_PALETTES:
-            colors = series_colors(palette, len(graph.traces))
+            colors = series_colors(palette, total)
         elif custom_palettes and palette.startswith("custom:") and palette.removeprefix("custom:") in custom_palettes:
             stops = [c for c in custom_palettes[palette.removeprefix("custom:")] if re.fullmatch(r"#[0-9a-fA-F]{6}", c)]
             if not stops:
                 raise ValueError("Select a graph with traces and a palette.")
-            colors = [stops[i % len(stops)] for i in range(len(graph.traces))]
+            colors = [stops[i % len(stops)] for i in range(total)]
         else:
             raise ValueError("Select a graph with traces and a palette.")
-        traces = tuple(replace(t, color_igor=igor_color(color)) for t, color in zip(graph.traces, colors, strict=True))
-        editor.edit_graph(replace(graph, traces=traces), "Apply Palette")
+        if graph.window_kind == "Layout":
+            color_iter = iter(colors)
+            target_set = {g.name for g in targets}
+            updated_graphs = []
+            for item in editor.document.current.graphs:
+                if item.name in target_set and item.traces:
+                    new_traces = tuple(replace(t, color_igor=igor_color(next(color_iter))) for t in item.traces)
+                    updated_graphs.append(replace(item, traces=new_traces))
+                else:
+                    updated_graphs.append(item)
+            doc = editor.document
+            editor.commit(doc.current, replace(doc.current, graphs=tuple(updated_graphs)), "Apply Palette")
+        else:
+            traces = tuple(replace(t, color_igor=igor_color(color)) for t, color in zip(graph.traces, colors, strict=True))
+            editor.edit_graph(replace(graph, traces=traces), "Apply Palette")
     elif request["command"] == "graph_zoom":
         bounds = request["bounds"]
         if len(bounds) != 2 or not set(bounds) <= {a.name for a in graph.axes}:
@@ -544,8 +564,23 @@ def graph_edit(
                 raise ValueError("Select a larger rectangle.")
             low, high = float(limits[0]), float(limits[1])
             parsed[axis_name] = (min(low, high), max(low, high))
-        axes = tuple(replace(a, limits=parsed[a.name]) if a.name in parsed else a for a in graph.axes)
-        editor.edit_graph(replace(graph, axes=axes), "Zoom Axes")
+        siblings = set(layout_sibling_names(editor.document, name)) if "bottom" in parsed else set()
+        if len(siblings) > 1:
+            updated_graphs = []
+            for item in editor.document.current.graphs:
+                if item.name == name:
+                    item_axes = tuple(replace(a, limits=parsed[a.name]) if a.name in parsed else a for a in item.axes)
+                    updated_graphs.append(replace(item, axes=item_axes))
+                elif item.name in siblings:
+                    item_axes = tuple(replace(a, limits=parsed["bottom"]) if a.name == "bottom" else a for a in item.axes)
+                    updated_graphs.append(replace(item, axes=item_axes))
+                else:
+                    updated_graphs.append(item)
+            doc = editor.document
+            editor.commit(doc.current, replace(doc.current, graphs=tuple(updated_graphs)), "Zoom Axes")
+        else:
+            axes = tuple(replace(a, limits=parsed[a.name]) if a.name in parsed else a for a in graph.axes)
+            editor.edit_graph(replace(graph, axes=axes), "Zoom Axes")
     else:
         key = request["target"]
 
@@ -593,3 +628,15 @@ def panels(doc: EditableGraphDocument, names: list[str], columns: int) -> Editab
     page = PxpGraph("Figure", window_kind="Layout", layout_items=tuple(items),
                     style=PxpGraphStyle(window_size=size, width_points=size[0], height_points=size[1]))
     return replace(doc, current=replace(doc.current, graphs=(*graphs, page)))
+
+
+def layout_sibling_names(doc: EditableGraphDocument, graph_name: str) -> list[str]:
+    """Return child graph names belonging to the same Layout as graph_name."""
+    available = {g.name for g in doc.current.graphs}
+    for g in doc.current.graphs:
+        if g.window_kind != "Layout":
+            continue
+        children = [item.graph for item in g.layout_items if item.graph in available]
+        if g.name == graph_name or graph_name in children:
+            return children
+    return []
