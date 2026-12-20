@@ -45,12 +45,13 @@ def stats(model: DocumentTable, col: int) -> str:
     values = wave.data if wave.data.ndim == 1 else wave.data[:, index]
     if values.dtype.kind not in "biuf":
         return f"n = {len(values)}"
-    finite = np.isfinite(values)
+    numeric = np.asarray(values, dtype=float)
+    finite = np.isfinite(numeric)
     span = ""
     if finite.any():
-        valid = values[finite]
-        span = f" · min {np.min(valid):.7g} · max {np.max(valid):.7g}"
-    return f"n = {len(values)} · NaN {np.isnan(values).sum()}{span}"
+        valid = numeric[finite]
+        span = f" · min {float(np.min(valid)):.7g} · max {float(np.max(valid)):.7g}"
+    return f"n = {len(numeric)} · NaN {int(np.isnan(numeric).sum())}{span}"
 
 
 def mask(editor: GraphController, model: DocumentTable, request: dict) -> None:

@@ -29,15 +29,32 @@ struct MaterialsDataStudioApp: App {
         }
         .defaultSize(width: 1260, height: 800)
         .windowToolbarStyle(.unified)
-        .commands { WorkspaceMenus(model: delegate.active) }
+        .commands { WorkspaceMenus(delegate: delegate) }
         Settings {
-            WorkspacePreferences(model: delegate.active)
-                .preferredColorScheme(delegate.active.colorScheme)
+            SettingsHost(delegate: delegate)
         }
     }
 }
 
+private struct SettingsHost: View {
+    @ObservedObject var delegate: ApplicationDelegate
+
+    var body: some View {
+        WorkspacePreferences(model: delegate.active)
+            .id(ObjectIdentifier(delegate.active))
+            .preferredColorScheme(delegate.active.colorScheme)
+    }
+}
+
 private struct WorkspaceMenus: Commands {
+    @ObservedObject var delegate: ApplicationDelegate
+
+    var body: some Commands {
+        ActiveWorkspaceMenus(model: delegate.active)
+    }
+}
+
+private struct ActiveWorkspaceMenus: Commands {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var model: WorkspaceModel
     private func openManual(_ name: String) {
