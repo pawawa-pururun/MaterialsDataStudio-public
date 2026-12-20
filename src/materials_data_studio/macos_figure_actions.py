@@ -198,7 +198,8 @@ def apply_style(editor: GraphController, name: str, style_data: dict[str, Any], 
     font_family = raw_family if isinstance(raw_family, str) and raw_family else None
     raw_size = style_data.get("fontSize")
     font_size = float(raw_size) if isinstance(raw_size, int | float) and math.isfinite(float(raw_size)) and float(raw_size) > 0 else None
-    axis_spec = style_data.get("axis") if isinstance(style_data.get("axis"), dict) else {}
+    raw_axis = style_data.get("axis")
+    axis_spec: dict[str, Any] = raw_axis if isinstance(raw_axis, dict) else {}
 
     graph_style_updates: dict[str, Any] = {
         "axis_defaults": _merge_axis_style(graph.style.axis_defaults, axis_spec, font_family, font_size),
@@ -214,7 +215,8 @@ def apply_style(editor: GraphController, name: str, style_data: dict[str, Any], 
         for axis in graph.axes
     )
 
-    legend_spec = style_data.get("legend") if isinstance(style_data.get("legend"), dict) else {}
+    raw_legend = style_data.get("legend")
+    legend_spec: dict[str, Any] = raw_legend if isinstance(raw_legend, dict) else {}
 
     def _update_legend_style(cur: PxpAnnotationStyle) -> PxpAnnotationStyle:
         updates: dict[str, Any] = {}
@@ -234,7 +236,8 @@ def apply_style(editor: GraphController, name: str, style_data: dict[str, Any], 
         for ann in graph.annotations
     )
 
-    trace_specs = style_data.get("traces") if isinstance(style_data.get("traces"), list) else []
+    raw_traces = style_data.get("traces")
+    trace_specs: list[Any] = raw_traces if isinstance(raw_traces, list) else []
     new_traces = []
     for idx, trace in enumerate(graph.traces):
         if not trace_specs:
