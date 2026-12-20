@@ -31,6 +31,7 @@ struct WorkspaceView: View {
     @State private var paper = 0
     @State private var cvd = 0
     @State private var tab = 0
+    @State private var focusedAxis: String?
     @State private var showPanels = false
     @State private var dropTargeted = false
     @State private var showProgress = false
@@ -48,6 +49,8 @@ struct WorkspaceView: View {
                     .allowsHitTesting(false)
             }
             .sheet(isPresented: $model.showingActions) { actions }
+            .sheet(isPresented: $model.showingTemplateGallery) { TemplateGallerySheet(model: model) }
+            .sheet(isPresented: $model.showingPaletteEditor) { CustomPaletteEditor(model: model) }
             .sheet(item: $model.template) { FigureInputEditor(model: model, template: $0) }
             .sheet(isPresented: $showPanels) { PanelEditor(model: model) }
             .onReceive(NotificationCenter.default.publisher(for: WorkspaceModel.recentsChanged)) { note in
@@ -55,6 +58,12 @@ struct WorkspaceView: View {
             }
             .task(id: shouldPollAnalysis) { await pollAnalysis() }
             .alert("Materials Data Studio", isPresented: errorPresented) {
+                if let recovery = errorRecoveryAction {
+                    Button(recovery.title) {
+                        model.error = nil
+                        recovery.action()
+                    }
+                }
                 Button("OK", role: .cancel) { model.error = nil }
             } message: {
                 Text(model.error ?? "")
@@ -91,6 +100,15 @@ struct WorkspaceView: View {
             }
         }
         if isGraph {
+            commands.append(WorkspaceAction("Template Gallery…") { model.showingTemplateGallery = true })
+            commands.append(WorkspaceAction("Custom Palette Editor…") { model.showingPaletteEditor = true })
+            for recipe in state.workflowRecipes ?? [] {
+                commands.append(WorkspaceAction("Recipe: " + recipe.name) {
+                    model.run("workflow_recipe_apply", ["name": recipe.id]) { ok in
+                        if ok { model.showToast(String(localized: "Recipe applied")) }
+                    }
+                })
+            }
             for item in (state.standardTemplates ?? []) + (state.graphTemplates ?? []) {
                 commands.append(WorkspaceAction(item.title ?? item.id) { model.template = item })
             }
@@ -138,6 +156,36 @@ struct WorkspaceView: View {
 
     private var errorPresented: Binding<Bool> {
         Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })
+    }
+
+    private var errorRecoveryAction: (title: LocalizedStringKey, action: () -> Void)? {
+        guard let message = model.error?.lowercased() else { return nil }
+        if isGraph {
+            if message.contains("copy a figure style") {
+                return ("Copy Style", { model.copyStyle() })
+            }
+            if message.contains("traces") || message.contains("select a graph") {
+                return ("Template Gallery…", { model.showingTemplateGallery = true })
+            }
+            if message.contains("rectangle") || message.contains("axis") || message.contains("range") || message.contains("limit") {
+                return ("Fit Axes to Data", {
+                    let axes = (state.axes ?? []).filter { !$0.id.contains("'") && !$0.id.contains("\\") }
+                    if !axes.isEmpty {
+                        model.run("graph_command", ["source": axes.map { "SetAxis/A '\($0.id)'" }.joined(separator: "\n")])
+                    }
+                })
+            }
+            if message.contains("font") || message.contains("unit") || message.contains("label") {
+                return ("Fix Figure Preflight", {
+                    model.run("preflight_fix") { ok in
+                        if ok { model.showToast(String(localized: "Preflight issues fixed")) }
+                    }
+                })
+            }
+        } else if message.contains("import") || message.contains("dataset") || message.contains("measurement") {
+            return ("Import Data…", { model.importData() })
+        }
+        return nil
     }
 
     @MainActor
@@ -624,7 +672,16 @@ struct WorkspaceView: View {
                         } : nil)
                             .padding(8)
                     } else if let image = model.preview {
-                        FigureCanvas(model: model, image: image, space: geometry.size, zoom: $zoom, paper: paper, cvd: cvd)
+                        FigureCanvas(model: model, image: image, space: geometry.size, zoom: $zoom, paper: paper, cvd: cvd) { kind, targetID in
+                            if kind == "axis" {
+                                focusedAxis = targetID
+                                tab = 1
+                            } else if kind == "legend" || kind == "annotation" {
+                                tab = 2
+                            } else {
+                                tab = 0
+                            }
+                        }
                     } else {
                         ContentUnavailableView {
                             Label(isGraph ? "Select a Graph" : "No Measurements", systemImage: "chart.xyaxis.line")
@@ -732,6 +789,7 @@ struct WorkspaceView: View {
                         if state.selected?.isEmpty == false {
                             HStack(spacing: 6) {
                                 StyleKitControls(model: model)
+                                WorkflowRecipeControls(model: model)
                                 Button {
                                     model.run("auto_polish") { ok in
                                         if ok { model.showToast(String(localized: "Figure polished")) }
@@ -758,6 +816,18 @@ struct WorkspaceView: View {
                                         }
                                     }
                                 }
+                                Divider()
+                                Button("Custom Palette Editor…") { model.showingPaletteEditor = true }
+                                let customItems = (state.figurePalettes ?? []).filter { $0.detail == "custom" }
+                                if !customItems.isEmpty {
+                                    Menu("Delete Custom Palette…") {
+                                        ForEach(customItems) { item in
+                                            Button(item.name, role: .destructive) {
+                                                model.run("custom_palette_delete", ["name": item.name])
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
                         }
@@ -766,7 +836,9 @@ struct WorkspaceView: View {
                         }
                     } else if tab == 1 {
                         ForEach(state.axes ?? []) { axis in
-                            AxisEditor(axis: axis) { values in model.run("axis", values) }.id(axis)
+                            AxisEditor(axis: axis, initiallyExpanded: focusedAxis == axis.id) { values in
+                                model.run("axis", values)
+                            }.id("\(axis.id)-\(focusedAxis == axis.id)")
                         }
                     } else if state.selected?.isEmpty == false {
                         GraphEditingControls(model: model).id(state.selected)
@@ -1156,16 +1228,194 @@ private func formatScientificTypography(_ raw: String) -> String {
     return text
 }
 
+private struct WorkflowRecipeControls: View {
+    @ObservedObject var model: WorkspaceModel
+    @State private var saving = false
+    @State private var name = ""
+    @State private var includeAutoPolish = true
+    @State private var includePreflightFix = true
+
+    private var recipes: [WorkspaceItem] { model.workspace.workflowRecipes ?? [] }
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        Menu("Recipes") {
+            Button("Save Current as Recipe…") {
+                name = model.workspace.selected ?? ""
+                saving = true
+            }
+            if !recipes.isEmpty {
+                Divider()
+                ForEach(recipes) { recipe in
+                    Button {
+                        model.run("workflow_recipe_apply", ["name": recipe.id]) { ok in
+                            if ok { model.showToast(String(localized: "Recipe applied")) }
+                        }
+                    } label: {
+                        HStack {
+                            Text(verbatim: recipe.name)
+                            if let colors = recipe.colors, !colors.isEmpty {
+                                PaletteSwatch(colors: colors)
+                            }
+                        }
+                    }
+                }
+                Menu("Delete Recipe…") {
+                    ForEach(recipes) { recipe in
+                        Button(recipe.name, role: .destructive) {
+                            model.run("workflow_recipe_delete", ["name": recipe.id])
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(model.busy)
+        .sheet(isPresented: $saving) {
+            VStack(spacing: 0) {
+                Form {
+                    Section("Save Workflow Recipe") {
+                        TextField("Recipe Name", text: $name, prompt: Text("Publication Polish"))
+                        Toggle("Include Auto-Polish", isOn: $includeAutoPolish)
+                        Toggle("Include Preflight Auto-Fix", isOn: $includePreflightFix)
+                    }
+                }
+                .formStyle(.grouped)
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { saving = false }.keyboardShortcut(.cancelAction)
+                    Button("Save") {
+                        model.run("workflow_recipe_save", [
+                            "name": trimmed,
+                            "autoPolish": includeAutoPolish,
+                            "preflightFix": includePreflightFix,
+                        ]) { ok in
+                            if ok {
+                                model.showToast(String(localized: "Recipe saved"))
+                                saving = false
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(trimmed.isEmpty || model.busy)
+                }
+                .padding(14)
+            }
+            .frame(width: 380, height: 220)
+        }
+    }
+}
+
+private struct CustomPaletteEditor: View {
+    @ObservedObject var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var stops: [Color] = [
+        Color(hex: "#000000") ?? .black,
+        Color(hex: "#0072b2") ?? .blue,
+        Color(hex: "#d55e00") ?? .orange,
+        Color(hex: "#009e73") ?? .green,
+        Color(hex: "#cc79a7") ?? .pink,
+    ]
+    @State private var applyNow = true
+    @State private var previewDark = false
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section("Custom Color Palette") {
+                    TextField("Palette Name", text: $name, prompt: Text("Lab High Contrast"))
+                    Toggle("Apply to current graph on save", isOn: $applyNow)
+                }
+                Section("Color Stops") {
+                    ForEach(stops.indices, id: \.self) { index in
+                        HStack(spacing: 10) {
+                            ColorPicker("Color \(index + 1)", selection: Binding(
+                                get: { stops[index] },
+                                set: { stops[index] = $0 }
+                            ), supportsOpacity: false)
+                            Text(stops[index].hexString.uppercased())
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button(role: .destructive) {
+                                if stops.count > 1 { stops.remove(at: index) }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(stops.count <= 1)
+                        }
+                    }
+                    Button("Add Color Stop", systemImage: "plus") {
+                        stops.append(Color(hex: "#56b4e9") ?? .cyan)
+                    }
+                    .disabled(stops.count >= 12)
+                }
+                Section("Color Vision Preview") {
+                    Toggle("Dark background preview", isOn: $previewDark)
+                    previewRow(title: "Normal vision", mode: 0)
+                    previewRow(title: "Deuteranopia", mode: 1)
+                    previewRow(title: "Protanopia", mode: 2)
+                    previewRow(title: "Grayscale", mode: 3)
+                }
+            }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save Palette") {
+                    model.run("custom_palette_save", [
+                        "name": trimmed,
+                        "colors": stops.map(\.hexString),
+                        "apply": applyNow,
+                    ]) { ok in
+                        if ok {
+                            model.showToast(String(localized: "Palette saved"))
+                            dismiss()
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(trimmed.isEmpty || stops.isEmpty || model.busy)
+            }
+            .padding(14)
+        }
+        .frame(width: 470, height: 520)
+    }
+
+    @ViewBuilder
+    private func previewRow(title: LocalizedStringKey, mode: Int) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 4) {
+                ForEach(stops.indices, id: \.self) { idx in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(stops[idx].cvdSimulated(mode))
+                        .frame(width: 22, height: 14)
+                }
+            }
+            .padding(4)
+            .background(previewDark ? Color(white: 0.14) : Color.white, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+        }
+    }
+}
+
 private struct AxisEditor: View {
     let axis: GraphAxis
     let apply: ([String: Any]) -> Void
+    @State private var expanded: Bool
     @State private var label: String
     @State private var minimum: String
     @State private var maximum: String
 
-    init(axis: GraphAxis, apply: @escaping ([String: Any]) -> Void) {
+    init(axis: GraphAxis, initiallyExpanded: Bool = false, apply: @escaping ([String: Any]) -> Void) {
         self.axis = axis
         self.apply = apply
+        _expanded = State(initialValue: initiallyExpanded)
         _label = State(initialValue: axis.label)
         _minimum = State(initialValue: axis.limits?.first.map { String($0) } ?? "")
         _maximum = State(initialValue: axis.limits?.last.map { String($0) } ?? "")
@@ -1174,7 +1424,7 @@ private struct AxisEditor: View {
     private var formattedPreview: String { formatScientificTypography(label) }
 
     var body: some View {
-        DisclosureGroup(axis.id.capitalized) {
+        DisclosureGroup(axis.id.capitalized, isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 7) {
                 TextField("Axis label", text: $label, prompt: Text("Temperature (K)"))
                 if formattedPreview != label {

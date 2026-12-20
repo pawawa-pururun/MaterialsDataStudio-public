@@ -434,6 +434,7 @@ struct WorkspaceState: Decodable {
     var graphTemplates: [FigureTemplate]?
     var figurePalettes: [WorkspaceItem]?
     var styleKits: [WorkspaceItem]?
+    var workflowRecipes: [WorkspaceItem]?
     var hasCopiedStyle: Bool?
     var preflightIssues: [PreflightIssue]?
     var standardTemplates: [FigureTemplate]?

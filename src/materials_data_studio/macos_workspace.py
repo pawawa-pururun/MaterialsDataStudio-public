@@ -998,6 +998,120 @@ class Workspace:
                 raise ValueError("The style kit is no longer available.")
             figures.apply_style(self.editor, self.selection, style, f"Apply Style Kit: {name}")
 
+    @staticmethod
+    def custom_palettes() -> dict[str, list[str]]:
+        try:
+            raw = json.loads(str(create_settings().value("macos/custom_palettes", "{}")))
+            if not isinstance(raw, dict):
+                return {}
+            result: dict[str, list[str]] = {}
+            for name, colors in raw.items():
+                if isinstance(name, str) and isinstance(colors, list):
+                    valid = [str(c) for c in colors if isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c)]
+                    if valid:
+                        result[name] = valid
+            return result
+        except (TypeError, ValueError, AttributeError):
+            return {}
+
+    def custom_palette_action(self, action: str, request: dict[str, Any]) -> None:
+        settings = create_settings()
+        saved = self.custom_palettes()
+        name = str(request.get("name", "")).strip()
+        if not name:
+            raise ValueError("Enter a palette name.")
+        if action == "custom_palette_delete":
+            saved.pop(name, None)
+        else:
+            raw_colors = request.get("colors")
+            colors = [
+                str(c) for c in (raw_colors if isinstance(raw_colors, list) else [])
+                if isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c)
+            ]
+            if not colors:
+                raise ValueError("Add at least one valid hex color.")
+            saved[name] = colors[:12]
+        settings.setValue("macos/custom_palettes", json.dumps(saved, ensure_ascii=False, allow_nan=False))
+        settings.sync()
+        if action == "custom_palette_save" and request.get("apply") is True and self.editor is not None and self.selection:
+            figures.graph_edit(
+                self.editor,
+                self.selection,
+                {"command": "recolor", "graph": self.selection, "palette": f"custom:{name}"},
+                custom_palettes=saved,
+            )
+
+    @staticmethod
+    def workflow_recipe_list() -> list[dict[str, Any]]:
+        try:
+            raw = json.loads(str(create_settings().value("macos/workflow_recipes", "{}")))
+            if not isinstance(raw, dict):
+                return []
+            items: list[dict[str, Any]] = []
+            for name, recipe in sorted(raw.items()):
+                if not isinstance(recipe, dict):
+                    continue
+                parts: list[str] = []
+                if isinstance(recipe.get("style"), dict):
+                    parts.append("Style")
+                if recipe.get("autoPolish"):
+                    parts.append("Auto-Polish")
+                if recipe.get("preflightFix"):
+                    parts.append("Preflight")
+                style_obj = recipe.get("style")
+                traces = style_obj.get("traces", []) if isinstance(style_obj, dict) else []
+                colors = [
+                    str(tr["color"]) for tr in (traces if isinstance(traces, list) else [])
+                    if isinstance(tr, dict) and isinstance(tr.get("color"), str)
+                ][:6]
+                items.append({
+                    "id": str(name),
+                    "name": str(name),
+                    "detail": " · ".join(parts) if parts else "Recipe",
+                    "colors": colors,
+                })
+            return items
+        except (TypeError, ValueError, AttributeError):
+            return []
+
+    def workflow_recipe_action(self, action: str, request: dict[str, Any]) -> None:
+        assert self.editor is not None
+        settings = create_settings()
+        try:
+            raw = json.loads(str(settings.value("macos/workflow_recipes", "{}")))
+            saved: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        except (TypeError, ValueError):
+            saved = {}
+        name = str(request.get("name", "")).strip()
+        if not name:
+            raise ValueError("Enter a recipe name.")
+        if action == "workflow_recipe_delete":
+            saved.pop(name, None)
+            settings.setValue("macos/workflow_recipes", json.dumps(saved, ensure_ascii=False, allow_nan=False))
+            settings.sync()
+            return
+        if action == "workflow_recipe_save":
+            graph = self.editor.document.graph(self.selection)
+            saved[name] = {
+                "style": figures.extract_style(graph),
+                "autoPolish": bool(request.get("autoPolish", True)),
+                "preflightFix": bool(request.get("preflightFix", True)),
+            }
+            settings.setValue("macos/workflow_recipes", json.dumps(saved, ensure_ascii=False, allow_nan=False))
+            settings.sync()
+            return
+        if action == "workflow_recipe_apply":
+            recipe = saved.get(name)
+            if not isinstance(recipe, dict):
+                raise ValueError("The workflow recipe is no longer available.")
+            style = recipe.get("style")
+            if isinstance(style, dict):
+                figures.apply_style(self.editor, self.selection, style, f"Apply Recipe: {name}")
+            if recipe.get("autoPolish"):
+                figures.auto_polish(self.editor, self.selection)
+            if recipe.get("preflightFix"):
+                figures.preflight_fix(self.editor, self.selection)
+
     def graph_command(self, source: str) -> None:
         assert self.editor is not None and self.commands is not None
         services = self.commands.services
@@ -1379,11 +1493,16 @@ class Workspace:
                 formatting=list(NativeProperties(editor, self.selection).snapshot()) if graph else [],
                 graphFitSummary=self.graph_fit_summary, graphTemplates=self.graph_template_list(),
                 standardTemplates=catalogue(),
-                figurePalettes=[dict(id=key, name=p.label, colors=list(p.series[:6]))
-                                for key, p in FIGURE_PALETTES.items()],
+                figurePalettes=(
+                    [dict(id=key, name=p.label, colors=list(p.series[:6]))
+                     for key, p in FIGURE_PALETTES.items()]
+                    + [dict(id=f"custom:{name}", name=name, detail="custom", colors=colors[:6])
+                       for name, colors in sorted(self.custom_palettes().items())]
+                ),
                 styleKits=self.style_kit_list(),
+                workflowRecipes=self.workflow_recipe_list(),
                 hasCopiedStyle=self.copied_style is not None,
-                preflightIssues=figures.preflight(graph) if graph else [],
+                preflightIssues=figures.preflight(graph, document) if graph else [],
                 axes=[{"id": axis.name, "label": axis.label_raw, "limits": axis.limits}
                       for axis in graph.axes] if graph else [],
                 series=[trace.name for trace in graph.traces] if graph else [],
@@ -1589,7 +1708,15 @@ class Workspace:
                     "fileColumns": [dict(id=key, name=column.display, detail=column.unit) for key, column in columns.items()]}
         elif action in {"recolor", "graph_zoom", "move_annotation"} and self.kind == "graph":
             assert self.editor is not None
-            figures.graph_edit(self.editor, self.selection, request)
+            figures.graph_edit(self.editor, self.selection, request, custom_palettes=self.custom_palettes())
+        elif action in {"custom_palette_save", "custom_palette_delete"} and self.kind == "graph":
+            self.custom_palette_action(action, request)
+            if action == "custom_palette_delete" or request.get("apply") is not True:
+                return self.snapshot(include_preview=False)
+        elif action in {"workflow_recipe_save", "workflow_recipe_apply", "workflow_recipe_delete"} and self.kind == "graph":
+            self.workflow_recipe_action(action, request)
+            if action != "workflow_recipe_apply":
+                return self.snapshot(include_preview=False)
         elif action in {"style_copy", "style_paste", "style_kit_save", "style_kit_apply",
                         "style_kit_delete", "style_kit_export", "style_kit_import"} and self.kind == "graph":
             self.style_action(action, request)

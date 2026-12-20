@@ -176,6 +176,8 @@ struct FigureTemplateControls: View {
 
     var body: some View {
         Menu("Figure Templates") {
+            Button("Template Gallery…") { model.showingTemplateGallery = true }
+            Divider()
             Menu("Standard Templates") {
                 ForEach(FigureCategory.allCases, id: \.self) { category in
                     Menu(LocalizedStringKey(category.rawValue)) {
@@ -553,6 +555,257 @@ private struct WaveChooser: View {
                     }
                 }.padding().frame(width: 390, height: 310)
             }
+        }
+    }
+}
+
+
+struct TemplateGallerySheet: View {
+    @ObservedObject var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedCategory: FigureCategory? = nil
+    @State private var query = ""
+
+    private var standardTemplates: [FigureTemplate] { model.workspace.standardTemplates ?? [] }
+
+    private var filtered: [FigureTemplate] {
+        standardTemplates.filter { item in
+            let catOK = selectedCategory == nil || selectedCategory!.includes(item.id)
+            guard catOK else { return false }
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if q.isEmpty { return true }
+            let title = NSLocalizedString(item.title ?? item.id, comment: "")
+            let desc = NSLocalizedString(templateSummary(for: item.id), comment: "")
+            return title.localizedCaseInsensitiveContains(q)
+                || item.id.localizedCaseInsensitiveContains(q)
+                || desc.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private let columns = [GridItem(.adaptive(minimum: 185, maximum: 230), spacing: 12)]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Template Gallery").font(.title3.weight(.semibold))
+                    Spacer()
+                    TextField("Search templates", text: $query, prompt: Text("XRD, MPMS, Raman…"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 220)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        categoryChip(title: String(localized: "All"), active: selectedCategory == nil) {
+                            selectedCategory = nil
+                        }
+                        ForEach(FigureCategory.allCases, id: \.self) { cat in
+                            categoryChip(title: NSLocalizedString(cat.rawValue, comment: ""), active: selectedCategory == cat) {
+                                selectedCategory = cat
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            Divider()
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(filtered) { item in
+                        Button {
+                            dismiss()
+                            model.template = item
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                TemplateSchematicThumbnail(templateID: item.id)
+                                    .frame(height: 82)
+                                    .frame(maxWidth: .infinity)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.1), lineWidth: 0.5))
+                                Text(LocalizedStringKey(item.title ?? item.id))
+                                    .font(.callout.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(LocalizedStringKey(templateSummary(for: item.id)))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(16)
+            }
+            Divider()
+            HStack {
+                Text("\(filtered.count) templates").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+                Button("Close", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            .padding(12)
+        }
+        .frame(width: 720, height: 540)
+    }
+
+    @ViewBuilder
+    private func categoryChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(active ? .semibold : .regular))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(active ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor), in: Capsule())
+                .foregroundStyle(active ? Color.accentColor : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private func templateSummary(for id: String) -> String {
+    switch id {
+    case "xrd_stack": return "Compare multiple powder XRD scans with vertical offsets and CIF ticks."
+    case "xrd_parent": return "Highlight structural shifts against a parent phase reference."
+    case "xrd_map": return "2D intensity contour map across temperature, pressure, or time."
+    case "xrd_rietveld": return "Observed, calculated, difference curve and Bragg tick layout."
+    case "mpms_zfc_fc": return "Zero-field-cooled and field-cooled susceptibility vs. temperature."
+    case "ppms_cp": return "Low-temperature Cp/T versus T² linear Sommerfeld plot."
+    case "inverse_chi": return "Curie–Weiss inverse susceptibility with linear fit guide."
+    case "mh": return "Isothermal magnetization M–H hysteresis loops."
+    case "rho_t": return "Electrical resistivity versus temperature curve."
+    case "cp_t": return "Specific heat capacity Cp versus temperature."
+    case "mr": return "Magnetoresistance percentage versus magnetic field."
+    case "hall": return "Hall resistivity across positive and negative magnetic fields."
+    case "arrhenius": return "Log transport quantity versus 1000/T activation plot."
+    case "vrh": return "3D Mott variable-range hopping vs. T⁻¹/⁴."
+    case "carrier": return "Carrier concentration versus temperature."
+    case "mobility": return "Charge carrier mobility versus temperature."
+    case "bands": return "Electronic band dispersion paired with density of states."
+    case "phonon": return "Phonon dispersion branches along high-symmetry paths."
+    case "nyquist": return "Complex impedance -Z'' versus Z' semicircle plot."
+    case "raman": return "Raman intensity versus wavenumber shift (cm⁻¹)."
+    case "xps": return "Core-level photoemission intensity versus reversed binding energy."
+    case "tauc", "tauc_indirect": return "Optical band-gap Tauc plot versus photon energy (eV)."
+    case "scatter": return "Paired X–Y scatter points with open or filled markers."
+    case "sticks": return "Discrete vertical stick spectrum or Bragg reflection bars."
+    case "lines": return "Multi-series line comparison on shared axes."
+    default: return "Clean publication-ready X–Y scientific figure."
+    }
+}
+
+private struct TemplateSchematicThumbnail: View {
+    let templateID: String
+
+    var body: some View {
+        Canvas { ctx, size in
+            let inset = CGRect(x: 12, y: 10, width: size.width - 24, height: size.height - 20)
+            ctx.stroke(Path(inset), with: .color(.black.opacity(0.65)), lineWidth: 1)
+
+            func pt(_ u: Double, _ v: Double) -> CGPoint {
+                CGPoint(x: inset.minX + u * inset.width, y: inset.maxY - v * inset.height)
+            }
+
+            if templateID == "xrd_map" {
+                let cols = 12, rows = 6
+                for r in 0..<rows {
+                    for c in 0..<cols {
+                        let cx = Double(c) / Double(cols - 1)
+                        let cy = Double(r) / Double(rows - 1)
+                        let peak = exp(-pow((cx - 0.35 - 0.25 * cy) * 6, 2)) + 0.6 * exp(-pow((cx - 0.72) * 8, 2))
+                        let cell = CGRect(
+                            x: inset.minX + Double(c) * inset.width / Double(cols),
+                            y: inset.minY + Double(r) * inset.height / Double(rows),
+                            width: inset.width / Double(cols) + 0.5,
+                            height: inset.height / Double(rows) + 0.5
+                        )
+                        ctx.fill(Path(cell), with: .color(Color(red: 0.1 + 0.85 * peak, green: 0.2 + 0.55 * peak, blue: 0.55 - 0.35 * peak)))
+                    }
+                }
+                return
+            }
+
+            if templateID == "sticks" {
+                for (u, h) in [(0.15, 0.4), (0.28, 0.85), (0.45, 0.55), (0.62, 0.92), (0.78, 0.35), (0.88, 0.6)] {
+                    var p = Path()
+                    p.move(to: pt(u, 0))
+                    p.addLine(to: pt(u, h))
+                    ctx.stroke(p, with: .color(.blue), lineWidth: 1.8)
+                }
+                return
+            }
+
+            if templateID == "scatter" {
+                for (u, v) in [(0.1, 0.2), (0.22, 0.35), (0.35, 0.44), (0.48, 0.62), (0.6, 0.58), (0.74, 0.78), (0.88, 0.85)] {
+                    let c = pt(u, v)
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5)), with: .color(.blue))
+                }
+                return
+            }
+
+            if templateID == "mh" {
+                var p = Path()
+                for i in 0...40 {
+                    let u = Double(i) / 40.0
+                    let x = (u - 0.5) * 6
+                    let v = 0.5 + 0.38 * tanh(x)
+                    if i == 0 { p.move(to: pt(u, v)) } else { p.addLine(to: pt(u, v)) }
+                }
+                ctx.stroke(p, with: .color(.blue), lineWidth: 1.6)
+                return
+            }
+
+            if templateID == "nyquist" {
+                var p = Path()
+                for i in 0...32 {
+                    let theta = Double.pi * (1.0 - Double(i) / 32.0)
+                    let u = 0.15 + 0.35 * (1 + cos(theta))
+                    let v = 0.1 + 0.68 * sin(theta)
+                    if i == 0 { p.move(to: pt(u, v)) } else { p.addLine(to: pt(u, v)) }
+                }
+                ctx.stroke(p, with: .color(.blue), lineWidth: 1.6)
+                return
+            }
+
+            if templateID.hasPrefix("xrd_") || templateID == "raman" || templateID == "xps" {
+                let offsets: [(Double, Color)] = templateID == "xrd_stack"
+                    ? [(0.08, .black), (0.40, .blue), (0.68, .red)]
+                    : templateID == "xrd_rietveld"
+                        ? [(0.34, .black), (0.10, .blue)]
+                        : [(0.12, .black)]
+                for (base, col) in offsets {
+                    var p = Path()
+                    for i in 0...60 {
+                        let u = Double(i) / 60.0
+                        let amp = base == 0.10 ? 0.05 : 0.28
+                        let y = base + amp * (
+                            exp(-pow((u - 0.28) * 18, 2))
+                            + 0.7 * exp(-pow((u - 0.54) * 20, 2))
+                            + 0.45 * exp(-pow((u - 0.76) * 22, 2))
+                        )
+                        if i == 0 { p.move(to: pt(u, min(0.95, y))) } else { p.addLine(to: pt(u, min(0.95, y))) }
+                    }
+                    ctx.stroke(p, with: .color(col), lineWidth: 1.4)
+                }
+                return
+            }
+
+            // Default 2-curve scientific trend
+            var p1 = Path()
+            var p2 = Path()
+            for i in 0...40 {
+                let u = Double(i) / 40.0
+                let v1 = 0.15 + 0.65 * pow(u, 1.3)
+                let v2 = 0.25 + 0.52 * sin(u * Double.pi * 0.65)
+                if i == 0 { p1.move(to: pt(u, v1)); p2.move(to: pt(u, v2)) }
+                else { p1.addLine(to: pt(u, v1)); p2.addLine(to: pt(u, v2)) }
+            }
+            ctx.stroke(p1, with: .color(.black), lineWidth: 1.5)
+            ctx.stroke(p2, with: .color(.red), lineWidth: 1.4)
         }
     }
 }

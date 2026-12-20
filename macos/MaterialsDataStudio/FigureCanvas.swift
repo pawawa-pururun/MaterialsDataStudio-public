@@ -12,6 +12,34 @@ extension Color {
             blue: Double(value & 0xff) / 255.0
         )
     }
+
+    var hexString: String {
+        guard let rgb = NSColor(self).usingColorSpace(.sRGB) else { return "#000000" }
+        let r = Int(round(max(0, min(1, rgb.redComponent)) * 255))
+        let g = Int(round(max(0, min(1, rgb.greenComponent)) * 255))
+        let b = Int(round(max(0, min(1, rgb.blueComponent)) * 255))
+        return String(format: "#%02x%02x%02x", r, g, b)
+    }
+
+    func cvdSimulated(_ mode: Int) -> Color {
+        guard mode != 0, let rgb = NSColor(self).usingColorSpace(.sRGB) else { return self }
+        let r = Double(rgb.redComponent), g = Double(rgb.greenComponent), b = Double(rgb.blueComponent)
+        if mode == 3 {
+            let l = max(0, min(1, 0.2126 * r + 0.7152 * g + 0.0722 * b))
+            return Color(red: l, green: l, blue: l)
+        }
+        let nr, ng, nb: Double
+        if mode == 1 {
+            nr = 0.367 * r + 0.861 * g - 0.228 * b
+            ng = 0.280 * r + 0.673 * g + 0.047 * b
+            nb = -0.012 * r + 0.043 * g + 0.969 * b
+        } else {
+            nr = 0.152 * r + 1.053 * g - 0.205 * b
+            ng = 0.115 * r + 0.786 * g + 0.099 * b
+            nb = -0.004 * r - 0.048 * g + 1.052 * b
+        }
+        return Color(red: max(0, min(1, nr)), green: max(0, min(1, ng)), blue: max(0, min(1, nb)))
+    }
 }
 
 struct PaletteSwatch: View {
@@ -71,6 +99,7 @@ struct TaskStatus: View {
 struct GraphGeometry: Decodable {
     struct Target: Decodable {
         let id: String
+        var kind: String?
         let rect: [Double]
     }
     let name, x, y: String
@@ -96,6 +125,7 @@ struct FigureCanvas: View {
     @Binding var zoom: Double
     let paper: Int
     var cvd: Int = 0
+    var onSelectTarget: ((String, String) -> Void)? = nil
     @GestureState private var magnification: CGFloat = 1
     @State private var reading = ""
     @State private var selection: CGRect?
@@ -112,6 +142,10 @@ struct FigureCanvas: View {
     }
 
     private func target(_ p: CGPoint, _ info: GraphGeometry) -> GraphGeometry.Target? {
+        info.targets.first { ($0.kind ?? "annotation") != "axis" && box($0.rect).insetBy(dx: -4, dy: -4).contains(p) }
+    }
+
+    private func clickableTarget(_ p: CGPoint, _ info: GraphGeometry) -> GraphGeometry.Target? {
         info.targets.first { box($0.rect).insetBy(dx: -4, dy: -4).contains(p) }
     }
 
@@ -171,6 +205,14 @@ struct FigureCanvas: View {
                         let values = info.values(point, size: size)
                         reading = String(format: "x %.6g   y %.6g", values[0], values[1])
                     } else { reading = "" }
+                }
+                .onTapGesture { location in
+                    guard let info = model.workspace.geometry, let onSelectTarget else { return }
+                    if let hit = clickableTarget(location, info) {
+                        onSelectTarget(hit.kind ?? "annotation", hit.id)
+                    } else if box(info.rect).contains(location) {
+                        onSelectTarget("plot", "")
+                    }
                 }
                 .gesture(drag)
                 .accessibilityLabel("Scientific figure")

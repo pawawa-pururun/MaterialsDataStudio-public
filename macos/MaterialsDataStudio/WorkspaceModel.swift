@@ -19,6 +19,8 @@ final class WorkspaceModel: ObservableObject {
     @Published var busy = false
     @Published var template: FigureTemplate?
     @Published var showingActions = false
+    @Published var showingTemplateGallery = false
+    @Published var showingPaletteEditor = false
     @Published var operation = ""
     @Published var cancelFile: URL?
     @Published var stopping = false

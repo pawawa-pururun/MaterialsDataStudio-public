@@ -11,6 +11,7 @@ from materials_data_studio.macos_figure_actions import (
     auto_polish,
     extract_style,
     format_scientific_label,
+    graph_edit,
     load_style_file,
     preflight,
     preflight_fix,
@@ -145,3 +146,28 @@ def test_auto_polish_places_legend_in_sparse_quadrant() -> None:
     assert polished.legend_style.transparent is True
     # Data lies along diagonal (LB and RT), so LT or RB has 0 points
     assert polished.legend_style.anchor in {"LT", "RB"}
+
+
+def test_preflight_detects_and_fixes_legend_overlap() -> None:
+    editor = _sample_controller()
+    # In _sample_controller, points lie in LB and RT, and legend is at RT
+    issues = preflight(editor.document.graph("Graph0"), editor.document)
+    ids = {issue["id"] for issue in issues}
+    assert "legend_overlap" in ids
+
+    preflight_fix(editor, "Graph0")
+    fixed = editor.document.graph("Graph0")
+    assert fixed.legend_style.anchor in {"LT", "RB"}
+
+
+def test_custom_palette_recolor() -> None:
+    editor = _sample_controller()
+    custom = {"Lab Accent": ["#112233", "#445566"]}
+    graph_edit(
+        editor,
+        "Graph0",
+        {"command": "recolor", "graph": "Graph0", "palette": "custom:Lab Accent"},
+        custom_palettes=custom,
+    )
+    updated = editor.document.graph("Graph0")
+    assert updated.traces[0].color_igor != updated.traces[1].color_igor

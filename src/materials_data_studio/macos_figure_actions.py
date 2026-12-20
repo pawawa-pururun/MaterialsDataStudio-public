@@ -118,8 +118,13 @@ def info(figure: Any, mapping: dict, name: str) -> dict | None:
                 continue
             box = artist.get_window_extent().transformed(figure.transFigure.inverted())
             if box.width > 0 and box.height > 0 and np.isfinite(box.bounds).all():
-                targets.append(dict(id=key, rect=list(box.bounds)))
-        return dict(name=name, rect=list(ax.get_position().bounds), targets=targets,
+                targets.append(dict(id=key, kind=kind, rect=list(box.bounds)))
+        pos = ax.get_position()
+        x_axis_id = mapping[ax.xaxis][1]
+        y_axis_id = mapping[ax.yaxis][1]
+        targets.append(dict(id=x_axis_id, kind="axis", rect=[float(pos.x0), float(max(0.0, pos.y0 - 0.12)), float(pos.width), 0.12]))
+        targets.append(dict(id=y_axis_id, kind="axis", rect=[float(max(0.0, pos.x0 - 0.14)), float(pos.y0), 0.14, float(pos.height)]))
+        return dict(name=name, rect=list(pos.bounds), targets=targets,
                     x=mapping[ax.xaxis][1], y=mapping[ax.yaxis][1],
                     limits=[*ax.get_xlim(), *ax.get_ylim()],
                     logX=ax.get_xscale() == "log", logY=ax.get_yscale() == "log")
@@ -286,7 +291,51 @@ def save_style_file(path: Path, name: str, style: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def preflight(graph: PxpGraph) -> list[dict[str, Any]]:
+def _quadrant_counts(doc: EditableGraphDocument, graph: PxpGraph) -> tuple[dict[str, int], int]:
+    source = doc.render_source()
+    counts = {"RT": 0, "LT": 0, "RB": 0, "LB": 0}
+    total_points = 0
+    for trace in graph.traces:
+        y_wave = source.wave(trace.y_wave)
+        if y_wave is None or y_wave.data.ndim != 1 or y_wave.data.size == 0:
+            continue
+        y = np.asarray(y_wave.data, dtype=float)
+        if trace.x_wave:
+            x_wave = source.wave(trace.x_wave)
+            if x_wave is None or x_wave.data.size != y.size:
+                x = np.arange(y.size, dtype=float)
+            else:
+                x = np.asarray(x_wave.data, dtype=float)
+        else:
+            x = np.arange(y.size, dtype=float)
+        mask_ok = np.isfinite(x) & np.isfinite(y)
+        if not mask_ok.any():
+            continue
+        xv, yv = x[mask_ok], y[mask_ok]
+        x_min, x_max = float(np.min(xv)), float(np.max(xv))
+        y_min, y_max = float(np.min(yv)), float(np.max(yv))
+        if x_max <= x_min or y_max <= y_min:
+            continue
+        x_mid = 0.5 * (x_min + x_max)
+        y_mid = 0.5 * (y_min + y_max)
+        counts["RT"] += int(np.sum((xv >= x_mid) & (yv >= y_mid)))
+        counts["LT"] += int(np.sum((xv < x_mid) & (yv >= y_mid)))
+        counts["RB"] += int(np.sum((xv >= x_mid) & (yv < y_mid)))
+        counts["LB"] += int(np.sum((xv < x_mid) & (yv < y_mid)))
+        total_points += int(xv.size)
+    return counts, total_points
+
+
+def _legend_anchor(graph: PxpGraph) -> str | None:
+    legend_ann = next((a for a in graph.annotations if a.kind == "Legend"), None)
+    if legend_ann is not None:
+        return legend_ann.style.anchor
+    if graph.legend_raw:
+        return graph.legend_style.anchor
+    return None
+
+
+def preflight(graph: PxpGraph, doc: EditableGraphDocument | None = None) -> list[dict[str, Any]]:
     """Return publication-readiness issues for the active graph."""
     issues: list[dict[str, Any]] = []
     min_font: float | None = None
@@ -338,6 +387,21 @@ def preflight(graph: PxpGraph) -> list[dict[str, Any]]:
             "fixable": True,
         })
 
+    if doc is not None:
+        anchor = _legend_anchor(graph)
+        if anchor in {"RT", "LT", "RB", "LB"}:
+            counts, total = _quadrant_counts(doc, graph)
+            if total >= 4:
+                best = min(("RT", "LT", "RB", "LB"), key=lambda k: counts[k])
+                cur_count = counts[anchor]
+                if best != anchor and cur_count >= max(2, int(total * 0.25)) and counts[best] * 2 <= cur_count:
+                    issues.append({
+                        "id": "legend_overlap",
+                        "severity": "warning",
+                        "message": f"Legend ({anchor}) overlaps dense data; {best} is clearer.",
+                        "fixable": True,
+                    })
+
     return issues
 
 
@@ -373,43 +437,30 @@ def preflight_fix(editor: GraphController, name: str) -> None:
             for trace, color in zip(graph.traces, colors, strict=True)
         )
 
-    updated = replace(graph, style=graph_style, axes=tuple(new_axes), traces=new_traces)
+    new_legend_style = graph.legend_style
+    new_annotations = graph.annotations
+    if any(issue["id"] == "legend_overlap" for issue in preflight(graph, editor.document)):
+        best = _sparsest_legend_anchor(editor.document, graph)
+        new_legend_style = replace(new_legend_style, anchor=best)
+        new_annotations = tuple(
+            replace(ann, style=replace(ann.style, anchor=best)) if ann.kind == "Legend" else ann
+            for ann in new_annotations
+        )
+
+    updated = replace(
+        graph,
+        style=graph_style,
+        axes=tuple(new_axes),
+        traces=new_traces,
+        legend_style=new_legend_style,
+        annotations=new_annotations,
+    )
     editor.edit_graph(updated, "Fix Figure Preflight")
 
 
 def _sparsest_legend_anchor(doc: EditableGraphDocument, graph: PxpGraph) -> str:
     """Choose the quadrant (RT, LT, RB, LB) with the fewest trace points."""
-    source = doc.render_source()
-    counts = {"RT": 0, "LT": 0, "RB": 0, "LB": 0}
-    total_points = 0
-    for trace in graph.traces:
-        y_wave = source.wave(trace.y_wave)
-        if y_wave is None or y_wave.data.ndim != 1 or y_wave.data.size == 0:
-            continue
-        y = np.asarray(y_wave.data, dtype=float)
-        if trace.x_wave:
-            x_wave = source.wave(trace.x_wave)
-            if x_wave is None or x_wave.data.size != y.size:
-                x = np.arange(y.size, dtype=float)
-            else:
-                x = np.asarray(x_wave.data, dtype=float)
-        else:
-            x = np.arange(y.size, dtype=float)
-        mask_ok = np.isfinite(x) & np.isfinite(y)
-        if not mask_ok.any():
-            continue
-        xv, yv = x[mask_ok], y[mask_ok]
-        x_min, x_max = float(np.min(xv)), float(np.max(xv))
-        y_min, y_max = float(np.min(yv)), float(np.max(yv))
-        if x_max <= x_min or y_max <= y_min:
-            continue
-        x_mid = 0.5 * (x_min + x_max)
-        y_mid = 0.5 * (y_min + y_max)
-        counts["RT"] += int(np.sum((xv >= x_mid) & (yv >= y_mid)))
-        counts["LT"] += int(np.sum((xv < x_mid) & (yv >= y_mid)))
-        counts["RB"] += int(np.sum((xv >= x_mid) & (yv < y_mid)))
-        counts["LB"] += int(np.sum((xv < x_mid) & (yv < y_mid)))
-        total_points += int(xv.size)
+    counts, total_points = _quadrant_counts(doc, graph)
     if total_points == 0:
         return "RT"
     return min(("RT", "LT", "RB", "LB"), key=lambda k: counts[k])
@@ -466,15 +517,29 @@ def auto_polish(editor: GraphController, name: str) -> None:
     editor.edit_graph(updated, "Auto-Polish Figure")
 
 
-def graph_edit(editor: GraphController, name: str, request: dict) -> None:
+def graph_edit(
+    editor: GraphController,
+    name: str,
+    request: dict[str, Any],
+    *,
+    custom_palettes: dict[str, list[str]] | None = None,
+) -> None:
     graph = editor.document.graph(name)
     if request["graph"] != name:
         raise ValueError("Select the graph again.")
     if request["command"] == "recolor":
-        palette = request["palette"]
-        if palette not in FIGURE_PALETTES or not graph.traces:
+        palette = str(request.get("palette", ""))
+        if not graph.traces:
             raise ValueError("Select a graph with traces and a palette.")
-        colors = series_colors(palette, len(graph.traces))
+        if palette in FIGURE_PALETTES:
+            colors = series_colors(palette, len(graph.traces))
+        elif custom_palettes and palette.startswith("custom:") and palette.removeprefix("custom:") in custom_palettes:
+            stops = [c for c in custom_palettes[palette.removeprefix("custom:")] if re.fullmatch(r"#[0-9a-fA-F]{6}", c)]
+            if not stops:
+                raise ValueError("Select a graph with traces and a palette.")
+            colors = [stops[i % len(stops)] for i in range(len(graph.traces))]
+        else:
+            raise ValueError("Select a graph with traces and a palette.")
         traces = tuple(replace(t, color_igor=igor_color(color)) for t, color in zip(graph.traces, colors, strict=True))
         editor.edit_graph(replace(graph, traces=traces), "Apply Palette")
     elif request["command"] == "graph_zoom":
