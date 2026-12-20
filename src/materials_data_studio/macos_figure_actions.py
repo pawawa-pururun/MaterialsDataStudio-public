@@ -379,12 +379,18 @@ def preflight(graph: PxpGraph, doc: EditableGraphDocument | None = None) -> list
         if trace.color_igor is not None:
             key = tuple(trace.color_igor[:3])
             seen_colors[key] = seen_colors.get(key, 0) + 1
-    if len(graph.traces) > 1 and any(count > 1 for count in seen_colors.values()):
+    has_legend = _legend_anchor(graph) is not None
+    # Uniform monochrome series without a legend (e.g. Bands / Phonon) are intentional.
+    if (
+        len(graph.traces) > 1
+        and any(count > 1 for count in seen_colors.values())
+        and (has_legend or len(seen_colors) > 1)
+    ):
         issues.append({
             "id": "duplicate_colors",
-            "severity": "warning",
-            "message": "Multiple traces share the same color.",
-            "fixable": True,
+            "severity": "info",
+            "message": "Multiple traces share the same color. Choose a Color palette to recolor if needed.",
+            "fixable": False,
         })
 
     if doc is not None:
@@ -420,22 +426,8 @@ def preflight_fix(editor: GraphController, name: str) -> None:
         label = format_scientific_label(axis.label_raw) if axis.label_raw else axis.label_raw
         new_axes.append(replace(axis, label_raw=label, style=style))
 
+    # Keep trace colors untouched during Auto-Fix; recoloring is always an explicit palette action.
     new_traces = graph.traces
-    seen: set[tuple[int, ...]] = set()
-    has_dup = False
-    for trace in graph.traces:
-        if trace.color_igor is not None:
-            key = tuple(trace.color_igor[:3])
-            if key in seen:
-                has_dup = True
-                break
-            seen.add(key)
-    if has_dup and len(graph.traces) > 1:
-        colors = series_colors("journal_classic", len(graph.traces))
-        new_traces = tuple(
-            replace(trace, color_igor=igor_color(color))
-            for trace, color in zip(graph.traces, colors, strict=True)
-        )
 
     new_legend_style = graph.legend_style
     new_annotations = graph.annotations
