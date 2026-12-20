@@ -1,5 +1,32 @@
 import SwiftUI
 
+private struct ExportProfile: Codable, Identifiable, Equatable {
+    var id: String { name }
+    let name: String
+    let format: String
+    let width: Double
+    let height: Double
+    let dpi: Int
+    let transparent: Bool
+    let customSize: Bool
+}
+
+private enum ExportProfileStore {
+    private static let key = "MDSExportProfiles"
+
+    static func load() -> [ExportProfile] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let profiles = try? JSONDecoder().decode([ExportProfile].self, from: data) else { return [] }
+        return profiles
+    }
+
+    static func save(_ profiles: [ExportProfile]) {
+        if let data = try? JSONEncoder().encode(profiles) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
+
 struct PlotExportEditor: View {
     @ObservedObject var model: WorkspaceModel
     @Environment(\.dismiss) private var dismiss
@@ -11,6 +38,9 @@ struct PlotExportEditor: View {
     @State private var displayed = true
     @State private var color = true
     @State private var rasterizeMeshes = false
+    @State private var profiles: [ExportProfile] = ExportProfileStore.load()
+    @State private var savingProfile = false
+    @State private var profileName = ""
 
     private let series: [WorkspaceItem]
     private let isGraph: Bool
@@ -71,6 +101,12 @@ struct PlotExportEditor: View {
             .padding(16)
         }
         .frame(width: 450, height: 464)
+        .alert("Save Export Profile…", isPresented: $savingProfile) {
+            TextField("Profile Name", text: $profileName, prompt: Text("PRB Single Column"))
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { saveCurrentProfile() }
+                .disabled(profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
         .alert(title, isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
         } message: {
@@ -84,6 +120,22 @@ struct PlotExportEditor: View {
             Button("APS / Nature · 8.6 cm") { resize(8.6) }
             Button("Two columns · 17.8 cm") { resize(17.8) }
             Button("Slide · 16:9") { customSize = true; options.width = 25.6; options.height = 14.4 }
+            if !profiles.isEmpty {
+                Divider()
+                ForEach(profiles) { profile in
+                    Button(profile.name) { applyProfile(profile) }
+                }
+                Menu("Delete Profile…") {
+                    ForEach(profiles) { profile in
+                        Button(profile.name, role: .destructive) { deleteProfile(profile) }
+                    }
+                }
+            }
+            Divider()
+            Button("Save Current as Profile…") {
+                profileName = ""
+                savingProfile = true
+            }
         }
         if isGraph {
             Toggle("Custom Figure Size", isOn: $customSize)
@@ -149,11 +201,39 @@ struct PlotExportEditor: View {
         ]
         model.run("export", values) { success in
             if success {
+                model.showToast(String(localized: "Figure exported"))
                 dismiss()
             } else {
                 error = model.error
                 model.error = nil
             }
         }
+    }
+
+    private func applyProfile(_ profile: ExportProfile) {
+        if formats.contains(profile.format) { format = profile.format }
+        customSize = profile.customSize
+        options.width = profile.width
+        options.height = profile.height
+        options.dpi = profile.dpi
+        options.transparent = profile.transparent
+    }
+
+    private func saveCurrentProfile() {
+        let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let entry = ExportProfile(
+            name: trimmed, format: format, width: options.width, height: options.height,
+            dpi: options.dpi, transparent: options.transparent, customSize: customSize
+        )
+        profiles.removeAll { $0.name == trimmed }
+        profiles.append(entry)
+        profiles.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        ExportProfileStore.save(profiles)
+    }
+
+    private func deleteProfile(_ profile: ExportProfile) {
+        profiles.removeAll { $0.id == profile.id }
+        ExportProfileStore.save(profiles)
     }
 }

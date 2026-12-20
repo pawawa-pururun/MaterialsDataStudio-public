@@ -1,7 +1,9 @@
-"""Native figure gestures, panel composition and document table operations."""
+"""Native figure gestures, panel composition, styling, preflight and table operations."""
 from __future__ import annotations
 
+import json
 import math
+import re
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -18,11 +20,48 @@ from materials_data_studio.tools.graph_waves import put_waves
 from materials_data_studio.tools.pxp_model import (
     PxpAnnotation,
     PxpAnnotationStyle,
+    PxpAxisStyle,
     PxpGraph,
     PxpGraphStyle,
     PxpLayoutItem,
 )
 from materials_data_studio.tools.pxp_render import annotation_offsets
+
+STYLE_SCHEMA = "mdsstyle/1"
+
+_SUPERSCRIPT_MAP = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
+
+_SCIENTIFIC_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b2-?theta\b", re.IGNORECASE), "2θ"),
+    (re.compile(r"\btheta\b"), "θ"),
+    (re.compile(r"\bmu_?B\b"), "μ_B"),
+    (re.compile(r"\bchi\b"), "χ"),
+    (re.compile(r"\bOmega\b"), "Ω"),
+    (re.compile(r"\bDelta\b"), "Δ"),
+    (re.compile(r"\balpha\b"), "α"),
+    (re.compile(r"\bbeta\b"), "β"),
+    (re.compile(r"\bgamma\b"), "γ"),
+    (re.compile(r"\blambda\b"), "λ"),
+    (re.compile(r"\bsigma\b"), "σ"),
+    (re.compile(r"\brho\b"), "ρ"),
+    (re.compile(r"\bkappa\b"), "κ"),
+    (re.compile(r"\+/-"), "±"),
+)
+
+_SUPERSCRIPT_RE = re.compile(r"\^([+-]?\d+)")
+_MINUS_BEFORE_DIGIT_RE = re.compile(r"(^|[\s(,=])-(?=\d)")
+
+
+def format_scientific_label(text: str) -> str:
+    """Convert common ASCII scientific notation in axis labels to publication typography."""
+    if not text or "\\" in text:
+        return text
+    formatted = text
+    for pattern, replacement in _SCIENTIFIC_REPLACEMENTS:
+        formatted = pattern.sub(replacement, formatted)
+    formatted = _SUPERSCRIPT_RE.sub(lambda m: m.group(1).translate(_SUPERSCRIPT_MAP), formatted)
+    formatted = _MINUS_BEFORE_DIGIT_RE.sub(r"\1−", formatted)
+    return formatted
 
 
 class StopToken(Event):
@@ -79,23 +118,428 @@ def info(figure: Any, mapping: dict, name: str) -> dict | None:
                 continue
             box = artist.get_window_extent().transformed(figure.transFigure.inverted())
             if box.width > 0 and box.height > 0 and np.isfinite(box.bounds).all():
-                targets.append(dict(id=key, rect=list(box.bounds)))
-        return dict(name=name, rect=list(ax.get_position().bounds), targets=targets,
+                targets.append(dict(id=key, kind=kind, rect=list(box.bounds)))
+        pos = ax.get_position()
+        x_axis_id = mapping[ax.xaxis][1]
+        y_axis_id = mapping[ax.yaxis][1]
+        targets.append(dict(id=x_axis_id, kind="axis", rect=[float(pos.x0), float(max(0.0, pos.y0 - 0.12)), float(pos.width), 0.12]))
+        targets.append(dict(id=y_axis_id, kind="axis", rect=[float(max(0.0, pos.x0 - 0.14)), float(pos.y0), 0.14, float(pos.height)]))
+        return dict(name=name, rect=list(pos.bounds), targets=targets,
                     x=mapping[ax.xaxis][1], y=mapping[ax.yaxis][1],
                     limits=[*ax.get_xlim(), *ax.get_ylim()],
                     logX=ax.get_xscale() == "log", logY=ax.get_yscale() == "log")
     return None
 
 
-def graph_edit(editor: GraphController, name: str, request: dict) -> None:
+def _color_hex(rgb: tuple[int, ...] | None) -> str | None:
+    if not rgb or len(rgb) < 3:
+        return None
+    return "#" + "".join(f"{max(0, min(255, round(channel / 257))):02x}" for channel in rgb[:3])
+
+
+def extract_style(graph: PxpGraph) -> dict[str, Any]:
+    """Extract reusable visual style settings from a graph for Copy Style / .mdsstyle."""
+    axis_style = graph.style.axis_defaults
+    primary_axis = graph.axes[0].style if graph.axes else axis_style
+    legend_ann = next((a for a in graph.annotations if a.kind == "Legend"), None)
+    legend_style = legend_ann.style if legend_ann is not None else graph.legend_style
+    return {
+        "schema": STYLE_SCHEMA,
+        "fontFamily": graph.style.font_family or primary_axis.font_family,
+        "fontSize": graph.style.font_size or primary_axis.font_size,
+        "axis": {
+            "tick": primary_axis.tick if primary_axis.tick is not None else axis_style.tick,
+            "mirror": primary_axis.mirror if primary_axis.mirror is not None else axis_style.mirror,
+            "thickness": primary_axis.thickness if primary_axis.thickness is not None else axis_style.thickness,
+            "minorEnabled": primary_axis.minor_enabled if primary_axis.minor_enabled is not None else axis_style.minor_enabled,
+            "grid": primary_axis.grid if primary_axis.grid is not None else axis_style.grid,
+            "standoff": primary_axis.standoff if primary_axis.standoff is not None else axis_style.standoff,
+        },
+        "legend": {
+            "anchor": legend_style.anchor,
+            "frame": legend_style.frame,
+            "transparent": legend_style.transparent,
+            "fontSize": legend_style.font_size,
+        },
+        "traces": [
+            {
+                "color": _color_hex(trace.color_igor),
+                "lineWidth": trace.line_width,
+                "markerSize": trace.marker_size,
+                "mode": trace.mode,
+            }
+            for trace in graph.traces
+        ],
+    }
+
+
+def _merge_axis_style(current: PxpAxisStyle, spec: dict[str, Any], font_family: str | None, font_size: float | None) -> PxpAxisStyle:
+    updates: dict[str, Any] = {}
+    if font_family:
+        updates["font_family"] = str(font_family)
+    if isinstance(font_size, int | float) and math.isfinite(float(font_size)) and float(font_size) > 0:
+        updates["font_size"] = float(font_size)
+    if isinstance(spec.get("tick"), int):
+        updates["tick"] = spec["tick"]
+    if isinstance(spec.get("mirror"), int):
+        updates["mirror"] = spec["mirror"]
+    if isinstance(spec.get("thickness"), int | float) and float(spec["thickness"]) > 0:
+        updates["thickness"] = float(spec["thickness"])
+    if isinstance(spec.get("minorEnabled"), bool):
+        updates["minor_enabled"] = spec["minorEnabled"]
+    if isinstance(spec.get("grid"), int):
+        updates["grid"] = spec["grid"]
+    if isinstance(spec.get("standoff"), bool):
+        updates["standoff"] = spec["standoff"]
+    return replace(current, **updates) if updates else current
+
+
+def apply_style(editor: GraphController, name: str, style_data: dict[str, Any], title: str = "Paste Style") -> None:
+    """Apply a copied style or .mdsstyle Style Kit to the active graph."""
+    if not isinstance(style_data, dict):
+        raise ValueError("Invalid style data.")
+    graph = editor.document.graph(name)
+    raw_family = style_data.get("fontFamily")
+    font_family = raw_family if isinstance(raw_family, str) and raw_family else None
+    raw_size = style_data.get("fontSize")
+    font_size = float(raw_size) if isinstance(raw_size, int | float) and math.isfinite(float(raw_size)) and float(raw_size) > 0 else None
+    raw_axis = style_data.get("axis")
+    axis_spec: dict[str, Any] = raw_axis if isinstance(raw_axis, dict) else {}
+
+    graph_style_updates: dict[str, Any] = {
+        "axis_defaults": _merge_axis_style(graph.style.axis_defaults, axis_spec, font_family, font_size),
+    }
+    if font_family is not None:
+        graph_style_updates["font_family"] = font_family
+    if font_size is not None:
+        graph_style_updates["font_size"] = font_size
+    new_graph_style = replace(graph.style, **graph_style_updates)
+
+    new_axes = tuple(
+        replace(axis, style=_merge_axis_style(axis.style, axis_spec, font_family, font_size))
+        for axis in graph.axes
+    )
+
+    raw_legend = style_data.get("legend")
+    legend_spec: dict[str, Any] = raw_legend if isinstance(raw_legend, dict) else {}
+
+    def _update_legend_style(cur: PxpAnnotationStyle) -> PxpAnnotationStyle:
+        updates: dict[str, Any] = {}
+        if isinstance(legend_spec.get("anchor"), str) and legend_spec["anchor"]:
+            updates["anchor"] = legend_spec["anchor"]
+        if isinstance(legend_spec.get("frame"), int):
+            updates["frame"] = legend_spec["frame"]
+        if isinstance(legend_spec.get("transparent"), bool):
+            updates["transparent"] = legend_spec["transparent"]
+        if isinstance(legend_spec.get("fontSize"), int | float) and float(legend_spec["fontSize"]) > 0:
+            updates["font_size"] = float(legend_spec["fontSize"])
+        return replace(cur, **updates) if updates else cur
+
+    new_legend_style = _update_legend_style(graph.legend_style)
+    new_annotations = tuple(
+        replace(ann, style=_update_legend_style(ann.style)) if ann.kind == "Legend" else ann
+        for ann in graph.annotations
+    )
+
+    raw_traces = style_data.get("traces")
+    trace_specs: list[Any] = raw_traces if isinstance(raw_traces, list) else []
+    new_traces = []
+    for idx, trace in enumerate(graph.traces):
+        if not trace_specs:
+            new_traces.append(trace)
+            continue
+        spec = trace_specs[idx % len(trace_specs)]
+        if not isinstance(spec, dict):
+            new_traces.append(trace)
+            continue
+        updates: dict[str, Any] = {}
+        color = spec.get("color")
+        if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            updates["color_igor"] = igor_color(color)
+        if isinstance(spec.get("lineWidth"), int | float) and float(spec["lineWidth"]) > 0:
+            updates["line_width"] = float(spec["lineWidth"])
+        if isinstance(spec.get("markerSize"), int | float) and float(spec["markerSize"]) > 0:
+            updates["marker_size"] = float(spec["markerSize"])
+        if isinstance(spec.get("mode"), int):
+            updates["mode"] = spec["mode"]
+        new_traces.append(replace(trace, **updates) if updates else trace)
+
+    updated = replace(
+        graph,
+        style=new_graph_style,
+        axes=new_axes,
+        traces=tuple(new_traces),
+        legend_style=new_legend_style,
+        annotations=new_annotations,
+    )
+    editor.edit_graph(updated, title)
+
+
+def load_style_file(path: Path) -> tuple[str, dict[str, Any]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Invalid Style Kit file.")
+    name = str(data.get("name") or path.stem).strip() or path.stem
+    style = data.get("style") if isinstance(data.get("style"), dict) else data
+    if not isinstance(style, dict):
+        raise ValueError("Invalid Style Kit file.")
+    return name, style
+
+
+def save_style_file(path: Path, name: str, style: dict[str, Any]) -> None:
+    payload = {"schema": STYLE_SCHEMA, "name": name, "style": style}
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _quadrant_counts(doc: EditableGraphDocument, graph: PxpGraph) -> tuple[dict[str, int], int]:
+    source = doc.render_source()
+    counts = {"RT": 0, "LT": 0, "RB": 0, "LB": 0}
+    total_points = 0
+    for trace in graph.traces:
+        y_wave = source.wave(trace.y_wave)
+        if y_wave is None or y_wave.data.ndim != 1 or y_wave.data.size == 0:
+            continue
+        y = np.asarray(y_wave.data, dtype=float)
+        if trace.x_wave:
+            x_wave = source.wave(trace.x_wave)
+            if x_wave is None or x_wave.data.size != y.size:
+                x = np.arange(y.size, dtype=float)
+            else:
+                x = np.asarray(x_wave.data, dtype=float)
+        else:
+            x = np.arange(y.size, dtype=float)
+        mask_ok = np.isfinite(x) & np.isfinite(y)
+        if not mask_ok.any():
+            continue
+        xv, yv = x[mask_ok], y[mask_ok]
+        x_min, x_max = float(np.min(xv)), float(np.max(xv))
+        y_min, y_max = float(np.min(yv)), float(np.max(yv))
+        if x_max <= x_min or y_max <= y_min:
+            continue
+        x_mid = 0.5 * (x_min + x_max)
+        y_mid = 0.5 * (y_min + y_max)
+        counts["RT"] += int(np.sum((xv >= x_mid) & (yv >= y_mid)))
+        counts["LT"] += int(np.sum((xv < x_mid) & (yv >= y_mid)))
+        counts["RB"] += int(np.sum((xv >= x_mid) & (yv < y_mid)))
+        counts["LB"] += int(np.sum((xv < x_mid) & (yv < y_mid)))
+        total_points += int(xv.size)
+    return counts, total_points
+
+
+def _legend_anchor(graph: PxpGraph) -> str | None:
+    legend_ann = next((a for a in graph.annotations if a.kind == "Legend"), None)
+    if legend_ann is not None:
+        return legend_ann.style.anchor
+    if graph.legend_raw:
+        return graph.legend_style.anchor
+    return None
+
+
+def preflight(graph: PxpGraph, doc: EditableGraphDocument | None = None) -> list[dict[str, Any]]:
+    """Return publication-readiness issues for the active graph."""
+    issues: list[dict[str, Any]] = []
+    min_font: float | None = None
+    for size in [graph.style.font_size, *(a.style.font_size for a in graph.axes)]:
+        if size is not None and size > 0 and (min_font is None or size < min_font):
+            min_font = size
+    if min_font is not None and min_font < 7.0:
+        issues.append({
+            "id": "small_font",
+            "severity": "warning",
+            "message": f"Small font size ({min_font:g} pt < 7 pt).",
+            "fixable": True,
+        })
+
+    ascii_axes = [
+        axis.name for axis in graph.axes
+        if axis.label_raw and format_scientific_label(axis.label_raw) != axis.label_raw
+    ]
+    if ascii_axes:
+        issues.append({
+            "id": "ascii_notation",
+            "severity": "warning",
+            "message": f"ASCII scientific notation in axis labels ({', '.join(ascii_axes)}).",
+            "fixable": True,
+        })
+
+    missing_labels = [
+        axis.name for axis in graph.axes
+        if axis.name in {"bottom", "left"} and not axis.label_raw.strip()
+    ]
+    if missing_labels:
+        issues.append({
+            "id": "missing_axis_label",
+            "severity": "info",
+            "message": f"Missing axis label ({', '.join(missing_labels)}).",
+            "fixable": False,
+        })
+
+    seen_colors: dict[tuple[int, ...], int] = {}
+    for trace in graph.traces:
+        if trace.color_igor is not None:
+            key = tuple(trace.color_igor[:3])
+            seen_colors[key] = seen_colors.get(key, 0) + 1
+    if len(graph.traces) > 1 and any(count > 1 for count in seen_colors.values()):
+        issues.append({
+            "id": "duplicate_colors",
+            "severity": "warning",
+            "message": "Multiple traces share the same color.",
+            "fixable": True,
+        })
+
+    if doc is not None:
+        anchor = _legend_anchor(graph)
+        if anchor in {"RT", "LT", "RB", "LB"}:
+            counts, total = _quadrant_counts(doc, graph)
+            if total >= 4:
+                best = min(("RT", "LT", "RB", "LB"), key=lambda k: counts[k])
+                cur_count = counts[anchor]
+                if best != anchor and cur_count >= max(2, int(total * 0.25)) and counts[best] * 2 <= cur_count:
+                    issues.append({
+                        "id": "legend_overlap",
+                        "severity": "warning",
+                        "message": f"Legend ({anchor}) overlaps dense data; {best} is clearer.",
+                        "fixable": True,
+                    })
+
+    return issues
+
+
+def preflight_fix(editor: GraphController, name: str) -> None:
+    """Fix all auto-fixable preflight issues in a single undoable step."""
+    graph = editor.document.graph(name)
+    graph_style = graph.style
+    if graph_style.font_size is not None and graph_style.font_size < 9.0:
+        graph_style = replace(graph_style, font_size=9.0)
+
+    new_axes = []
+    for axis in graph.axes:
+        style = axis.style
+        if style.font_size is not None and style.font_size < 9.0:
+            style = replace(style, font_size=9.0)
+        label = format_scientific_label(axis.label_raw) if axis.label_raw else axis.label_raw
+        new_axes.append(replace(axis, label_raw=label, style=style))
+
+    new_traces = graph.traces
+    seen: set[tuple[int, ...]] = set()
+    has_dup = False
+    for trace in graph.traces:
+        if trace.color_igor is not None:
+            key = tuple(trace.color_igor[:3])
+            if key in seen:
+                has_dup = True
+                break
+            seen.add(key)
+    if has_dup and len(graph.traces) > 1:
+        colors = series_colors("journal_classic", len(graph.traces))
+        new_traces = tuple(
+            replace(trace, color_igor=igor_color(color))
+            for trace, color in zip(graph.traces, colors, strict=True)
+        )
+
+    new_legend_style = graph.legend_style
+    new_annotations = graph.annotations
+    if any(issue["id"] == "legend_overlap" for issue in preflight(graph, editor.document)):
+        best = _sparsest_legend_anchor(editor.document, graph)
+        new_legend_style = replace(new_legend_style, anchor=best)
+        new_annotations = tuple(
+            replace(ann, style=replace(ann.style, anchor=best)) if ann.kind == "Legend" else ann
+            for ann in new_annotations
+        )
+
+    updated = replace(
+        graph,
+        style=graph_style,
+        axes=tuple(new_axes),
+        traces=new_traces,
+        legend_style=new_legend_style,
+        annotations=new_annotations,
+    )
+    editor.edit_graph(updated, "Fix Figure Preflight")
+
+
+def _sparsest_legend_anchor(doc: EditableGraphDocument, graph: PxpGraph) -> str:
+    """Choose the quadrant (RT, LT, RB, LB) with the fewest trace points."""
+    counts, total_points = _quadrant_counts(doc, graph)
+    if total_points == 0:
+        return "RT"
+    return min(("RT", "LT", "RB", "LB"), key=lambda k: counts[k])
+
+
+def auto_polish(editor: GraphController, name: str) -> None:
+    """Apply publication-ready ticks, typography, box frame and non-overlapping legend placement."""
+    graph = editor.document.graph(name)
+    best_anchor = _sparsest_legend_anchor(editor.document, graph)
+
+    base_font = graph.style.font_size if (graph.style.font_size is not None and graph.style.font_size >= 10.0) else 10.0
+    polished_defaults = replace(
+        graph.style.axis_defaults,
+        tick=2,
+        mirror=1,
+        minor_enabled=True,
+        thickness=1.0,
+        font_size=base_font,
+    )
+    polished_graph_style = replace(graph.style, font_size=base_font, axis_defaults=polished_defaults)
+
+    new_axes = tuple(
+        replace(
+            axis,
+            label_raw=format_scientific_label(axis.label_raw) if axis.label_raw else axis.label_raw,
+            style=replace(
+                axis.style,
+                tick=2,
+                mirror=1,
+                minor_enabled=True,
+                thickness=axis.style.thickness if (axis.style.thickness is not None and axis.style.thickness >= 0.8) else 1.0,
+                font_size=axis.style.font_size if (axis.style.font_size is not None and axis.style.font_size >= 10.0) else base_font,
+            ),
+        )
+        for axis in graph.axes
+    )
+
+    def _polish_legend(style: PxpAnnotationStyle) -> PxpAnnotationStyle:
+        return replace(style, anchor=best_anchor, frame=0, transparent=True, x_percent=3, y_percent=3)
+
+    new_legend_style = _polish_legend(graph.legend_style)
+    new_annotations = tuple(
+        replace(ann, style=_polish_legend(ann.style)) if ann.kind == "Legend" else ann
+        for ann in graph.annotations
+    )
+
+    updated = replace(
+        graph,
+        style=polished_graph_style,
+        axes=new_axes,
+        legend_style=new_legend_style,
+        annotations=new_annotations,
+    )
+    editor.edit_graph(updated, "Auto-Polish Figure")
+
+
+def graph_edit(
+    editor: GraphController,
+    name: str,
+    request: dict[str, Any],
+    *,
+    custom_palettes: dict[str, list[str]] | None = None,
+) -> None:
     graph = editor.document.graph(name)
     if request["graph"] != name:
         raise ValueError("Select the graph again.")
     if request["command"] == "recolor":
-        palette = request["palette"]
-        if palette not in FIGURE_PALETTES or not graph.traces:
+        palette = str(request.get("palette", ""))
+        if not graph.traces:
             raise ValueError("Select a graph with traces and a palette.")
-        colors = series_colors(palette, len(graph.traces))
+        if palette in FIGURE_PALETTES:
+            colors = series_colors(palette, len(graph.traces))
+        elif custom_palettes and palette.startswith("custom:") and palette.removeprefix("custom:") in custom_palettes:
+            stops = [c for c in custom_palettes[palette.removeprefix("custom:")] if re.fullmatch(r"#[0-9a-fA-F]{6}", c)]
+            if not stops:
+                raise ValueError("Select a graph with traces and a palette.")
+            colors = [stops[i % len(stops)] for i in range(len(graph.traces))]
+        else:
+            raise ValueError("Select a graph with traces and a palette.")
         traces = tuple(replace(t, color_igor=igor_color(color)) for t, color in zip(graph.traces, colors, strict=True))
         editor.edit_graph(replace(graph, traces=traces), "Apply Palette")
     elif request["command"] == "graph_zoom":
