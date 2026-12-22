@@ -34,7 +34,8 @@ struct UpdateSection: View {
                     }
                 }
                 .disabled(update.inProgress || update.status == "restarting")
-                if let source = update.repository, !update.versions.isEmpty {
+                if let source = update.repository, !update.versions.isEmpty,
+                   update.versions.count > 1 || update.version == nil {
                     Picker("Target Version", selection: Binding(get: { update.version ?? "" }, set: { version in
                         if !version.isEmpty {
                             model.run("update_select", ["repository": source, "version": version])

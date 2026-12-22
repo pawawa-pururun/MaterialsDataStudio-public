@@ -79,7 +79,9 @@ Compare the result with the matching asset’s `sha256` field in `release-manife
 
 On macOS, open **Materials Data Studio → Settings… → General → Software Update**.
 You can also choose **Check for Updates…** from the application menu.
-Checks are manual. Only the latest official stable release is offered, and only when it is newer than your installed version.
+On Mac, choose **Settings → General → Software Update**. Select `tanabe0719` to check for a newer official stable release or `pawawa-pururun` to choose from the fork’s available versions, including development builds. Save your documents before installing. Older versions may not open newer files.
+
+In Finder, select an `.xy`, `.ras` or `.rasx` file and choose **Open With → Materials Data Studio**. Measurements are added to XRD without replacing the current session or graph. For multicolumn text, confirm the angle and intensity columns. To change the default app for a format, use **Get Info → Open with → Change All**.
 
 Choose **Download Update** to download and verify the package. Save all open
 documents and close any other copies of the app. Choose **Install and Restart…**

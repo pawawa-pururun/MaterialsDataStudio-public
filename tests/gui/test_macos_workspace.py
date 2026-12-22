@@ -1057,3 +1057,23 @@ def test_native_invalid_ranges_are_actionable(span):
     column = InputColumn("x", "K", make_wave("x", [1, 2]))
     with pytest.raises(ValueError, match="one-based range"):
         bind_column({"rows": {"x": span}}, "x", column, "1")
+
+
+def test_finder_xrd_open_keeps_graph_and_appends_measurements(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "graph"})
+    graph = workspace.editor
+    ras = tmp_path / "profile.RAS"
+    ras.write_text("*RAS_INT_START\n10 21\n11 34\n12 17\n*RAS_INT_END\n")
+    for count, source in enumerate((ras, DEMO / "xrd_observed.xy", DEMO / "xrd_rasx_demo.rasx"), start=1):
+        result = workspace.dispatch({"command": "open", "path": str(source)})
+        assert result["kind"] == "analysis" and result["module"] == "xrd"
+        assert result["hasGraph"] and workspace.editor is graph
+        assert len(result["items"]) == count
+    columns = tmp_path / "columns.xy"
+    columns.write_text("10 12 3\n11 11 2\n12 15 3\n")
+    preview = workspace.dispatch({"command": "open", "path": str(columns)})
+    assert preview["importPreview"]["path"] == str(columns)
+    assert len(workspace.dispatch({"command": "cancel_import"})["items"]) == 3

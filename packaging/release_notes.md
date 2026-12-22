@@ -14,7 +14,7 @@
 
 - Graph Editor includes 27 built-in figure templates. Choose **Graph → Create Graph from Template…**, assign columns or waves, and check units and row ranges before plotting.
 - Save a graph or layout as a reusable figure template, or apply just the fonts, lines, markers and axes with **Graph Style Templates**. Review fixed axis limits and sample names in annotations when changing datasets.
-- Apple Silicon Macs now use a SwiftUI workspace for analysis, graph editing and document recovery. Install this version from the DMG. Future update checks use the latest official stable release.
+- Apple Silicon Macs now use a SwiftUI workspace for analysis, graph editing and document recovery. Install this version from the DMG. Finder can open XY, RAS and RASX directly in XRD. Choose the official stable channel or the fork in Software Update.
 - Windows and Linux use MDS blue for primary actions and gray for hover and selection. Windows Explorer uses distinct icons for .mdss, .mdsg, .xy, .ras and .rasx when MDS is selected as the default app.
 
 **Session compatibility.** Sessions saved with v0.15.2 or newer require a version that supports this format. Keep original copies when working with versions before v0.15.2.
@@ -57,7 +57,7 @@ MDS application code is MIT; dependencies and data retain their own licenses. MD
 
 - Graph Editorに27種類の標準作図テンプレートを追加しました。**グラフ → テンプレートから作図…** で列やwaveを割り当て、単位と使用行を確認して作図できます。
 - グラフやレイアウトを自作テンプレートとして保存できます。フォント・線・マーカー・軸だけを再利用するには **グラフ書式テンプレート** を使います。データを差し替えたら固定軸範囲と注釈中の試料名を確認してください。
-- Apple Silicon Macでは解析、作図、文書復元にSwiftUI版の画面を採用しました。今回はDMGから導入してください。今後の更新確認は公式の最新安定版が対象です。
+- Apple Silicon Macでは解析、作図、文書復元にSwiftUI版の画面を採用しました。今回はDMGから導入してください。FinderからXY・RAS・RASXを直接XRDに追加できます。更新元は公式安定版とforkから選べます。
 - Windows・Linuxの主要な操作にはMDSロゴの青、選択やホバーにはグレーを採用しました。WindowsでMDSを既定のアプリにすると、.mdss、.mdsg、.xy、.ras、.rasxを専用アイコンで区別できます。
 
 **セッションの互換性。** v0.15.2以降で保存したセッションは、この形式に対応する版で開いてください。v0.15.2より前の版を併用する場合は、元ファイルを保管してください。

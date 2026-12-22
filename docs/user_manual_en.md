@@ -58,7 +58,7 @@ Original file data is retained and branch definitions are stored in the session.
 
 - Graph Editor includes 27 built-in figure templates. Choose **Graph → Create Graph from Template…**, assign columns or waves, and check units and row ranges before plotting.
 - Save a graph or layout as a reusable figure template, or apply just the fonts, lines, markers and axes with **Graph Style Templates**. Review fixed axis limits and sample names in annotations when changing datasets.
-- Apple Silicon Macs now use a SwiftUI workspace for analysis, graph editing and document recovery. Install this version from the DMG. Future update checks use the latest official stable release.
+- Apple Silicon Macs now use a SwiftUI workspace for analysis, graph editing and document recovery. Install this version from the DMG. Finder can open XY, RAS and RASX directly in XRD. Choose the official stable channel or the fork in Software Update.
 - Windows and Linux use MDS blue for primary actions and gray for hover and selection. Windows Explorer uses distinct icons for .mdss, .mdsg, .xy, .ras and .rasx when MDS is selected as the default app.
 
 ## 1. Starting and Closing
@@ -122,7 +122,9 @@ under a new name with `Save Session As`.
 
 On macOS, open **Materials Data Studio → Settings… → General → Software Update**.
 You can also choose **Check for Updates…** from the application menu.
-Checks are manual. Only the latest official stable release is offered, and only when it is newer than your installed version.
+On Mac, choose **Settings → General → Software Update**. Select `tanabe0719` to check for a newer official stable release or `pawawa-pururun` to choose from the fork’s available versions, including development builds. Save your documents before installing. Older versions may not open newer files.
+
+In Finder, select an `.xy`, `.ras` or `.rasx` file and choose **Open With → Materials Data Studio**. Measurements are added to XRD without replacing the current session or graph. For multicolumn text, confirm the angle and intensity columns. To change the default app for a format, use **Get Info → Open with → Change All**.
 
 Choose **Download Update** to download and verify the package. Save all open
 documents and close any other copies of the app. Choose **Install and Restart…**

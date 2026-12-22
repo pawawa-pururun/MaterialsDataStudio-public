@@ -176,3 +176,21 @@ def test_verified_dmg_mount_retries_only_transient_failures(monkeypatch, tmp_pat
     assert sleeps == delays
     assert calls == [["hdiutil", "attach", "-readonly", "-nobrowse", "-verify",
                       "-mountpoint", str(mount), str(artifact)]] * (1 + len(delays))
+
+
+def test_finder_declares_native_and_optional_measurement_handlers(tmp_path):
+    from scripts.build_macos_workspace import register_documents
+
+    info = {}
+    register_documents(info, tmp_path)
+    declarations = info["UTExportedTypeDeclarations"] + info["UTImportedTypeDeclarations"]
+    extensions = {item["UTTypeIdentifier"]: item["UTTypeTagSpecification"]["public.filename-extension"]
+                  for item in declarations}
+    handlers = {extensions[item["LSItemContentTypes"][0]][0]: item for item in info["CFBundleDocumentTypes"]}
+    assert set(handlers) == {"mdss", "mdsg", "xy", "ras", "rasx"}
+    assert "mdsession" in extensions["org.kageyamalab.mds-session"]
+    for suffix, handler in handlers.items():
+        native = suffix in ("mdss", "mdsg")
+        assert handler["LSHandlerRank"] == ("Owner" if native else "Alternate")
+        assert handler["CFBundleTypeRole"] == ("Editor" if native else "Viewer")
+        assert (tmp_path / handler["CFBundleTypeIconFile"]).read_bytes().startswith(b"icns")

@@ -182,4 +182,4 @@ Select a graph and choose a target under Detailed Formatting in the right sideba
 Search for settings, expand a section, edit the values and press Apply. Use Also apply
 to axes to share just the changed settings with other axes. Undo reverses one application.
 
-In Settings, check Software Update for the latest official stable release. For manual installation, save the verified DMG and open it in Finder.
+On Mac, choose **Settings → General → Software Update**. Select `tanabe0719` to check for a newer official stable release or `pawawa-pururun` to choose from the fork’s available versions, including development builds. Save your documents before installing. Older versions may not open newer files. For manual installation, save the verified DMG and open it in Finder.

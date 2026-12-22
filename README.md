@@ -7,7 +7,7 @@ and PPMS measurements, and preparing publication figures in an independent Graph
 
 **Current version: 0.18.4 · Windows 11/10 x64, Linux x86_64, and macOS 15+ on Apple Silicon.**
 
-Version 0.18.4 includes 27 Graph Editor templates. Reuse your own figures with new measurements or save just their formatting. Windows now has five distinct file icons. Apple Silicon Macs move to a SwiftUI workspace. Use the unsigned, unnotarized DMG for this upgrade.
+Version 0.18.4 includes 27 Graph Editor templates. Reuse your own figures with new measurements or save just their formatting. Windows now has five distinct file icons. Apple Silicon Macs use SwiftUI and open XY, RAS and RASX files from Finder. Use the unsigned, unnotarized DMG for this upgrade.
 
 Newly saved sessions require v0.15.2 or another version supporting the newer
 session format; keep an original copy when continuing to use an older version.

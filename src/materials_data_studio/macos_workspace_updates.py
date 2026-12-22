@@ -13,6 +13,7 @@ from packaging.version import Version
 from materials_data_studio.integrations import macos_updates as backend
 from materials_data_studio.integrations.macos_release import (
     NATIVE_MARKER,
+    OFFICIAL_REPOSITORY,
     UPDATE_REPOSITORIES,
     application_update_repository,
     update_repository,
@@ -71,7 +72,8 @@ class WorkspaceUpdates:
                                 and (p["version"] != __version__ or self.repository != result.get("installedRepository"))}
                 # Older and development releases require an explicit selection.
                 self.plan = next((p for p in self.catalog.values()
-                                  if NATIVE_MARKER in p.get("notes", "") and Version(p["version"]) > current
+                                  if (self.repository == OFFICIAL_REPOSITORY or NATIVE_MARKER in p.get("notes", ""))
+                                  and Version(p["version"]) > current
                                   and (current.is_prerelease or not Version(p["version"]).is_prerelease)), None)
                 self.status = "available" if self.plan else "current"
             elif result.get("ready") is True:
