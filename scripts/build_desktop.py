@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,6 +102,26 @@ def prepare_user_cache(executable: Path, work: Path) -> bool:
     return True
 
 
+def attach_macos_image(artifact: Path, mount: Path) -> None:
+    """Wait for macOS to release a newly created DMG, without relaxing verification."""
+    command = ["hdiutil", "attach", "-readonly", "-nobrowse", "-verify", "-mountpoint", str(mount), str(artifact)]
+    delays = (1, 2, 4, 8, 16)
+    for attempt in range(len(delays) + 1):
+        try:
+            subprocess.run(command, cwd=ROOT, check=True, timeout=120, stderr=subprocess.PIPE,
+                           text=True, errors="replace", env={**os.environ, "LC_ALL": "C"})
+            return
+        except subprocess.CalledProcessError as exc:
+            message = (exc.stderr or "").strip()
+            print(message, file=sys.stderr, flush=True)
+            if ("Resource temporarily unavailable" not in message
+                    or attempt == len(delays) or mount.is_mount()):
+                raise
+            delay = delays[attempt]
+            print(f"DMG temporarily busy, retrying verified mount in {delay}s", flush=True)
+            time.sleep(delay)
+
+
 def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool, version: str,
                        repository: str | None = None, swiftui: bool = False) -> None:
     """Exercise the final image and capture its mounted contents for local review."""
@@ -113,7 +134,7 @@ def verify_macos_image(artifact: Path, app_name: str, work: Path, *, audit: bool
 
     with tempfile.TemporaryDirectory(prefix="mds-mount-", dir=work) as folder:
         mount = Path(folder)
-        run(["hdiutil", "attach", "-readonly", "-nobrowse", "-verify", "-mountpoint", str(mount), str(artifact)])
+        attach_macos_image(artifact, mount)
         try:
             app = mount / app_name
             applications = mount / "Applications"

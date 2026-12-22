@@ -812,7 +812,7 @@ JA.update({
     "Igor executable": "Igorの実行ファイル",
     "Not configured — use the Windows .h5xp file association": "未設定の場合はWindowsの.h5xpの関連付けを使用",
     "Select Igor64.exe from the Igor Pro 10 installation. If left empty, Send to Igor Pro uses the Windows association for .h5xp files.": "Igor Pro 10のインストール先からIgor64.exeを選びます。空欄の場合はWindowsの.h5xpの関連付けでIgorに送信します。",
-    "Select Materials Data Studio as the default for .mdss and .mdsg in Windows Settings. Each document type has its own icon.": "Windowsの設定で.mdssと.mdsgの既定のアプリにMaterials Data Studioを選びます。ファイル形式ごとに専用のアイコンが表示されます。",
+    "Select Materials Data Studio as the default for .mdss, .mdsg, .xy, .ras or .rasx in Windows Settings. Each document type has its own icon.": "Windowsの設定で対象の拡張子（.mdss、.mdsg、.xy、.ras、.rasx）の既定のアプリにMaterials Data Studioを選びます。ファイル形式ごとに専用のアイコンが表示されます。",
     "Low-T fit": "低温フィッティング",
 })
 
