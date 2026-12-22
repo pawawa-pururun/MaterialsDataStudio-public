@@ -2,7 +2,7 @@
 
 [English](graph_viewer_manual_en.md) | [日本語](graph_viewer_manual.md) · [Documentation / 文書一覧](index.md)
 
-**Applies to:** Current development branch (based on v0.18.3)
+**Applies to:** Current development branch (based on v0.18.4)
 
 **Updated:** 2026-12-13
 

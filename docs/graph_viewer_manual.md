@@ -2,7 +2,7 @@
 
 [English](graph_viewer_manual_en.md) | [日本語](graph_viewer_manual.md) · [Documentation / 文書一覧](index.md)
 
-**対象:** 現在の開発版（v0.18.3ベース）
+**対象:** 現在の開発版（v0.18.4ベース）
 
 **更新日:** 2026-12-13
 

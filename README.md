@@ -5,9 +5,9 @@
 A desktop application for importing, comparing and analyzing XRD, MPMS
 and PPMS measurements, and preparing publication figures in an independent Graph Editor.
 
-**Current version: 0.18.3 · Windows 11/10 x64, Linux x86_64, and macOS 15+ on Apple Silicon.**
+**Current version: 0.18.4 · Windows 11/10 x64, Linux x86_64, and macOS 15+ on Apple Silicon.**
 
-Version 0.18.3 adds common plot controls to Search–Match, Peak Fitting and Sequential Le Bail, tabular fit results in Materials Analysis, and χT plots for MPMS. Fits run in a separate window stay in that window for review and export. Graph Editor outlines selected traces and axes while preserving their colors, and its drawing and annotation palettes offer a No fill option. Windows supports in-app updates. The Apple Silicon DMG is distributed without Developer ID signing or Apple notarization.
+Version 0.18.4 includes 27 Graph Editor templates. Reuse your own figures with new measurements or save just their formatting. Windows now has five distinct file icons. Apple Silicon Macs move to a SwiftUI workspace. Use the unsigned, unnotarized DMG for this upgrade.
 
 Newly saved sessions require v0.15.2 or another version supporting the newer
 session format; keep an original copy when continuing to use an older version.

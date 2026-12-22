@@ -2,7 +2,7 @@
 
 import sys
 
-__version__ = "0.18.3"
+__version__ = "0.18.4"
 
 if sys.platform == "darwin" and getattr(sys, "frozen", False):
     from contextlib import suppress
