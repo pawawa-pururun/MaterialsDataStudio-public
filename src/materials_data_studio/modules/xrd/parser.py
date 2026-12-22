@@ -119,6 +119,18 @@ def parse_xrd_text(
 ) -> XrdParseResult:
     """Parse common two-column diffraction files without silently dropping rows."""
     try:
+        if (delimiter in (None, "auto") and (x_column, y_column, sigma_column) == (0, 1, None)
+                and 131072 <= path.stat().st_size <= 64 * 1024**2):
+            from materials_data_studio.core.native_numeric_text import (
+                measurement_available,
+                measurement_columns,
+            )
+
+            data = (measurement_columns(path.read_bytes().removeprefix(b"\xef\xbb\xbf"), (0, 1), csv=False)
+                    if measurement_available() else None)
+            if data is not None:
+                return XrdParseResult(x=data[0], intensity=data[1], warnings=[], valid_rows=data.shape[1],
+                                      invalid_rows=0, detected_columns=2, ambiguous=False)
         with path.open("r", encoding="utf-8-sig", errors="replace") as lines:
             return _parse_xrd_lines(lines, delimiter=delimiter, x_column=x_column, y_column=y_column, sigma_column=sigma_column)
     except OSError as exc:

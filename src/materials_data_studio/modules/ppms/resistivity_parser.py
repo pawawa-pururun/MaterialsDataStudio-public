@@ -11,6 +11,8 @@ from numpy.typing import NDArray
 from materials_data_studio.core.exceptions import DataImportError
 from materials_data_studio.modules.ppms.parser_common import (
     find_heading,
+    index_ppms_sections,
+    instrument_columns,
     normalize_ppms_name,
     parse_float,
     row_value,
@@ -116,7 +118,12 @@ def _choose_source(
 
 def parse_resistivity_text(text: str) -> ResistivityParseResult:
     """Parse PPMS bridge measurements while preserving source distinctions."""
-    header_rows, headings, rows = split_ppms_sections(text)
+    indexed = index_ppms_sections(text)
+    if indexed is None:
+        header_rows, headings, rows = split_ppms_sections(text)
+    else:
+        header_rows, headings, _ = indexed
+        rows = []
     temperature_col = find_heading(headings, "temperature")
     field_col = find_heading(headings, "magnetic field")
     if temperature_col is None or field_col is None:
@@ -126,6 +133,20 @@ def parse_resistivity_text(text: str) -> ResistivityParseResult:
     column_maps = {number: _bridge_columns(headings, number) for number in range(1, 5)}
     if not any(column_maps.values()):
         raise DataImportError("The file contains no Bridge 1–4 resistance or resistivity columns.")
+
+    if indexed is not None:
+        records = indexed[2]
+        selected = [col for mapping in column_maps.values() for col, _unit in mapping.values()]
+        numeric = instrument_columns(records, (temperature_col, field_col), [timestamp_col, *selected])
+        if numeric is not None:
+            measured = {number: {name: numeric(col) for name, (col, _) in mapping.items()}
+                        for number, mapping in column_maps.items()}
+            _resolve_bridges(bridges, column_maps, measured)
+            return ResistivityParseResult(
+                numeric(timestamp_col), numeric(temperature_col), numeric(field_col),
+                np.arange(1, len(records)+1, dtype=np.int64), measured, bridges,
+            )
+        rows = split_ppms_sections(text)[2]
 
     temperatures: list[float] = []
     fields: list[float] = []
@@ -163,6 +184,20 @@ def parse_resistivity_text(text: str) -> ResistivityParseResult:
             key: np.asarray(column_values, dtype=float)
             for key, column_values in values.items()
         }
+    _resolve_bridges(bridges, column_maps, arrays)
+    return ResistivityParseResult(
+        np.asarray(timestamps, dtype=float),
+        np.asarray(temperatures, dtype=float),
+        np.asarray(fields, dtype=float),
+        np.asarray(orders, dtype=np.int64),
+        arrays,
+        bridges,
+        messages,
+        skipped,
+    )
+
+def _resolve_bridges(bridges, column_maps, arrays):
+    for bridge, values in arrays.items():
         metadata = bridges[bridge]
         metadata.source_columns = list(values)
         source, kind, unit = _choose_source(column_maps[bridge], metadata.configured_unit)
@@ -180,13 +215,3 @@ def parse_resistivity_text(text: str) -> ResistivityParseResult:
             ).astype(float)
     if not any(bridge.available for bridge in bridges.values()):
         raise DataImportError("No bridge contains a valid selectable measurement source.")
-    return ResistivityParseResult(
-        np.asarray(timestamps, dtype=float),
-        np.asarray(temperatures, dtype=float),
-        np.asarray(fields, dtype=float),
-        np.asarray(orders, dtype=np.int64),
-        arrays,
-        bridges,
-        messages,
-        skipped,
-    )

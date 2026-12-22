@@ -270,3 +270,43 @@ pub unsafe extern "C" fn mds_extract_numeric_rows(
         }
     }
 }
+
+// Strict fast path. Any ambiguous record goes back to the diagnostic parser.
+#[no_mangle]
+pub unsafe extern "C" fn mds_measurement(
+    input: *const u8, length: usize, csv: bool, indices: *const usize,
+    columns: usize, output: *mut f64, rows: usize,
+) -> bool {
+    let Ok(text) = str::from_utf8(slice::from_raw_parts(input, length)) else { return false };
+    let columns_in = slice::from_raw_parts(indices, columns);
+    let result = slice::from_raw_parts_mut(output, rows * columns);
+    let mut lines = text.lines();
+    for row in 0..rows {
+        let Some(line) = lines.next() else {return false};
+        let mut filled = 0;
+        let mut accept = |j, field: &str| {
+            for (k, &index) in columns_in.iter().enumerate() {
+                if index == j {
+                    let Ok(v) = field.trim().parse::<f64>() else {return false};
+                    if !v.is_finite() {return false}
+                    result[k * rows + row] = v;
+                    filled += 1;
+                }
+            }
+            true
+        };
+        if csv {
+            if line.contains('"') || !line.split(',').enumerate().all(|(j,v)| accept(j,v)) {return false}
+        } else {
+            let mut parts = line.split(|c: char| c.is_ascii_whitespace() || c == ',' || c == ';')
+                .filter(|v| !v.is_empty());
+            for j in 0..2 {
+                let Some(v) = parts.next() else {return false};
+                if !accept(j,v) {return false}
+            }
+            if parts.next().is_some() {return false}
+        }
+        if filled != columns {return false}
+    }
+    lines.next().is_none()
+}

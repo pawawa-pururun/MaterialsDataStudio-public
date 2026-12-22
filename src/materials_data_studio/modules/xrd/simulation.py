@@ -284,6 +284,18 @@ def _parsed_structure(text: str):
     return Structure.from_str(block.as_string(), fmt="cif")
 
 
+@lru_cache(maxsize=6)
+def _stick_pattern(text, wavelength, limits):
+    from materials_data_studio.modules.xrd.native_xrd import diffraction
+
+    structure = _parsed_structure(text).copy()
+    pattern = diffraction(structure, wavelength, limits)
+    if pattern is None:
+        calculator = cast(Any, _pymatgen_classes()[1])
+        pattern = calculator(wavelength=wavelength).get_pattern(structure, two_theta_range=limits)
+    return pattern
+
+
 def simulate_cif(
     document: CifDocument,
     *,
@@ -297,32 +309,25 @@ def simulate_cif(
     occupancy_preview: bool = True,
 ) -> SimulatedPattern:
     """Simulate sticks and an optional Gaussian display profile from edited CIF."""
-    _Structure, XRDCalculator = _pymatgen_classes()
     try:
-        structure = _parsed_structure(document.edited_text).copy()
-        from materials_data_studio.modules.xrd.native_xrd import diffraction
-        pattern = diffraction(structure, wavelength_a, two_theta_range)
-        if pattern is None:
-            calculator_class = cast(Any, XRDCalculator)
-            pattern = calculator_class(wavelength=wavelength_a).get_pattern(
-                structure, two_theta_range=two_theta_range
-            )
+        pattern = _stick_pattern(document.edited_text, wavelength_a, tuple(two_theta_range))
     except CifValidationError:
         raise
     except Exception as exc:
         raise AnalysisError(f"Could not simulate the CIF pattern: {exc}") from exc
-    positions = np.asarray(pattern.x, dtype=float)
-    intensities = np.asarray(pattern.y, dtype=float)
+    positions = np.array(pattern.x, dtype=float, copy=True)
+    intensities = np.array(pattern.y, dtype=float, copy=True)
     hkl_labels = [
         ", ".join(
             "(" + " ".join(str(index) for index in reflection["hkl"]) + ")" for reflection in peak
         )
         for peak in pattern.hkls
     ]
-    d_spacing = np.asarray(pattern.d_hkls, dtype=float)
+    d_spacing = np.array(pattern.d_hkls, dtype=float, copy=True)
     try:
         if not occupancy_preview:
             raise ValueError("Occupancy preview not requested")
+        structure = _parsed_structure(document.edited_text).copy()
         _cell, sites, _warnings = extract_cif_tables(document)
         occupancy_model = _build_occupancy_preview_model(
             structure,
@@ -502,13 +507,16 @@ def broaden_pattern(
         factor = np.rad2deg(1.) / (2 * np.sqrt(2 * np.log(2.)))
         widths = np.sqrt(sigma**2 + (factor * size_width)**2 + (factor * strain_width)**2)
         intensities = intensities * sigma / widths
-    starts = np.searchsorted(profile_x, positions - 6 * widths, side="left")
-    stops = np.searchsorted(profile_x, positions + 6 * widths, side="right")
-    for position, intensity, width, start, stop in zip(positions, intensities, widths, starts, stops, strict=True):
-        if start >= stop:
-            continue
-        delta = (profile_x[start:stop] - position) / width
-        profile_y[start:stop] += intensity * np.exp(-0.5 * delta**2)
+    from materials_data_studio.modules.xrd.native_xrd import broaden
+
+    if not broaden(profile_x, positions, intensities, widths, profile_y):
+        starts = np.searchsorted(profile_x, positions - 6 * widths, side="left")
+        stops = np.searchsorted(profile_x, positions + 6 * widths, side="right")
+        for position, intensity, width, start, stop in zip(positions, intensities, widths, starts, stops, strict=True):
+            if start >= stop:
+                continue
+            delta = (profile_x[start:stop] - position) / width
+            profile_y[start:stop] += intensity * np.exp(-0.5 * delta**2)
     if np.max(profile_y) > 0:
         profile_y *= 100.0 / np.max(profile_y)
     return SimulatedPattern(

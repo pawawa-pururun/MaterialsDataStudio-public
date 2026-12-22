@@ -90,6 +90,22 @@ def parse_mpms_dc(path: Path) -> MpmsParseResult:
     """Parse required measurement columns and report every rejected row."""
     sample_weight, header_index = find_mpms_header(path)
     try:
+        if 131072 <= path.stat().st_size <= 64 * 1024**2:
+            from materials_data_studio.core.native_numeric_text import (
+                measurement_available,
+                measurement_columns,
+            )
+
+            with path.open("rb") as stream:
+                for _ in range(header_index):
+                    stream.readline()
+                header = stream.readline().decode("utf-8", errors="replace")
+                if measurement_available() and header.endswith("\n") and len(header.splitlines()) == 1:
+                    indices, legacy = _column_indices(next(csv.reader([header])))
+                    data = measurement_columns(stream.read(), indices, csv=True)
+                    if data is not None:
+                        return MpmsParseResult(data[0], data[1], data[2], data[3], sample_weight,
+                                               [], data.shape[1], 0, legacy)
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError as exc:
         raise DataImportError(f"Could not read '{path.name}': {exc}") from exc

@@ -31,3 +31,25 @@ Error: Temperature of platform does not match
     assert parsed.skipped_rows == 2
     assert "CALFILE" in parsed.messages[0]
     assert "Error:" in parsed.messages[1]
+
+def test_large_numeric_tables_match_diagnostic_parsers(monkeypatch):
+    from materials_data_studio.modules.ppms import heat_capacity_parser, resistivity_parser
+
+    prefix = "[Header]\nINFO,1.2,MASS:Sample Mass (mg)\n[Data]\n"
+    heat = prefix + "Time Stamp,Field,Sample Temp,Samp HC (µJ/K),Comment\n" + "1,2,3,4,scan\n"*12000
+    transport = prefix + "Temperature,Magnetic Field,Bridge 1 Resistance,Bridge 2 Resistance\n" + "12.3,100,3.1,\n"*12000
+    actual = parse_heat_capacity_text(heat)
+    res = resistivity_parser.parse_resistivity_text(transport)
+    mixed = parse_heat_capacity_text(heat + "1,2,,4,skip\n")
+    assert mixed.skipped_rows == 1 and "skip" in mixed.messages[0]
+    monkeypatch.setattr(heat_capacity_parser, "index_ppms_sections", lambda _: None)
+    monkeypatch.setattr(resistivity_parser, "index_ppms_sections", lambda _: None)
+    expected = parse_heat_capacity_text(heat)
+    other = resistivity_parser.parse_resistivity_text(transport)
+    assert expected.metadata == actual.metadata and expected.comments == actual.comments
+    np.testing.assert_array_equal(expected.heat_capacity_uj_k, actual.heat_capacity_uj_k)
+    np.testing.assert_array_equal(expected.source_row_index, actual.source_row_index)
+    assert res.bridges == other.bridges
+    for k, values in res.bridge_data.items():
+        for key, column in values.items():
+            np.testing.assert_array_equal(column, other.bridge_data[k][key])

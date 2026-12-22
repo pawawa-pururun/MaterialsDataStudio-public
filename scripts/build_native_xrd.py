@@ -39,6 +39,8 @@ def main() -> None:
     # Rust 1.95's Mach-O strip step can misalign the string table. dyld on
     # macOS 27 rejects that layout (rust-lang/rust#157750, llvm/llvm-project#203678).
     strip = "none" if sys.platform == "darwin" else "debuginfo"
+    # Keep distributed arm64 builds compatible with M1 regardless of the CI host.
+    cpu_options = ["-C", "target-cpu=apple-m1"] if sys.platform == "darwin" else []
     linker_options: list[str] = []
     if sys.platform == "win32":
         linker = toolchain / f"lib/rustlib/{triplet}/bin/rust-lld.exe"
@@ -57,13 +59,20 @@ def main() -> None:
         output = Path(directory) / filename
         subprocess.run([
             str(rustc), "--target", triplet, "--crate-type", "cdylib", "-O", "-C", "panic=abort",
-            *linker_options, "-C", f"strip={strip}", "--remap-path-prefix", f"{ROOT}=.",
+            *cpu_options, *linker_options, "-C", f"strip={strip}", "--remap-path-prefix", f"{ROOT}=.",
             "-o", str(output), str(XRD / "native_xrd.rs"),
         ], cwd=ROOT, check=True)
-        if sys.platform == "darwin":
-            from ctypes import CDLL
-
-            CDLL(str(output))
+        # Check all packaged platforms in a child so Windows releases the DLL
+        # before the atomic replacement. Catch missing exports at build time.
+        subprocess.run([
+            sys.executable, "-I", "-c",
+            "import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); "
+            "[getattr(lib, 'mds_'+name) for name in sys.argv[2:]]",
+            str(output), "diffraction", "peak_score", "group_reflections", "scale_grid",
+            "profiles", "measurement", "residual", "broaden", "peak_pairs",
+            "index_numeric_rows", "extract_numeric_rows", "parse_numeric_cells",
+            "write_numeric_rows", "write_numeric_columns", "parse_reference_numbers",
+        ], check=True)
         output.replace(XRD / filename)
 
 
