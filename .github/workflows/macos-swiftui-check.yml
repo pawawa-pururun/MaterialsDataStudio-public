@@ -43,6 +43,8 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 20
     env:
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+      MDS_REQUIRE_NATIVE_XRD: '1'
       MDS_TEST_WORKSPACE_RESPONSES: .test-tmp/worker-replies
       UV_PYTHON: '3.12'
       OPENBLAS_NUM_THREADS: '1'
@@ -55,6 +57,11 @@ jobs:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
       - run: sw_vers && xcodebuild -version && test "$(uname -m)" = arm64
       - run: uv sync --frozen --extra dev
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: uv run --no-sync python scripts/build_native_xrd.py
+      - run: uv run --no-sync pytest -q tests/xrd/test_native_xrd.py tests/ppms/test_heat_capacity_parser.py
+        env:
+          QT_QPA_PLATFORM: offscreen
       - run: uv run --no-sync pytest -q tests/gui/test_macos_workspace.py tests/gui/test_analysis_parity.py tests/integrations/test_macos_updates.py
         env:
           QT_QPA_PLATFORM: offscreen

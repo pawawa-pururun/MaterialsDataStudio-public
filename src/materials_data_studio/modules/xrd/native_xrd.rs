@@ -23,25 +23,42 @@ pub unsafe extern "C" fn mds_diffraction(
     let parameters = slice::from_raw_parts(parameters, atoms * stride);
     let angles = slice::from_raw_parts_mut(angles, reflections);
     let intensity = slice::from_raw_parts_mut(intensity, reflections);
-    for (i, (h, &length)) in hkls.chunks_exact(3).zip(lengths).enumerate() {
-        let theta = (wavelength * length / 2.0).asin();
-        let s2 = (length / 2.0).powi(2);
-        let mut real = 0.0;
-        let mut imaginary = 0.0;
-        for atom in parameters.chunks_exact(stride) {
-            let scattering = atom[0] - 41.78214 * s2 * atom[5..].chunks_exact(2)
-                .map(|c| c[0] * (-c[1] * s2).exp()).sum::<f64>();
-            let phase = 2.0 * std::f64::consts::PI *
-                (h[0] * atom[1] + h[1] * atom[2] + h[2] * atom[3]);
-            let (sin, cos) = phase.sin_cos();
-            let amplitude = scattering * atom[4];
-            real += amplitude * cos;
-            imaginary += amplitude * sin;
+    let fill = |first: usize, angles: &mut [f64], intensity: &mut [f64]| {
+        for (i, (h, &length)) in hkls[first*3..].chunks_exact(3).zip(&lengths[first..]).take(angles.len()).enumerate() {
+            let theta = (wavelength * length / 2.0).asin();
+            let s2 = (length / 2.0).powi(2);
+            let mut real = 0.0;
+            let mut imaginary = 0.0;
+            for atom in parameters.chunks_exact(stride) {
+                let scattering = atom[0] - 41.78214 * s2 * atom[5..].chunks_exact(2)
+                    .map(|c| c[0] * (-c[1] * s2).exp()).sum::<f64>();
+                let phase = 2.0 * std::f64::consts::PI *
+                    (h[0] * atom[1] + h[1] * atom[2] + h[2] * atom[3]);
+                let (sin, cos) = phase.sin_cos();
+                let amplitude = scattering * atom[4];
+                real += amplitude * cos;
+                imaginary += amplitude * sin;
+            }
+            let lorentz = (1.0 + (2.0 * theta).cos().powi(2)) /
+                (theta.sin().powi(2) * theta.cos());
+            angles[i] = (2.0 * theta).to_degrees();
+            intensity[i] = (real * real + imaginary * imaginary) * lorentz;
         }
-        let lorentz = (1.0 + (2.0 * theta).cos().powi(2)) /
-            (theta.sin().powi(2) * theta.cos());
-        angles[i] = (2.0 * theta).to_degrees();
-        intensity[i] = (real * real + imaginary * imaginary) * lorentz;
+    };
+    if reflections.saturating_mul(atoms) < 100_000 || reflections < 8 {
+        fill(0, angles, intensity);
+    } else {
+        let chunk = reflections.div_ceil(4);
+        let complete = std::thread::scope(|scope| {
+            for (i,(a,y)) in angles.chunks_mut(chunk).zip(intensity.chunks_mut(chunk)).enumerate() {
+                let task = &fill;
+                if std::thread::Builder::new().spawn_scoped(scope, move || task(i*chunk,a,y)).is_err() {
+                    return false;
+                }
+            }
+            true
+        });
+        if !complete { fill(0, angles, intensity); }
     }
 }
 
@@ -226,4 +243,171 @@ pub unsafe extern "C" fn mds_peak_score(
     let intensity = cosine * (coverage * predicted).sqrt();
     100.0 * (0.35 * agreement_sum / pair_sum * predicted + 0.30 * coverage +
         0.20 * predicted + 0.15 * intensity)
+}
+
+// One contiguous matrix, split only between reflections. The Lorentzian
+// tails must cover the entire axis, even far outside the Gaussian window.
+#[no_mangle]
+pub unsafe extern "C" fn mds_profiles(
+    n: usize, axis: *const f64, rows: usize, centers: *const f64,
+    secondary: *const f64, ratio: f64, width: f64, eta: f64, output: *mut f64,
+) {
+    let x = slice::from_raw_parts(axis, n);
+    let a = slice::from_raw_parts(centers, rows);
+    let b = slice::from_raw_parts(secondary, rows);
+    let result = slice::from_raw_parts_mut(output, rows * n);
+    let g = 2.0 * std::f64::consts::LN_2.sqrt() / (width * std::f64::consts::PI.sqrt());
+    let l = 2.0 / (std::f64::consts::PI * width);
+    let gaussian = |v: f64, c: f64| {
+        let z = (v-c)/width;
+        (1.0-eta) * (g * (-4.0 * std::f64::consts::LN_2 * (z*z)).exp())
+    };
+    let fill = |start: usize, out: &mut [f64]| {
+        for (j, row) in out.chunks_exact_mut(n).enumerate() {
+            let (p, q) = (a[start+j], b[start+j]);
+            let double = q.is_finite() && ratio > 0.0;
+            let lorentz = |v: f64, c: f64| {
+                let z = (v-c)/width;
+                eta * (l / (1.0 + 4.0 * (z*z)))
+            };
+            // Straight-line loops allow LLVM to vectorize on x64 and ARM.
+            if double {
+                for (dest,&v) in row.iter_mut().zip(x) {
+                    *dest = lorentz(v,p) + ratio * lorentz(v,q);
+                }
+            } else {
+                for (dest,&v) in row.iter_mut().zip(x) { *dest = lorentz(v,p); }
+            }
+            for (c,weight) in [(p,1.0),(q,ratio)] {
+                if !c.is_finite() || weight == 0.0 || eta == 1.0 {continue}
+                let lo = x.partition_point(|&v| v < c-17.*width);
+                let hi = x.partition_point(|&v| v < c+17.*width);
+                for i in lo..hi { row[i] += weight * gaussian(x[i], c); }
+            }
+            if ratio > 0.0 { for v in row { *v /= 1.0 + ratio; } }
+        }
+    };
+    if result.len() < 500_000 || rows < 4 {
+        fill(0, result);
+    } else {
+        let block = rows.div_ceil(4);
+        let complete = std::thread::scope(|scope| {
+            for (j,chunk) in result.chunks_mut(block*n).enumerate() {
+                let task = &fill;
+                if std::thread::Builder::new().spawn_scoped(scope, move || task(j*block, chunk)).is_err() {
+                    return false;
+                }
+            }
+            true
+        });
+        if !complete { fill(0, result); }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mds_broaden(
+    n: usize, axis: *const f64, count: usize, centers: *const f64,
+    amps: *const f64, widths: *const f64, output: *mut f64,
+) {
+    let x = slice::from_raw_parts(axis, n);
+    let out = slice::from_raw_parts_mut(output, n);
+    let a = slice::from_raw_parts(centers, count);
+    let y = slice::from_raw_parts(amps, count);
+    let w = slice::from_raw_parts(widths, count);
+    // Partition output pixels, never reflections: every pixel retains the
+    // original summation order and no per-thread spectrum is needed.
+    let fill = |first: usize, dest: &mut [f64]| {
+        let axis = &x[first..first+dest.len()];
+        for j in 0..count {
+            let left = a[j]-6.*w[j];
+            let right = a[j]+6.*w[j];
+            if right < axis[0] || left > axis[axis.len()-1] {continue}
+            let lo = axis.partition_point(|&v| v < left);
+            let hi = axis.partition_point(|&v| v <= right);
+            for i in lo..hi {
+                let z = (axis[i]-a[j])/w[j];
+                dest[i] += y[j] * (-0.5 * (z*z)).exp();
+            }
+        }
+    };
+    if n == 0 {return}
+    if count < 1500 || n < 4096 {
+        fill(0, out);
+    } else {
+        let chunk = n.div_ceil(4);
+        let complete = std::thread::scope(|scope| {
+            out.chunks_mut(chunk).enumerate().all(|(j, part)| {
+                let task = &fill;
+                std::thread::Builder::new().spawn_scoped(scope, move || task(j*chunk, part)).is_ok()
+            })
+        });
+        if !complete {
+            out.fill(0.);
+            fill(0, out);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mds_scale_grid(
+    observed: usize, x: *const f64, oi: *const f64, count: usize,
+    ds: *const f64, intensity: *const f64, wavelength: f64, lower: f64,
+    upper: f64, shift: f64, resolution: f64, tolerance: f64,
+    scales: *const f64, length: usize, offsets: *const usize, cards: usize, output: *mut f64,
+) {
+    let scales = slice::from_raw_parts(scales, length);
+    let scores = slice::from_raw_parts_mut(output, cards * length);
+    let boundaries = slice::from_raw_parts(offsets, cards+1);
+    let x = slice::from_raw_parts(x, observed);
+    let oi = slice::from_raw_parts(oi, observed);
+    let ds = slice::from_raw_parts(ds, count);
+    let intensity = slice::from_raw_parts(intensity, count);
+    let fill = |first: usize, out: &mut [f64]| {
+        for (j, row) in out.chunks_exact_mut(length).enumerate() {
+            let start = boundaries[first+j];
+            let end = boundaries[first+j+1];
+            for (s, dest) in scales.iter().zip(row) {
+                *dest = mds_peak_score(observed, x.as_ptr(), oi.as_ptr(), end-start,
+                    ds[start..end].as_ptr(), intensity[start..end].as_ptr(), wavelength, *s,
+                    lower, upper, shift, resolution, tolerance);
+            }
+        }
+    };
+    if cards < 4 || count < 1024 {
+        fill(0, scores);
+    } else {
+        let chunk = cards.div_ceil(4);
+        let complete = std::thread::scope(|scope| {
+            for (j, rows) in scores.chunks_mut(chunk * length).enumerate() {
+                let task = &fill;
+                if std::thread::Builder::new().spawn_scoped(scope, move || task(j*chunk, rows)).is_err() {
+                    return false;
+                }
+            }
+            true
+        });
+        if !complete { fill(0, scores); }
+    }
+}
+
+// The optimizer needs an owned residual for each trial, including non-contiguous masks.
+#[no_mangle]
+pub unsafe extern "C" fn mds_residual(
+    n: usize, calc: *const f64, mask: *const u8, count: usize, observed: *const f64,
+    root_weights: *const f64, result: *mut f64,
+) -> bool {
+    let calc = slice::from_raw_parts(calc, n);
+    let mask = slice::from_raw_parts(mask, n);
+    let observed = slice::from_raw_parts(observed, count);
+    let weights = slice::from_raw_parts(root_weights, count);
+    let out = slice::from_raw_parts_mut(result, count);
+    let mut j = 0;
+    for (&value, &selected) in calc.iter().zip(mask) {
+        if selected != 0 {
+            if j == count { return false; }
+            out[j] = (value - observed[j]) * weights[j];
+            j += 1;
+        }
+    }
+    j == count
 }

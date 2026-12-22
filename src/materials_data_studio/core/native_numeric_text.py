@@ -230,3 +230,33 @@ def index_numeric_rows(text: str, delimiter: str, max_columns: int, *, graph: bo
     width, start = map(int, result)
     return IndexedNumericRows(data, offsets, delimiter, width, start,
                               [bool(kind) for kind in kinds[:width]], graph)
+
+@lru_cache(maxsize=1)
+def _measurement_kernel():
+    kernel = getattr(_library(), "mds_measurement", None)
+    if kernel is not None:
+        size, ptr = ctypes.c_size_t, ctypes.c_void_p
+        kernel.argtypes = [ctypes.c_char_p, size, ctypes.c_bool, ptr, size, ptr, size]
+        kernel.restype = ctypes.c_bool
+    return kernel
+
+
+def measurement_available() -> bool:
+    return _measurement_kernel() is not None
+
+
+def measurement_columns(body: bytes, columns: tuple[int, ...], *, csv: bool):
+    kernel = _measurement_kernel()
+    if (kernel is None or not body or not body.isascii() or not columns or min(columns) < 0
+            or any(c in body for c in (b"\v", b"\f", b"\x1c", b"\x1d", b"\x1e"))):
+        return None
+    if b"\r" in body and body.count(b"\r") != body.count(b"\r\n"):
+        return None
+    rows = body.count(b"\n") + int(not body.endswith(b"\n"))
+    if rows > len(body) // 3 + 1:
+        return None
+    indices = np.asarray(columns, dtype=np.uintp)
+    data = np.empty((len(columns), rows))
+    if kernel(body, len(body), csv, indices.ctypes.data, len(columns), data.ctypes.data, rows):
+        return data
+    return None

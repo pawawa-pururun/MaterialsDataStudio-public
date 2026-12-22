@@ -252,12 +252,28 @@ class _LinearSolution:
 def _source_profiles(
     x: NDArray[np.float64], centers: NDArray[np.float64], fwhm: float, eta: float,
     configuration: FitConfiguration, parameters: dict[str, FitParameter], geometry: dict[str, float] | None = None,
-) -> list[NDArray[np.float64]]:
+) -> NDArray[np.float64]:
     """Calculate the profiles and the constrained Cu doublet positions in batches."""
     sorted_axis = bool(np.isfinite(x).all() and np.all(x[:-1] <= x[1:]))
-    primary = [pseudo_voigt_profile(x, center, fwhm, eta, sorted_axis=sorted_axis) for center in centers]
+    def profiles(secondary, ratio):
+        if sorted_axis:
+            from materials_data_studio.modules.xrd.native_xrd import profile_matrix
+
+            matrix = profile_matrix(x, centers, secondary, ratio, fwhm, eta)
+            if matrix is not None:
+                return matrix
+        result = np.empty((len(centers), len(x)))
+        for i, center in enumerate(centers):
+            result[i] = pseudo_voigt_profile(x, center, fwhm, eta, sorted_axis=sorted_axis)
+            if ratio and np.isfinite(secondary[i]):
+                result[i] += ratio * pseudo_voigt_profile(x, secondary[i], fwhm, eta, sorted_axis=sorted_axis)
+        if ratio:
+            result /= 1 + ratio
+        return result
+
+    partners = np.full(len(centers), np.nan)
     if configuration.radiation != "Cu Kα1/2":
-        return primary
+        return profiles(partners, 0.)
 
     from materials_data_studio.modules.xrd.radiation import CU_ALPHA1, CU_ALPHA2
 
@@ -265,7 +281,7 @@ def _source_profiles(
     if not np.isfinite(ratio) or not 0 <= ratio <= 1:
         raise AnalysisError("Cu Kα2 / Kα1 ratio must be between 0 and 1")
     if ratio == 0:
-        return primary
+        return profiles(partners, 0.)
     zero = geometry["zero_shift"] if geometry is not None else parameters["zero_shift"].value
     displacement = geometry["displacement"] if geometry is not None else parameters["displacement"].value
     unshifted = centers - zero
@@ -279,11 +295,8 @@ def _source_profiles(
     valid = np.flatnonzero((argument > 0) & (argument < 1))
     secondary = np.rad2deg(2 * np.arcsin(argument[valid]))
     secondary += zero + displacement * np.cos(np.deg2rad(secondary / 2))
-    for index, center in zip(valid, secondary, strict=True):
-        primary[index] += ratio * pseudo_voigt_profile(x, center, fwhm, eta, sorted_axis=sorted_axis)
-    for profile in primary:
-        profile /= 1 + ratio
-    return primary
+    partners[valid] = secondary
+    return profiles(partners, ratio)
 
 
 class _ProfileCache:
@@ -294,10 +307,10 @@ class _ProfileCache:
         self.configuration = configuration
         self.spacing = np.abs(np.gradient(x)) if configuration.intensity_mode == "independent" else np.empty(0)
         self.key: tuple[bytes, float, float, float, float] | None = None
-        self.profiles: list[NDArray[np.float64]] = []
+        self.profiles: NDArray[np.float64] = np.empty((0, 0))
 
     def get(self, centers: NDArray[np.float64], fwhm: float, eta: float,
-            parameters: dict[str, FitParameter], geometry: dict[str, float] | None = None) -> list[NDArray[np.float64]]:
+            parameters: dict[str, FitParameter], geometry: dict[str, float] | None = None) -> NDArray[np.float64]:
         zero = geometry["zero_shift"] if geometry is not None else parameters["zero_shift"].value
         displacement = geometry["displacement"] if geometry is not None else parameters["displacement"].value
         key = centers.tobytes(), fwhm, eta, zero, displacement
@@ -330,7 +343,13 @@ def _solve_linear(
     names: list[str] = []
     lowers: list[float] = []
     uppers: list[float] = []
-    if configuration.intensity_mode == "independent":
+    if configuration.intensity_mode == "independent" and not solve_peak_areas and all(
+        f"area_{g.group_id}" in parameters for g in groups
+    ):
+        # The non-linear Le Bail objective varies geometry with areas fixed.
+        areas = np.fromiter((max(0., parameters[f"area_{g.group_id}"].value) for g in groups), float)
+        np.einsum("i,ij->j", areas, profiles, out=fixed)
+    elif configuration.intensity_mode == "independent":
         for group, profile in zip(groups, profiles, strict=True):
             name = f"area_{group.group_id}"
             parameter = parameters.setdefault(
@@ -370,6 +389,7 @@ def _solve_linear(
     else:
         raise AnalysisError("Unknown peak-intensity fitting mode.")
 
+    basis = None
     if configuration.background_mode == "current":
         if configuration.current_background is None:
             raise AnalysisError(
@@ -424,10 +444,7 @@ def _solve_linear(
 
     calculated = fixed + fitted_linear
     background = background_fixed.copy()
-    if configuration.background_mode != "current":
-        basis = background_basis(
-            x, configuration.background_mode, configuration.background_order
-        )
+    if basis is not None:
         for index in range(basis.shape[1]):
             parameter_name = f"background_{index}"
             value = coefficients.get(
@@ -501,8 +518,7 @@ def _le_bail_intensity_cycle(
         ],
         dtype=float,
     )
-    contributions = areas[:, None] * profiles
-    calculated_signal = np.sum(contributions, axis=0)
+    calculated_signal = np.einsum("i,ij->j", areas, profiles)
     observed_signal = np.maximum(observed - background, 0.0)
     active = mask & np.isfinite(observed_signal) & np.isfinite(calculated_signal)
     peak_floor = max(
@@ -511,21 +527,23 @@ def _le_bail_intensity_cycle(
         intensity_floor * 1.0e-12,
     )
     active &= calculated_signal > peak_floor
-    denominator = np.maximum(calculated_signal, peak_floor)
-    ratio = observed_signal[active] / denominator[active]
-    spacing = profile_cache.spacing[active]
+    ratio = np.divide(observed_signal, calculated_signal, out=np.zeros_like(x, dtype=float), where=active)
+    spacing = np.where(active, profile_cache.spacing, 0.)
+    # Zero weights alone cannot mask NaN profile samples (NaN * 0).
+    if not np.isfinite(calculated_signal).all():
+        profiles = profiles[:, active]
+        spacing, ratio = spacing[active], ratio[active]
+    coverages = np.einsum("ij,j->i", profiles, spacing)
+    integrals = np.einsum("ij,j->i", profiles, ratio * spacing)
     maximum_change = 0.0
     for index, group in enumerate(groups):
         parameter = parameters[f"area_{group.group_id}"]
         if not parameter.refine:
             continue
-        profile = profiles[index, active]
-        coverage = float(np.sum(profile * spacing))
+        coverage = float(coverages[index])
         if coverage <= 0:
             continue
-        updated = areas[index] * float(
-            np.sum(profile * ratio * spacing)
-        ) / coverage
+        updated = areas[index] * float(integrals[index]) / coverage
         updated = float(np.clip(updated, max(0.0, parameter.lower), parameter.upper))
         relative_change = abs(updated - parameter.value) / max(
             abs(parameter.value), 1.0
@@ -846,14 +864,16 @@ def fit_pattern(
         )
         return solution, centers, spacings
 
+    from materials_data_studio.modules.xrd.native_xrd import weighted_residual as calculate_residual
+
+    fit_observed = observed[fit_mask]
+    root_weights = np.sqrt(weights)
+
     def objective(nonlinear_values: NDArray[np.float64]) -> NDArray[np.float64]:
         nonlocal last_linear, last_centers, last_d
         _check_cancel(cancel_event)
         last_linear, last_centers, last_d = evaluate(nonlinear_values)
-        return (
-            (last_linear.calculated[fit_mask] - observed[fit_mask])
-            * np.sqrt(weights)
-        )
+        return calculate_residual(last_linear.calculated, fit_mask, fit_observed, root_weights)
 
     initial = np.asarray([parameters[name].value for name in nonlinear_names])
     lower = np.asarray([parameters[name].lower for name in nonlinear_names])
@@ -881,7 +901,7 @@ def fit_pattern(
         def broad_objective(values: NDArray[np.float64]) -> NDArray[np.float64]:
             _check_cancel(cancel_event)
             solution, _, _ = evaluate(proposed_positions(values), fwhm_floor=broad_fwhm)
-            return (solution.calculated[fit_mask] - observed[fit_mask]) * np.sqrt(weights)
+            return calculate_residual(solution.calculated, fit_mask, fit_observed, root_weights)
 
         preliminary = least_squares(
             broad_objective,
@@ -1001,7 +1021,7 @@ def fit_pattern(
         maximum_parameter_change = max(
             (abs(value) for value in changes.values()), default=0.0
         )
-        selected_observed = observed[fit_mask]
+        selected_observed = fit_observed
         selected_calculated = last_linear.calculated[fit_mask]
         denominator = float(np.sum(weights * selected_observed**2))
         r_wp_cycle = (
@@ -1121,9 +1141,9 @@ def fit_pattern(
 
     residual = observed - last_linear.calculated
     weighted_residual = np.zeros_like(residual)
-    weighted_residual[fit_mask] = residual[fit_mask] * np.sqrt(weights)
     selected_residual = residual[fit_mask]
-    selected_observed = observed[fit_mask]
+    weighted_residual[fit_mask] = selected_residual * root_weights
+    selected_observed = fit_observed
     weighted_sse = float(np.sum(weighted_residual[fit_mask] ** 2))
     parameter_count = len(nonlinear_names) + linear_estimate
     dof = int(np.count_nonzero(fit_mask) - parameter_count)

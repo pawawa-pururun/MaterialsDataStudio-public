@@ -10,6 +10,8 @@ from numpy.typing import NDArray
 from materials_data_studio.core.exceptions import DataImportError
 from materials_data_studio.modules.ppms.parser_common import (
     find_heading,
+    index_ppms_sections,
+    instrument_columns,
     normalize_ppms_name,
     parse_float,
     row_value,
@@ -71,7 +73,12 @@ def _header_metadata(rows: list[list[str]]) -> HeatCapacityMetadata:
 
 def parse_heat_capacity_text(text: str) -> HeatCapacityParseResult:
     """Parse a PPMS Heat Capacity export without fixed line assumptions."""
-    header_rows, headings, rows = split_ppms_sections(text)
+    indexed = index_ppms_sections(text)
+    if indexed is None:
+        header_rows, headings, rows = split_ppms_sections(text)
+    else:
+        header_rows, headings, _ = indexed
+        rows = []
     field_col = find_heading(headings, "field")
     temp_col = find_heading(headings, "sample temp")
     cp_col = next(
@@ -93,6 +100,20 @@ def parse_heat_capacity_text(text: str) -> HeatCapacityParseResult:
     coupling_col = find_heading(headings, "sample coupling")
     status_col = find_heading(headings, "system status")
     comment_col = find_heading(headings, "comment")
+    if indexed is not None:
+        records = indexed[2]
+        column_values = instrument_columns(records, (field_col, temp_col, cp_col),
+                                           [timestamp_col, error_col, deviation_col, coupling_col, status_col])
+        if column_values is not None:
+            comments = ([""] * len(records) if comment_col is None else
+                        [row_value(row, comment_col) for row in records])
+            return HeatCapacityParseResult(
+                column_values(timestamp_col), column_values(field_col), column_values(temp_col),
+                column_values(cp_col), column_values(error_col), np.arange(1, len(records)+1, dtype=np.int64),
+                column_values(deviation_col), column_values(coupling_col), column_values(status_col),
+                comments, _header_metadata(header_rows),
+            )
+        rows = split_ppms_sections(text)[2]
 
     values: dict[str, list[float]] = {
         "timestamp": [],

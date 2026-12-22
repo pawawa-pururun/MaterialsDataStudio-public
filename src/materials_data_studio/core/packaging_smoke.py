@@ -84,8 +84,13 @@ def run_packaging_smoke_test(report_path: Path) -> bool:
         from matplotlib.figure import Figure
 
         from materials_data_studio.modules.xrd.native_xrd import library as xrd_library
-        if getattr(sys, "frozen", False) and xrd_library() is None:
-            raise RuntimeError("The frozen build could not load its Rust XRD library")
+        if getattr(sys, "frozen", False):
+            library = xrd_library()
+            if library is None:
+                raise RuntimeError("The frozen build could not load its Rust XRD library")
+            for symbol in ("mds_profiles", "mds_residual", "mds_broaden", "mds_scale_grid", "mds_measurement"):
+                if not hasattr(library, symbol):
+                    raise RuntimeError(f"The bundled Rust XRD library lacks {symbol}")
         from materials_data_studio.modules.mpms.widget import MpmsWidget  # noqa: F401
         from materials_data_studio.modules.ppms.widget import PpmsWidget  # noqa: F401
         from materials_data_studio.modules.xrd.cif_backend import CifDocument

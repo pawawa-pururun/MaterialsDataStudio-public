@@ -186,3 +186,88 @@ def diffraction(structure: Any, wavelength: float, angular_range: tuple[float, f
             miller.append([{"hkl": key, "multiplicity": count} for key, count in get_unique_families(family).items()])
             spacing.append(d)
     return DiffractionPattern(x, y, miller, spacing)
+
+@lru_cache(maxsize=4)
+def _kernel(name, args):
+    fn = getattr(library(), name, None)
+    if fn is not None:
+        fn.argtypes = args
+        fn.restype = None
+    return fn
+
+
+def profile_matrix(x, centers, secondary, ratio, width, eta):
+    if (x.ndim != 1 or centers.ndim != 1 or x.size * centers.size < 2048 or
+            not 0 < width < np.inf or not 0 <= eta <= 1 or not np.isfinite(centers).all()):
+        return None
+    fn = _kernel("mds_profiles", (_COUNT, _POINTER, _COUNT, _POINTER, _POINTER, _FLOAT, _FLOAT, _FLOAT, _POINTER))
+    if fn is None:
+        return None
+    axis, a, b = (np.require(v, dtype=np.float64, requirements=["C", "A"]) for v in (x, centers, secondary))
+    if a.shape != b.shape:
+        return None
+    result = np.empty((a.size, axis.size))
+    fn(axis.size, axis.ctypes.data, a.size, a.ctypes.data, b.ctypes.data, ratio, width, eta, result.ctypes.data)
+    return result
+
+
+def broaden(x, centers, intensity, widths, out):
+    if (not len(centers) or not x.size or out.shape != x.shape or x.ndim != 1 or x[-1] < x[0]
+            or any(v.dtype != np.float64 or not v.flags.c_contiguous or not v.flags.aligned for v in (x, out))
+            or not out.flags.writeable):
+        return False
+    fn = _kernel("mds_broaden", (_COUNT, _POINTER, _COUNT, _POINTER, _POINTER, _POINTER, _POINTER))
+    if fn is None:
+        return False
+    a, y, w = (np.require(v, dtype=np.float64, requirements=["C", "A"]) for v in (centers, intensity, widths))
+    if a.ndim != 1 or a.shape != y.shape or a.shape != w.shape or not np.isfinite(a).all() or not np.isfinite(w).all():
+        return False
+    if any(np.shares_memory(out, source) for source in (x, a, y, w)):
+        return False
+    fn(x.size, x.ctypes.data, a.size, a.ctypes.data, y.ctypes.data, w.ctypes.data, out.ctypes.data)
+    return True
+
+
+def scale_grid(scorer, cards, settings, grid):
+    fn = _kernel("mds_scale_grid", (_COUNT, _POINTER, _POINTER, _COUNT, _POINTER, _POINTER,
+                                   *([_FLOAT] * 6), _POINTER, _COUNT, _POINTER, _COUNT, _POINTER))
+    if (fn is None or not cards or not grid.size or scorer.x.shape != scorer.intensity.shape
+            or any(v.dtype != np.float64 or v.ndim != 1 or not v.flags.c_contiguous or not v.flags.aligned
+                   for v in (grid, scorer.x, scorer.intensity))):
+        return None
+    offsets = np.cumsum([0, *(len(d) for d, _ in cards)], dtype=np.uintp)
+    ds = np.concatenate([d for d, _ in cards], dtype=np.float64)
+    intensity = np.concatenate([y for _, y in cards], dtype=np.float64)
+    if any(d.shape != y.shape or d.ndim != 1 for d, y in cards):
+        return None
+    values = np.empty((len(cards), grid.size))
+    fn(len(scorer.x), scorer.x.ctypes.data, scorer.intensity.ctypes.data,
+       len(ds), ds.ctypes.data, intensity.ctypes.data, settings.wavelength, settings.lower, settings.upper,
+       settings.zero_shift, settings.resolution, settings.tolerance, grid.ctypes.data, grid.size,
+       offsets.ctypes.data, len(cards), values.ctypes.data)
+    return values
+
+@lru_cache(maxsize=1)
+def _residual_kernel():
+    fn = getattr(library(), "mds_residual", None)
+    if fn is not None:
+        fn.argtypes = [_COUNT, _POINTER, _POINTER, _COUNT, _POINTER, _POINTER, _POINTER]
+        fn.restype = ctypes.c_bool
+    return fn
+
+
+def weighted_residual(calculated, mask, observed, root_weights):
+    if (calculated.size >= 32768 and calculated.shape == mask.shape and mask.dtype == np.bool_
+            and mask.flags.c_contiguous and observed.shape == root_weights.shape
+            and all(v.dtype == np.float64 and v.flags.c_contiguous and v.flags.aligned
+                    for v in (calculated, observed, root_weights))):
+        fn = _residual_kernel()
+        if fn is not None:
+            result = np.empty_like(observed)
+            if fn(mask.size, calculated.ctypes.data, mask.ctypes.data, observed.size, observed.ctypes.data,
+                  root_weights.ctypes.data, result.ctypes.data):
+                return result
+    residual = calculated[mask]
+    residual -= observed
+    residual *= root_weights
+    return residual

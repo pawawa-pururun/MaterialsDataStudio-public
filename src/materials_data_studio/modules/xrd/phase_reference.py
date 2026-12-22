@@ -185,21 +185,18 @@ class ReferenceSearchEngine:
                             if isinstance(backend, MaterialsProjectBackend) else backend.retrieve_candidates(peaks, query, settings, stop, candidate_limit))
                 metrics["retrieval_seconds"] += time.perf_counter() - before
                 candidates.extend(selected)
-                for index, candidate in enumerate(selected):
+                records = _cards(backend, selected, scorer, settings, mp_scale_limit, stop, metrics)
+                for index, (candidate, record, prepared) in enumerate(records):
                     check_stop(stop)
                     try:
-                        before = time.perf_counter()
-                        mp_details = None
-                        if isinstance(backend, MaterialsProjectBackend):
-                            reference, mp_details = backend.get_search_card(candidate.identity)
-                        else:
-                            reference = backend.get_reference_peaks(candidate.identity)
-                        metrics["peak_read_seconds"] += time.perf_counter() - before
+                        if isinstance(record, Exception):
+                            raise record
+                        reference, mp_details = record
                         ds, intensity = np.asarray(reference["d"]), np.asarray(reference["intensities"])
                         scale, scale_penalty = 1., 0.
                         if isinstance(backend, MaterialsProjectBackend):
                             before = time.perf_counter()
-                            scale, scale_penalty = select_mp_scale(peaks, ds, intensity, settings, mp_scale_limit, stop, scorer=scorer)
+                            scale, scale_penalty = select_mp_scale(peaks, ds, intensity, settings, mp_scale_limit, stop, scorer=scorer, prepared=prepared)
                             metrics["scale_seconds"] += time.perf_counter() - before
                             ds = ds * scale
                         argument = settings.wavelength / (2 * ds)
@@ -267,7 +264,52 @@ class ReferenceSearchEngine:
                 backend.close()
 
 
-def select_mp_scale(peaks, ds, intensity, settings, limit, stop, *, scorer=None):
+def _cards(backend, selected, scorer, settings, limit, stop, metrics):
+    """Prefetch on the SQLite owner thread. Only numeric buffers cross threads."""
+    from materials_data_studio.modules.xrd.native_xrd import library, scale_grid
+
+    mp = isinstance(backend, MaterialsProjectBackend)
+    batch = mp and limit and scorer is not None and getattr(library(), "mds_scale_grid", None)
+    size = 32 if batch else 1
+    for start in range(0, len(selected), size):
+        records, arrays = [], []
+        before = time.perf_counter()
+        for candidate in selected[start:start+size]:
+            check_stop(stop)
+            try:
+                record = (backend.get_search_card(candidate.identity) if mp else
+                          (backend.get_reference_peaks(candidate.identity), None))
+                if batch:
+                    d, y = _scale_arrays(np.asarray(record[0]["d"]), np.asarray(record[0]["intensities"]))
+                    arrays.append((d, y))
+                records.append((candidate, record))
+            except (ValueError, KeyError, sqlite3.Error) as exc:
+                records.append((candidate, exc))
+        metrics["peak_read_seconds"] += time.perf_counter() - before
+        prepared = {}
+        if arrays:
+            before = time.perf_counter()
+            grid = np.linspace(1-limit, 1+limit, 21)
+            scores = scale_grid(scorer, arrays, settings, grid)
+            if scores is not None:
+                prepared = {i: (d, y, grid, scores[i]) for i, (d, y) in enumerate(arrays)}
+            metrics["scale_seconds"] += time.perf_counter() - before
+        i = 0
+        for candidate, record in records:
+            yield candidate, record, prepared.get(i)
+            if not isinstance(record, Exception):
+                i += 1
+
+
+def _scale_arrays(ds, intensity):
+    if (ds.ndim != 1 or ds.shape != intensity.shape or not np.isfinite(ds).all()
+            or not np.all(ds > 0) or not np.isfinite(intensity).all()):
+        raise ValueError("Calculated reflections must be finite with positive d values.")
+    order = np.argsort(-ds, kind="stable")
+    return np.ascontiguousarray(ds[order], dtype=np.float64), np.ascontiguousarray(intensity[order], dtype=np.float64)
+
+
+def select_mp_scale(peaks, ds, intensity, settings, limit, stop, *, scorer=None, prepared=None):
     """A bounded isotropic cell correction with an explicit complexity penalty.
 
     The penalty is a transparent ranking heuristic (2 points per 1% strain),
@@ -276,16 +318,19 @@ def select_mp_scale(peaks, ds, intensity, settings, limit, stop, *, scorer=None)
     if not limit:
         return 1., 0.
     from scipy.optimize import minimize_scalar
-    if not np.all(np.isfinite(ds)) or not np.all(ds > 0) or not np.all(np.isfinite(intensity)):
-        raise ValueError("Calculated reflections must be finite with positive d values.")
     scorer = scorer or PreparedPeakScore(peaks, settings)
-    # Reciprocal d order is invariant under positive isotropic scaling. Equal
-    # transformed positions are handled by the prepared scorer's tie sort.
-    order = np.argsort(-ds, kind="stable")
-    ds, intensity = np.ascontiguousarray(ds[order], dtype=np.float64), np.ascontiguousarray(intensity[order], dtype=np.float64)
+    if prepared is None:
+        ds, intensity = _scale_arrays(ds, intensity)
+    else:
+        ds, intensity = prepared[:2]
     from materials_data_studio.modules.xrd.native_xrd import library
     compiled = library() if ds.ndim == intensity.ndim == 1 and len(ds) and isinstance(scorer, PreparedPeakScore) else None
     native_score = compiled.mds_peak_score if compiled is not None else None
+    obs: tuple = ()
+    ref: tuple = ()
+    if native_score is not None:
+        obs = len(scorer.x), scorer.x.ctypes.data, scorer.intensity.ctypes.data
+        ref = len(ds), ds.ctypes.data, intensity.ctypes.data
     twice_d = 2 * ds
     positive = intensity > 0
     scores = {}
@@ -294,8 +339,7 @@ def select_mp_scale(peaks, ds, intensity, settings, limit, stop, *, scorer=None)
         if scale in scores:
             return scores[scale]
         score = native_score(
-            len(scorer.x), scorer.x.ctypes.data, scorer.intensity.ctypes.data,
-            len(ds), ds.ctypes.data, intensity.ctypes.data,
+            *obs, *ref,
             settings.wavelength, scale, settings.lower, settings.upper, settings.zero_shift,
             settings.resolution, settings.tolerance,
         ) if native_score is not None else float("nan")
@@ -306,8 +350,14 @@ def select_mp_scale(peaks, ds, intensity, settings, limit, stop, *, scorer=None)
             score = scorer.score(positions, intensity[valid])
         scores[scale] = -(score - 200 * abs(scale - 1))
         return scores[scale]
-    grid = np.linspace(1 - limit, 1 + limit, 21)
-    values = [objective(float(scale)) for scale in grid]
+    if prepared is None:
+        grid = np.linspace(1 - limit, 1 + limit, 21)
+        values = [objective(float(scale)) for scale in grid]
+    else:
+        grid, batch = prepared[2:]
+        values = (200 * np.abs(grid - 1) - batch).tolist()
+        for idx in np.flatnonzero(~np.isfinite(batch)):
+            values[idx] = objective(float(grid[idx]))
     best = int(np.argmin(values))
     scale, value = float(grid[best]), values[best]
     lower, upper = float(grid[max(0, best - 1)]), float(grid[min(20, best + 1)])
