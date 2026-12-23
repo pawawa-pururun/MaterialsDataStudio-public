@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event
@@ -136,14 +136,29 @@ VARIABLE_SERIES = {"bands": "band", "phonon": "frequency", "xps": "component",
 
 
 def series_slots(kind: TemplateKind, count: int) -> tuple[Slot, ...]:
+    return _series_slots(kind, range(2 if kind == "xps" else 3, count + 1))
+
+
+def _series_slots(kind: TemplateKind, indices: Iterable[int]) -> tuple[Slot, ...]:
     slots = STANDARD[kind][1]
     if kind not in VARIABLE_SERIES:
         return slots
     prefix = VARIABLE_SERIES[kind]
     base = next(s for s in slots if s.key == prefix)
+    return slots + tuple(replace(base, key=f"{prefix}{i}", label=f"{base.label} {i}",
+                                 hints=(f"{prefix}{i}", f"{prefix}_{i}"), required=False)
+                         for i in indices)
+
+
+def bound_series_slots(kind: TemplateKind, keys: Iterable[str]) -> tuple[Slot, ...]:
+    """Build only requested roles, even if an optional series has a sparse index."""
+    if kind not in VARIABLE_SERIES:
+        return STANDARD[kind][1]
+    prefix = VARIABLE_SERIES[kind]
     first = 2 if kind == "xps" else 3
-    return slots + tuple(replace(base, key=f"{prefix}{i}", label=f"{base.label} {i}", required=False)
-                         for i in range(first, count + 1))
+    indices = sorted(int(key[len(prefix):]) for key in keys
+                     if key.startswith(prefix) and key[len(prefix):].isdecimal())
+    return _series_slots(kind, (i for i in indices if i >= first))
 
 
 def _curve_style(count: int) -> Literal["line", "line_points"]:
@@ -158,7 +173,7 @@ def _impedance_bounds(values: Array) -> tuple[float, float]:
 
 def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_classic") -> XYPlot:
     colors = FIGURE_PALETTES[palette]
-    slots = series_slots(kind, 28)
+    slots = bound_series_slots(kind, data.waves)
     x, y = slots[0].key, slots[1].key
     xlabel, ylabel = slots[0].label, slots[1].label
     guides = []
@@ -315,7 +330,7 @@ def template_slots(
     kind: TemplateKind, scan_count: int = 1, peak_phases: tuple[int, ...] = (),
 ) -> tuple[Slot, ...]:
     if kind in STANDARD:
-        return STANDARD[kind][1]
+        return series_slots(kind, scan_count)
     if kind in SERIES_STYLES:
         return (template_slots("xy")[0], *(Slot(f"scan_{i}", f"Y {i}") for i in range(1, scan_count + 1)))
     if kind == "xy":
@@ -351,30 +366,30 @@ def template_slots(
                  ("cp_over_t_model", "reference"), False),
         )
     if kind == "xrd_rietveld":
-        scans = (
+        scans = [
             ANGLE,
             Slot("observed", "Observed intensity", "count", ("observed", "obs", "observed_intensity")),
             Slot("calculated_angle", "Calculated 2θ (default: observed)", "degree",
                  ("calculated_angle", "calc_2theta"), False),
             Slot("calculated", "Calculated intensity", "count",
                  ("calculated", "calculated_intensity", "calc", "ycalc")),
-        )
+        ]
     else:
-        scans = (ANGLE,)
+        scans = [ANGLE]
         for i in range(1, scan_count + 1):
             if i > 1:
-                scans += (Slot(f"angle_{i}", f"Scan {i} 2θ (default: first scan)", "degree",
-                               (f"2theta_{i}", f"two_theta_{i}"), False),)
-            scans += (Slot(f"scan_{i}", f"Scan {i} intensity", "count",
+                scans.append(Slot(f"angle_{i}", f"Scan {i} 2θ (default: first scan)", "degree",
+                               (f"2theta_{i}", f"two_theta_{i}"), False))
+            scans.append(Slot(f"scan_{i}", f"Scan {i} intensity", "count",
                            (f"counts{i - 1}", f"scan{i}", f"scan_{i}", *INTENSITY.hints)
-                           if i == 1 else (f"counts{i - 1}", f"scan{i}", f"scan_{i}")),)
+                           if i == 1 else (f"counts{i - 1}", f"scan{i}", f"scan_{i}")))
     for i in peak_phases:
-        scans += (Slot(f"phase_{i}_angle", f"Phase {i} Bragg positions", "degree",
-                       (f"phase_{i}_2theta", f"phase_{i}_bragg", f"bragg_{i}", "bragg_positions")),)
+        scans.append(Slot(f"phase_{i}_angle", f"Phase {i} Bragg positions", "degree",
+                       (f"phase_{i}_2theta", f"phase_{i}_bragg", f"bragg_{i}", "bragg_positions")))
         if kind in {"xrd_stack", "xrd_parent"}:
-            scans += (Slot(f"phase_{i}_intensity", f"Phase {i} relative intensity", "relative",
-                           (f"phase_{i}_intensity", f"relative_intensity_{i}", "relative_intensity")),)
-    return scans
+            scans.append(Slot(f"phase_{i}_intensity", f"Phase {i} relative intensity", "relative",
+                           (f"phase_{i}_intensity", f"relative_intensity_{i}", "relative_intensity")))
+    return tuple(scans)
 
 
 def parse_wavelength(raw: object) -> float:
@@ -668,7 +683,7 @@ def add_template(
     peak_phases = tuple(i for i, phase in enumerate(request.phases, 1) if phase.cif is None)
     slots = template_slots(request.kind, len(request.scan_labels), peak_phases)
     if request.kind in VARIABLE_SERIES:
-        slots = series_slots(request.kind, 28)
+        slots = bound_series_slots(request.kind, request.bindings)
     if request.kind == "xrd_map" and "scan_1" in request.bindings:
         slots = (slots[1], *template_slots("xrd_stack", len(request.scan_labels)))
     for slot in slots:

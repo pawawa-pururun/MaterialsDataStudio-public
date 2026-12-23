@@ -67,7 +67,7 @@ class InspectDocument(Request):
 
 class CreateReview(Request):
     output_pdf: FilePath
-    pages: Annotated[list[ReviewPage], Field(min_length=1, max_length=64)]
+    pages: Annotated[list[ReviewPage], Field(min_length=1)]
 
 
 def _inspect_input(workspace: Workspace, request: InspectInput) -> dict[str, Any]:

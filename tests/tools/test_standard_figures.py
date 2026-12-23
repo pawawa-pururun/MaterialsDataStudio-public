@@ -217,9 +217,45 @@ def test_native_input_preset_keeps_wave_paths_and_extra_series():
 
     doc = empty_document()
     doc.current = put_waves(doc, [make_wave("Signal", [3, 4, 5])])
-    request = {"kind": "raman", "added": 2, "bindings": {"intensity4": "root:Signal"}}
+    request = {"kind": "raman", "added": 33, "bindings": {"intensity35": "root:Signal"}}
     recipe = input_recipe(doc, request, {}, {})
-    preset = saved_templates({"Four spectra": recipe})[0]["preset"]
-    assert preset["added"] == 2
-    assert preset["fields"]["intensity4"]["heading"] == "root:Signal"
-    assert preset["fields"]["intensity4"]["file"] == -1
+    preset = saved_templates({"Many spectra": recipe})[0]["preset"]
+    assert preset["added"] == 33
+    assert preset["fields"]["intensity35"]["heading"] == "root:Signal"
+    assert preset["fields"]["intensity35"]["file"] == -1
+
+
+@pytest.mark.parametrize("kind", ["xrd_stack", "lines", "raman"])
+def test_repeatable_series_beyond_old_limits(kind: TemplateKind):
+    doc = empty_document()
+    waves = [make_wave(slot.key, [10, 20, 30]) for slot in inputs(kind, 35) if not slot.key.startswith("angle_")]
+    doc.current = put_waves(doc, waves)
+    name, doc.current = build(doc, {"name": kind, "bindings": {w.name: w.igor_path for w in waves}})
+    assert len(doc.graph(name).traces) == 35
+
+
+def test_many_measurement_files_and_references(qtbot, tmp_path):
+    scans = [tmp_path / f"sample{i}.xy" for i in range(12)]
+    for scan in scans:
+        scan.write_text("10 20\n40 40\n80 30\n")
+    dialog = GraphTemplateDialog(empty_document(), None)
+    qtbot.addWidget(dialog)
+    dialog.kind.setCurrentIndex(dialog.kind.findData("xrd_stack"))
+    dialog.load_files(scans)
+    assert dialog.scan_count.value() == 12
+    assert dialog.request().scan_labels == tuple(path.stem for path in scans)
+    dialog.phase_count.setValue(7)
+    assert len(dialog.phase_rows) == 7
+    dialog.kind.setCurrentIndex(dialog.kind.findData("raman"))
+    dialog.scan_count.setValue(35)
+    assert "intensity35" in dialog.controls
+
+
+def test_map_with_many_scans():
+    doc = empty_document()
+    waves = [make_wave("angle", [10, 20, 30]), make_wave("condition", list(range(12)))]
+    waves.extend(make_wave(f"scan_{i}", [i, i + 1, i + 2]) for i in range(1, 13))
+    doc.current = put_waves(doc, waves)
+    name, doc.current = build(doc, {"name": "xrd_map", "mapScans": True, "units": {"condition": "K"},
+                                    "bindings": {w.name: w.igor_path for w in waves}})
+    assert doc.graph(name).images

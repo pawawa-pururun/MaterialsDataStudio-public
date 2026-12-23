@@ -209,7 +209,7 @@ Density normalization includes finite observations outside explicit bins, so a t
 
 1. Choose a category in **Figure Templates** or search by name with **⌘K**. Drop measurement files such as RASX, XY, CSV or DAT on the sheet and search the wave list for each input. New file columns appear first. Check the measured wavelength when using a reference CIF. Cu Kα and Mo Kα buttons fill in common values.
 2. Use **Input options** to set rows (one-based and inclusive, for example 1:50), override units or label comparison scans. A unit override does not rescale values. Follow the required-input hint. Saved figures also accept numeric file columns. Select matching document waves for matrices or text.
-3. **Add series** allows up to 28 bands, phonon branches, XPS components, ρ–T, Cp–T or Raman series. In XRD maps, **One condition per scan** accepts two to eight scans on a common angle grid. Provide a condition column with one value per scan in order.
+3. Use **Add series** to add more bands, phonon branches, XPS components, ρ–T, Cp–T or Raman series. In XRD maps, **One condition per scan** accepts two or more scans on a common angle grid. Provide a condition column with one value per scan in order.
 4. Change the palette under **Appearance** or switch to **Axes** or **Fit & notes**. Pinch or use **⌘+ / ⌘− / ⌘0** to change preview magnification. Hover to read primary coordinates on an individual graph. Drag a rectangle to change axis limits or drag a legend or annotation to reposition it. White paper, checkerboard and system backgrounds affect the preview only.
 5. **⌘⇧C** copies PDF and **⌥⌘⇧C** copies 600 dpi PNG. Choose **Arrange panels…** from the save and export menu. Assign individual graphs to a 2×2, 1×3 or 3×1 grid to export one lettered PDF or SVG. Original graphs stay intact.
 
@@ -278,14 +278,16 @@ New Arrhenius plots use 1000/T instead of 1/T. For identical data the slope is n
 
 **To repeat a figure**, assign the inputs and choose **Save template…**. Next time, select the name under **My templates** and add files in the same order. The dialog matches column headings or document wave paths and reuses units, row ranges, series count, custom legend labels and normalization. Assign ambiguous or missing columns manually. Qt restores masses, phase labels and wavelengths. Check these against the new sample and measurement conditions and select the CIFs again. Measurement data is excluded. Save under the same name to update a template.
 
-For **XRD stacked scans**, drop up to eight two-column measurements together with parent CIF files, or use **Add reference CIF…**. Check the bottom-to-top order and enter the measured wavelength for each phase.
+Series and reference phases have no fixed count limit. Data size limits still apply.
 
-On macOS, add up to five CIFs for stacked scans or parent comparisons and six for Rietveld plots. All phases share the measured wavelength. You can normalize each scan to a maximum of 100 or normalize a condition map by its global maximum.
+For **XRD stacked scans**, drop multiple two-column measurements together with parent CIF files, or use **Add reference CIF…**. Check the bottom-to-top order and enter the measured wavelength for each phase.
+
+On macOS, add multiple CIFs for stacked scans, parent comparisons or Rietveld plots. All phases share the measured wavelength. You can normalize each scan to a maximum of 100 or normalize a condition map by its global maximum.
 
 | Template | Inputs |
 |---|---|
 | XY plot | X and Y columns and units, with optional Y uncertainty. |
-| Line comparison, Scatter plot, Stick spectrum | A shared X column and up to eight Y series with the same unit. The series count is suggested for a single table. |
+| Line comparison, Scatter plot, Stick spectrum | A shared X column and one or more Y series with the same unit. The series count is suggested for a single table. |
 | XRD stacked scans | 2θ and intensities for one or more scans. Select the 2θ column for each separate file. Set the legend labels, optional normalization and references. |
 | XRD condition map | Columns for 2θ, condition and intensity, and the condition unit. Conditions use the same angle grid. |
 | XRD Rietveld display | Observations, a supplied calculated profile on the same ordered 2θ grid and phase Bragg positions. The template also draws observed minus calculated. |

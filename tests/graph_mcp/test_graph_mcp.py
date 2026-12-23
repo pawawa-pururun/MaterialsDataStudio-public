@@ -635,3 +635,12 @@ def test_workspace_rejects_outside_paths_before_filesystem_resolution(tmp_path, 
     with pytest.raises(PlotError) as error:
         workspace.path(str(outside), output=output)
     assert error.value.code == "outside_workspace"
+
+
+def test_many_vertical_panels(tmp_path: Path) -> None:
+    (tmp_path / "measurements.csv").write_text("t,cp\n10,0.3\n20,0.5\n", encoding="utf-8")
+    raw = xy_recipe()
+    panel = raw["plot"]["panels"][0]
+    raw["plot"]["panels"] = [{**panel, "name": f"panel_{i}"} for i in range(9)]
+    name, doc = service.build_figure(Workspace(tmp_path), FigureRecipe.model_validate(raw))
+    assert len(doc.graph(name).layout_items) == 9

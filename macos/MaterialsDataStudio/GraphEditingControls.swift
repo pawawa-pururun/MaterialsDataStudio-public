@@ -283,7 +283,7 @@ struct FigureInputEditor: View {
         guard !model.busy else { return }
         let new = urls.filter { !files.contains($0) && !cifs.contains($0) }
         let references = new.filter { $0.pathExtension.lowercased() == "cif" }
-        guard references.isEmpty || (supportsCifs && cifs.count + references.count <= maxCifs) else {
+        guard references.isEmpty || supportsCifs else {
             error = String(localized: "Check CIF support and phase count.")
             return
         }
@@ -294,8 +294,29 @@ struct FigureInputEditor: View {
                 files = data
                 cifs += references
                 columns = model.workspace.fileColumns ?? []
+                assignSeriesFiles()
                 autoAssignWaves()
             } else { error = model.error; model.error = nil }
+        }
+    }
+
+    private func assignSeriesFiles() {
+        guard template.title != nil, template.preset == nil else { return }
+        func assign(_ key: String, _ file: Int, _ column: Int) {
+            if !editedSlots.contains(key) { assignments[key] = "@file:\(file):\(column)" }
+        }
+        if ["xrd_stack", "xrd_parent"].contains(kind), columns.count == 2 * files.count {
+            let ids = Set(columns.map(\.id))
+            guard files.indices.allSatisfy({ ids.contains("@file:\($0):0") && ids.contains("@file:\($0):1") }) else { return }
+            added = max(added, files.count - 1)
+            for i in files.indices {
+                assign(i == 0 ? "angle" : "angle_\(i + 1)", i, 0)
+                assign("scan_\(i + 1)", i, 1)
+            }
+        } else if ["lines", "scatter", "sticks"].contains(kind), files.count == 1, columns.count >= 2 {
+            added = max(added, columns.count - 2)
+            assign("x", 0, 0)
+            for i in 1..<columns.count { assign("scan_\(i)", 0, i) }
         }
     }
 
@@ -346,14 +367,32 @@ struct FigureInputEditor: View {
             }
         }
     }
-    private var maxCifs: Int { kind == "xrd_rietveld" ? 6 : 5 }
     private var supportsCifs: Bool {
         template.title != nil && ["xrd_stack", "xrd_parent", "xrd_rietveld"].contains(kind)
     }
     private var inputs: [WorkspaceItem] {
-        if mapScans { return Array(template.inputs.prefix(2)) + Array(extra.prefix(3 + added * 2)) }
-        let base = template.inputs.filter { cifs.isEmpty || !$0.id.hasPrefix("phase_") }
-        return kind == "xrd_map" ? base : base + Array(extra.prefix(added))
+        var result = template.inputs.filter { cifs.isEmpty || !$0.id.hasPrefix("phase_") }
+        var group = extra
+        if mapScans {
+            result = Array(template.inputs.prefix(2)) + extra
+            group = Array(extra.suffix(2))
+        } else if kind == "xrd_map" || template.title == nil {
+            return result
+        }
+        for offset in 0..<added {
+            for slot in group {
+                let prefix = String(slot.id.prefix { !$0.isNumber })
+                guard let start = Int(slot.id.dropFirst(prefix.count)) else { continue }
+                let index = start + offset + (mapScans ? 1 : 0)
+                var label = slot.name
+                if let number = label.range(of: String(start), options: slot.id.hasPrefix("angle_") ? [] : .backwards) {
+                    label.replaceSubrange(number, with: String(index))
+                }
+                result.append(WorkspaceItem(id: prefix + String(index), name: label,
+                                            required: slot.required, detail: slot.detail))
+            }
+        }
+        return result
     }
 
     @ViewBuilder private var reference: some View {
@@ -388,20 +427,12 @@ struct FigureInputEditor: View {
                 }
             }
             HStack {
-                if cifs.count < maxCifs {
-                    Button(cifs.isEmpty ? NSLocalizedString("Select reference CIF…", comment: "") : NSLocalizedString("Add reference CIF…", comment: "")) {
-                        let panel = NSOpenPanel()
-                        panel.allowsMultipleSelection = true
-                        panel.allowedContentTypes = [UTType(filenameExtension: "cif") ?? .data]
-                        if panel.runModal() == .OK {
-                            let remaining = maxCifs - cifs.count
-                            let additions = panel.urls.filter { !cifs.contains($0) }
-                            guard additions.count <= remaining else {
-                                error = String(format: NSLocalizedString("Select at most %d more CIF files.", comment: ""), remaining)
-                                return
-                            }
-                            cifs.append(contentsOf: additions)
-                        }
+                Button(cifs.isEmpty ? NSLocalizedString("Select reference CIF…", comment: "") : NSLocalizedString("Add reference CIF…", comment: "")) {
+                    let panel = NSOpenPanel()
+                    panel.allowsMultipleSelection = true
+                    panel.allowedContentTypes = [UTType(filenameExtension: "cif") ?? .data]
+                    if panel.runModal() == .OK {
+                        cifs.append(contentsOf: panel.urls.filter { !cifs.contains($0) })
                     }
                 }
                 if !cifs.isEmpty && ["xrd_parent", "xrd_rietveld"].contains(kind) {
@@ -439,9 +470,8 @@ struct FigureInputEditor: View {
                     ForEach(inputs) { inputRow($0) }
                     if mapScans || (!extra.isEmpty && kind != "xrd_map") {
                         HStack {
-                            Button("Add series") { added += 1 }
-                                .disabled((mapScans ? 3 + added * 2 : added) >= extra.count)
-                            Button("Remove series") { added -= 1 }.disabled(added == 0)
+                            Button("Add series") { added += 1 }.disabled(model.busy)
+                            Button("Remove series") { added -= 1 }.disabled(model.busy || added == 0)
                         }
                     }
                 } header: {
@@ -493,7 +523,7 @@ struct FigureInputEditor: View {
         .onAppear {
             if let preset = template.preset {
                 referenceCount = preset.referenceCount
-                added = min(preset.added, extra.count)
+                added = preset.added
                 mapScans = preset.mapScans
                 normalize = preset.normalize
                 palette = preset.palette
