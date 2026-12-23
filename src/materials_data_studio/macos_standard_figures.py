@@ -185,8 +185,7 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
                 scan_names.append(column.source.path.stem)
     if len(scan_waves) == len(scan_names):
         scan_names = list(_scan_labels(scan_waves))
-    else:
-        scan_names = list(_deduplicate(scan_names))
+
     legends = request.get("legends", {})
     for index, name in enumerate(scan_names):
         scan_names[index] = legends.get(f"scan_{index + 1}", "").strip() or name
