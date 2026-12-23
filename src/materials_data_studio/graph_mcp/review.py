@@ -80,7 +80,7 @@ def create_review_pdf(
                 ty=24 - float(figure.mediabox.bottom),
             ),
         )
-        writer.add_outline_item(spec.title, number)
+        writer.add_outline_item(title=spec.title, page_number=number)
     with stage_output(target, directory=False) as staging:
         writer.write(staging)
     return {
