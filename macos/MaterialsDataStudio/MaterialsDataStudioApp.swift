@@ -327,6 +327,7 @@ private struct WorkspaceHost: View {
             WorkspaceView(model: model, showInspector: $model.showInspector, showSidebar: $model.showSidebar)
                 .frame(minWidth: 820, minHeight: 520)
                 .controlSize(model.interfaceSize)
+                .tint(Color(red: 37 / 255.0, green: 99 / 255.0, blue: 235 / 255.0))
                 .preferredColorScheme(model.colorScheme)
                 .onOpenURL { model.open($0) }
                 .task(id: model.workspace.update?.inProgress) { await pollUpdate() }

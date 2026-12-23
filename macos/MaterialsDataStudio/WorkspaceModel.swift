@@ -81,6 +81,10 @@ final class WorkspaceModel: ObservableObject {
 
     func acceptDrop(_ urls: [URL]) -> Bool {
         guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL }), !busy else { return false }
+        if urls.allSatisfy({ xrdExtensions.contains($0.pathExtension.lowercased()) }) {
+            for url in urls { open(url) }
+            return true
+        }
         if urls.count == 1 && ["mdss", "mdsession", "mdsg", "pxp", "h5xp"].contains(urls[0].pathExtension.lowercased()) {
             open(urls[0])
             return true
@@ -113,7 +117,8 @@ final class WorkspaceModel: ObservableObject {
     @Published var requestedUpdateCheck = false
     @Published var error: String?
     private let engine = WorkspaceEngine()
-    private var queuedOpen: URL?
+    private let xrdExtensions = ["xy", "ras", "rasx"]
+    private var queuedOpen: [URL] = []
     private var pendingImports: ArraySlice<URL> = []
     private var importFailures: [String] = []
     private(set) var importingFiles = false
@@ -276,17 +281,21 @@ final class WorkspaceModel: ObservableObject {
 
     func openDocument() {
         guard !busy else { return }
-        let types = ["mdss", "mdsession", "mdsg", "pxp", "h5xp"].compactMap { UTType(filenameExtension: $0) }
+        let types = (["mdss", "mdsession", "mdsg", "pxp", "h5xp"] + xrdExtensions).compactMap { UTType(filenameExtension: $0) }
         if let url = choose(types) { open(url) }
     }
 
     func open(_ url: URL) {
         guard url.isFileURL else { return }
-        if busy || importingFiles || toolIsOpen || toolIsBusy {
-            queuedOpen = url
+        if busy || importingFiles || toolIsOpen || toolIsBusy || workspace.importPreview != nil {
+            queuedOpen.append(url)
             return
         }
-        if mayReplace() { run("open", ["path": url.path]) }
+        if xrdExtensions.contains(url.pathExtension.lowercased()) || mayReplace() {
+            run("open", ["path": url.path])
+        } else {
+            openQueuedDocumentIfReady()
+        }
     }
 
     func openWorkspace(_ kind: String) {
@@ -306,9 +315,9 @@ final class WorkspaceModel: ObservableObject {
 
     private func openQueuedDocumentIfReady() {
         guard !busy, !importingFiles, !toolIsOpen, !toolIsBusy,
-              workspace.update?.status != "restarting", let url = queuedOpen else { return }
-        queuedOpen = nil
-        open(url)
+              workspace.update?.status != "restarting", workspace.importPreview == nil,
+              !queuedOpen.isEmpty else { return }
+        open(queuedOpen.removeFirst())
     }
 
     var canImportFiles: Bool {

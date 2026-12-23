@@ -147,3 +147,50 @@ def test_macos_development_version_reaches_bundle_and_dmg(monkeypatch, tmp_path,
     assert expected.with_name(expected.name + ".sha256").read_text().split() == [
         build_desktop.digest(expected), expected.name,
     ]
+
+
+@pytest.mark.parametrize(("message", "failures", "delays"), [
+    ("Resource temporarily unavailable", 2, [1, 2]),
+    ("Resource temporarily unavailable", 6, [1, 2, 4, 8, 16]),
+    ("image not recognized", 1, []),
+])
+def test_verified_dmg_mount_retries_only_transient_failures(monkeypatch, tmp_path, message, failures, delays):
+    artifact = tmp_path / "release.dmg"
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    calls, sleeps = [], []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        assert kwargs["check"] and kwargs["env"]["LC_ALL"] == "C"
+        if len(calls) <= failures:
+            raise subprocess.CalledProcessError(1, command, stderr=f"hdiutil: attach failed - {message}")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(build_desktop.time, "sleep", sleeps.append)
+    if failures > len(delays):
+        with pytest.raises(subprocess.CalledProcessError):
+            build_desktop.attach_macos_image(artifact, mount)
+    else:
+        build_desktop.attach_macos_image(artifact, mount)
+    assert sleeps == delays
+    assert calls == [["hdiutil", "attach", "-readonly", "-nobrowse", "-verify",
+                      "-mountpoint", str(mount), str(artifact)]] * (1 + len(delays))
+
+
+def test_finder_declares_native_and_optional_measurement_handlers(tmp_path):
+    from scripts.build_macos_workspace import register_documents
+
+    info = {}
+    register_documents(info, tmp_path)
+    declarations = info["UTExportedTypeDeclarations"] + info["UTImportedTypeDeclarations"]
+    extensions = {item["UTTypeIdentifier"]: item["UTTypeTagSpecification"]["public.filename-extension"]
+                  for item in declarations}
+    handlers = {extensions[item["LSItemContentTypes"][0]][0]: item for item in info["CFBundleDocumentTypes"]}
+    assert set(handlers) == {"mdss", "mdsg", "xy", "ras", "rasx"}
+    assert "mdsession" in extensions["org.kageyamalab.mds-session"]
+    for suffix, handler in handlers.items():
+        native = suffix in ("mdss", "mdsg")
+        assert handler["LSHandlerRank"] == ("Owner" if native else "Alternate")
+        assert handler["CFBundleTypeRole"] == ("Editor" if native else "Viewer")
+        assert (tmp_path / handler["CFBundleTypeIconFile"]).read_bytes().startswith(b"icns")

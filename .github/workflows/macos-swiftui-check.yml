@@ -59,7 +59,7 @@ jobs:
       - run: uv sync --frozen --extra dev
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: uv run --no-sync python scripts/build_native_xrd.py
-      - run: uv run --no-sync pytest -q tests/xrd/test_native_xrd.py tests/ppms/test_heat_capacity_parser.py
+      - run: uv run --no-sync pytest -q tests/xrd/test_native_xrd.py tests/ppms/test_heat_capacity_parser.py tests/test_desktop_build.py::test_finder_declares_native_and_optional_measurement_handlers
         env:
           QT_QPA_PLATFORM: offscreen
       - run: uv run --no-sync pytest -q tests/gui/test_macos_workspace.py tests/gui/test_analysis_parity.py tests/integrations/test_macos_updates.py
