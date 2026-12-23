@@ -213,6 +213,14 @@ Density normalization includes finite observations outside explicit bins, so a t
 4. Change the palette under **Appearance** or switch to **Axes** or **Fit & notes**. Pinch or use **⌘+ / ⌘− / ⌘0** to change preview magnification. Hover to read primary coordinates on an individual graph. Drag a rectangle to change axis limits or drag a legend or annotation to reposition it. White paper, checkerboard and system backgrounds affect the preview only.
 5. **⌘⇧C** copies PDF and **⌥⌘⇧C** copies 600 dpi PNG. Choose **Arrange panels…** from the save and export menu. Assign individual graphs to a 2×2, 1×3 or 3×1 grid to export one lettered PDF or SVG. Original graphs stay intact.
 
+#### Reuse input settings
+
+Open a standard template or a saved figure and choose **Save Inputs…** before creating the graph. Enter a name to find it under **Figure Templates** or with ⌘K. Replace the same name to update the settings.
+
+Add new measurement files in the same order. A unique heading in the corresponding file restores the assignment even when columns move. Document waves match by path. Choose any unmatched or ambiguous columns manually. Check units, row ranges, added series, legends, palette and normalization. The preset excludes measurements and file paths. Supply CIFs, wavelength and masses again.
+
+**Style Kit** also preserves line patterns, marker shape, fill and outline, graph dimensions, margins and plot background. Settings absent from older kits retain their values on the target graph.
+
 Click a table cell and Shift-click to select a range on the current page. Inspect column statistics and copy TSV. **Mask** replaces selected floating-point cells in one column with NaN and supports undo. Double-click to edit a cell. For more than 64 columns use the column controls in the inspector.
 
 

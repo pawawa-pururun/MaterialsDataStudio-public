@@ -898,7 +898,13 @@ class Workspace:
             self.graph_fit_summary = None
             self.table_name = ""
             return
-        if action == "graph_template_save":
+        if action == "graph_template_save_inputs":
+            from materials_data_studio.macos_standard_figures import input_recipe
+
+            if name in saved and not request.get("overwrite"):
+                raise ValueError("This template already exists.")
+            saved[name] = input_recipe(doc, request, self.template_files, saved)
+        elif action == "graph_template_save":
             if not self.selection:
                 raise ValueError("Select a graph first.")
             if name in saved and not request.get("overwrite"):
@@ -934,13 +940,11 @@ class Workspace:
 
     @staticmethod
     def graph_template_list() -> list[dict]:
-        from materials_data_studio.tools.graph_figure_templates import PRESETS, figure_slots
+        from materials_data_studio.macos_standard_figures import saved_templates
+        from materials_data_studio.tools.graph_figure_templates import PRESETS
 
         try:
-            saved = json.loads(str(create_settings().value(PRESETS, "{}")))
-            return [{"id": name, "inputs": [{"id": slot.key, "name": slot.label}
-                                             for slot in figure_slots(recipe["figure"])]}
-                    for name, recipe in sorted(saved.items()) if "figure" in recipe]
+            return saved_templates(json.loads(str(create_settings().value(PRESETS, "{}"))))
         except (KeyError, TypeError, ValueError, AttributeError):
             return []
 
@@ -1827,7 +1831,7 @@ class Workspace:
             self.stop.check()
             self.template_files = columns
             return {**self.snapshot(include_preview=False),
-                    "fileColumns": [dict(id=key, name=column.display, detail=column.unit) for key, column in columns.items()]}
+                    "fileColumns": [dict(id=key, name=column.display, detail=column.unit, heading=column.title) for key, column in columns.items()]}
         elif action in {"recolor", "graph_zoom", "move_annotation"} and self.kind == "graph":
             assert self.editor is not None
             figures.graph_edit(self.editor, self.selection, request, custom_palettes=self.custom_palettes())
@@ -1896,8 +1900,10 @@ class Workspace:
             self.table_start = max(0, request["start"])
         elif action == "cell" and self.table_name:
             self.edit_cell(request)
-        elif action in {"graph_template_standard", "graph_template_save", "graph_template_delete", "graph_template_apply"} and self.kind == "graph":
+        elif action in {"graph_template_standard", "graph_template_save_inputs", "graph_template_save", "graph_template_delete", "graph_template_apply"} and self.kind == "graph":
             self.graph_template(request)
+            if action == "graph_template_save_inputs":
+                return self.snapshot(include_preview=False)
         elif action == "graph_command" and self.kind == "graph":
             self.graph_command(request["source"])
         elif action == "graph_format" and self.kind == "graph":

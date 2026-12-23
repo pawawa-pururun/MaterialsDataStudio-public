@@ -210,3 +210,16 @@ def test_transport_rejects_excessive_field_offsets():
         build(doc, {"name": "mr", "bindings": {"field": "h", "resistance": "r"}})
     with pytest.raises(ValueError, match="row by row"):
         build(doc, {"name": "hall", "bindings": {"field": "h", "raw": "r", "opposite": "hn", "other": "r"}})
+
+
+def test_native_input_preset_keeps_wave_paths_and_extra_series():
+    from materials_data_studio.macos_standard_figures import input_recipe, saved_templates
+
+    doc = empty_document()
+    doc.current = put_waves(doc, [make_wave("Signal", [3, 4, 5])])
+    request = {"kind": "raman", "added": 2, "bindings": {"intensity4": "root:Signal"}}
+    recipe = input_recipe(doc, request, {}, {})
+    preset = saved_templates({"Four spectra": recipe})[0]["preset"]
+    assert preset["added"] == 2
+    assert preset["fields"]["intensity4"]["heading"] == "root:Signal"
+    assert preset["fields"]["intensity4"]["file"] == -1

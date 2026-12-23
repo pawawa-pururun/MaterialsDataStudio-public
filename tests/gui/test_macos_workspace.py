@@ -663,6 +663,12 @@ def test_native_custom_figure_template(tmp_path, monkeypatch):
     path = tmp_path / "imported.csv"
     path.write_text("x,y\n1,5\n2,6\n3,7\n", encoding="utf8")
     inputs = workspace.dispatch({"command": "template_files", "paths": [str(path)]})["fileColumns"]
+    recorded = workspace.dispatch(dict(request, command="graph_template_save_inputs", source="Comparison",
+                                       overwrite=True, bindings={"root:old": inputs[1]["id"]},
+                                       rows={"root:old": "2:3"}, units={"root:old": "K"}))
+    assert recorded["previewUnchanged"]
+    field = recorded["graphTemplates"][0]["preset"]["fields"]["root:old"]
+    assert field == {"file": 0, "heading": "y", "unit": "K", "rows": "2:3", "legend": ""}
     applied = workspace.dispatch(dict(request, command="graph_template_apply", bindings={"root:old": inputs[1]["id"]},
                                       rows={"root:old": "2:3"}, units={"root:old": "K"}))
     trace = doc.graph(applied["selected"]).traces[0]
@@ -1077,3 +1083,31 @@ def test_finder_xrd_open_keeps_graph_and_appends_measurements(tmp_path, monkeypa
     preview = workspace.dispatch({"command": "open", "path": str(columns)})
     assert preview["importPreview"]["path"] == str(columns)
     assert len(workspace.dispatch({"command": "cancel_import"})["items"]) == 3
+
+
+def test_mac_saved_inputs_survive_new_workspace_without_measurement_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "graph"})
+    source = tmp_path / "first-measurement.csv"
+    source.write_text("angle,signal\n10,1234567\n20,12\n30,10\n", encoding="utf8")
+    columns = workspace.dispatch({"command": "template_files", "paths": [str(source)]})["fileColumns"]
+    request = dict(command="graph_template_save_inputs", kind="xrd_stack", name="Stack",
+                   palette="high_contrast_slide", normalize=True, rows={"scan_1": "2:3"},
+                   units={"angle": "degree"}, legends={"scan_1": "Series A"},
+                   bindings={"angle": columns[0]["id"], "scan_1": columns[1]["id"]},
+                   referenceCount=2, mass="987.65", wavelength="1.23456", cif="ignored.cif")
+    workspace.dispatch(request)
+    with pytest.raises(ValueError, match="already exists"):
+        workspace.dispatch(request)
+    source.unlink()
+    reopened = Workspace()
+    template = reopened.dispatch({"command": "graph"})["graphTemplates"][0]
+    assert template["kind"] == "xrd_stack" and template["id"] == "Stack"
+    preset = template["preset"]
+    assert preset["referenceCount"] == 2
+    assert preset["normalize"] and preset["palette"] == "high_contrast_slide"
+    assert preset["fields"]["angle"]["unit"] == "degree"
+    assert preset["fields"]["scan_1"] == dict(file=0, heading="signal", unit="", rows="2:3", legend="Series A")
+    assert not any(value in json.dumps(template) for value in (source.name, "1234567", "987.65", "1.23456", "ignored.cif"))
+    assert not reopened.dispatch({"command": "graph_template_delete", "name": "Stack"})["graphTemplates"]

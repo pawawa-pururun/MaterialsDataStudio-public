@@ -137,6 +137,64 @@ def _color_hex(rgb: tuple[int, ...] | None) -> str | None:
     return "#" + "".join(f"{max(0, min(255, round(channel / 257))):02x}" for channel in rgb[:3])
 
 
+# These optional records extend mdsstyle/1 without changing the legacy font,
+# legend and trace fields. Never copy wave paths, data ranges or annotations.
+_CANVAS = ("width_points", "height_points", "width_aspect", "height_aspect",
+           "margins", "plot_background", "dash_patterns", "marker_size", "relative_font_size", "font_multiplier")
+_STROKE = ("marker", "line_style", "line_cap", "line_join", "marker_fill_igor", "marker_stroke_igor",
+           "marker_thickness", "opaque", "use_marker_stroke")
+
+
+def _style_fields(record: Any, keys: tuple[str, ...]) -> dict[str, Any]:
+    """Validate imported fields and restore nested tuples after JSON decoding."""
+    if not isinstance(record, dict):
+        raise ValueError("Invalid Style Kit settings.")
+
+    def number(value: Any) -> bool:
+        return type(value) in (float, int) and math.isfinite(value)
+
+    result: dict[str, Any] = {}
+    for key in keys:
+        if key not in record:
+            continue
+        value = record[key]
+        if key in ("margins", "dash_patterns"):
+            pairs = []
+            if not isinstance(value, (tuple, list)):
+                raise ValueError(f"Invalid {key}")
+            for pair in value:
+                if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                    raise ValueError(f"Invalid {key}")
+                name, item = pair
+                if key == "margins":
+                    if not isinstance(name, str) or not number(item):
+                        raise ValueError("Invalid margin")
+                else:
+                    if (type(name) is not int or not isinstance(item, (list, tuple))
+                            or not all(number(n) and n >= 0 for n in item)):
+                        raise ValueError("Invalid dash pattern")
+                    item = tuple(item)
+                pairs.append((name, item))
+            result[key] = tuple(pairs)
+            continue
+        if key in ("plot_background", "marker_fill_igor", "marker_stroke_igor"):
+            if value is not None:
+                if (not isinstance(value, (tuple, list)) or len(value) not in (3, 4)
+                        or not all(type(n) is int and 0 <= n <= 65535 for n in value)):
+                    raise ValueError(f"Invalid {key}")
+                value = tuple(value)
+        elif key in ("opaque", "use_marker_stroke"):
+            if not isinstance(value, bool):
+                raise ValueError(f"Invalid {key}")
+        elif key in ("line_style", "line_cap", "line_join", "marker"):
+            if type(value) is not int and not (key == "marker" and value is None):
+                raise ValueError(f"Invalid {key}")
+        elif not number(value) and (value is not None or key == "font_multiplier"):
+            raise ValueError(f"Invalid {key}")
+        result[key] = value
+    return result
+
+
 def extract_style(graph: PxpGraph) -> dict[str, Any]:
     """Extract reusable visual style settings from a graph for Copy Style / .mdsstyle."""
     axis_style = graph.style.axis_defaults
@@ -145,6 +203,7 @@ def extract_style(graph: PxpGraph) -> dict[str, Any]:
     legend_style = legend_ann.style if legend_ann is not None else graph.legend_style
     return {
         "schema": STYLE_SCHEMA,
+        "canvas": {key: getattr(graph.style, key) for key in _CANVAS},
         "fontFamily": graph.style.font_family or primary_axis.font_family,
         "fontSize": graph.style.font_size or primary_axis.font_size,
         "axis": {
@@ -163,6 +222,7 @@ def extract_style(graph: PxpGraph) -> dict[str, Any]:
         },
         "traces": [
             {
+                "stroke": {key: getattr(trace, key) for key in _STROKE},
                 "color": _color_hex(trace.color_igor),
                 "lineWidth": trace.line_width,
                 "markerSize": trace.marker_size,
@@ -213,6 +273,7 @@ def apply_style(editor: GraphController, name: str, style_data: dict[str, Any], 
         graph_style_updates["font_family"] = font_family
     if font_size is not None:
         graph_style_updates["font_size"] = font_size
+    graph_style_updates.update(_style_fields(style_data.get("canvas", {}), _CANVAS))
     new_graph_style = replace(graph.style, **graph_style_updates)
 
     new_axes = tuple(
@@ -253,6 +314,7 @@ def apply_style(editor: GraphController, name: str, style_data: dict[str, Any], 
             new_traces.append(trace)
             continue
         updates: dict[str, Any] = {}
+        updates.update(_style_fields(spec.get("stroke", {}), _STROKE))
         color = spec.get("color")
         if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
             updates["color_igor"] = igor_color(color)

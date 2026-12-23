@@ -209,3 +209,79 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
         ),
         cancelled or Event(),
     )
+
+
+def input_recipe(document: EditableGraphDocument, request: dict[str, Any],
+                 files: dict[str, InputColumn], saved: dict) -> dict:
+    """Use the desktop field format. Never persist measurement paths or arrays."""
+    kind = request.get("kind")
+    recipe: dict[str, Any]
+    if kind is None:
+        figure = saved.get(request["source"], {}).get("figure")
+        if figure is None:
+            raise ValueError("Template no longer available.")
+        recipe = {"figure": figure}
+    else:
+        if kind not in TEMPLATE_NAMES:
+            raise ValueError("Unknown standard template.")
+        added = int(request.get("added", 0))
+        if not 0 <= added <= len(extra_slots(kind)):
+            raise ValueError("Invalid series count.")
+        references = int(request.get("referenceCount", 0))
+        if not 0 <= references <= (6 if kind == "xrd_rietveld" else 5) or (references and kind not in _CIF_KINDS):
+            raise ValueError("Invalid reference count.")
+        recipe = dict(kind=kind, palette=request.get("palette", "journal_classic"),
+                      normalize=bool(request.get("normalize")), added=added,
+                      mapScans=kind == "xrd_map" and bool(request.get("mapScans")),
+                      count=1, phases=[True] * references or ([False] if kind in {"xrd_parent", "xrd_rietveld"} else []))
+    fields: dict[str, Any] = {}
+    source = document.render_source()
+    for key, path in request["bindings"].items():
+        if not path:
+            fields[key] = None
+            continue
+        column = files.get(path)
+        if column is not None:
+            index, heading = int(path.split(":")[1]), column.title
+        else:
+            wave = source.wave(path)
+            if wave is None:
+                raise ValueError(f"Select a wave for {key}.")
+            index, heading = -1, wave.igor_path
+            column = InputColumn(wave.name, wave.data_units or "", wave)
+        bind_column(request, key, column, "")
+        fields[key] = [index, heading, request.get("units", {}).get(key, "").strip(),
+                       request.get("rows", {}).get(key, "").strip(), request.get("legends", {}).get(key, "").strip()]
+    if kind is not None:
+        recipe["count"] = max(1, sum(bool(v) for k, v in fields.items() if k.startswith("scan_")))
+    return {**recipe, "fields": fields}
+
+
+def saved_templates(saved: dict) -> list[dict]:
+    from materials_data_studio.tools.graph_figure_templates import figure_slots
+
+    if not saved:
+        return []
+    standard = {item["id"]: item for item in catalogue()}
+    items = []
+    for name, recipe in sorted(saved.items()):
+        try:
+            if "figure" in recipe:
+                item = {"inputs": [dict(id=s.key, name=s.label, detail=s.unit)
+                                   for s in figure_slots(recipe["figure"])]}
+            else:
+                kind = recipe["kind"]
+                item = dict(standard[kind], kind=kind)
+            fields = {}
+            for key, value in recipe.get("fields", {}).items():
+                index, heading, unit, rows, label = value or (-1, "", "", "", "")
+                fields[key] = dict(file=int(index), heading=str(heading), unit=str(unit),
+                                   rows=str(rows), legend=str(label))
+            preset = dict(fields=fields, referenceCount=sum(bool(v) for v in recipe.get("phases", [])),
+                          added=max(0, min(28, int(recipe.get("added", 0)))),
+                          palette=str(recipe.get("palette", "journal_classic")),
+                          normalize=bool(recipe.get("normalize")), mapScans=bool(recipe.get("mapScans")))
+            items.append(dict(item, id=name, preset=preset))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return items

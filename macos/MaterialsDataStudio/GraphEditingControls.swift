@@ -250,12 +250,21 @@ struct FigureInputEditor: View {
     @State private var legends: [String: String] = [:]
     @State private var added = 0
     @State private var mapScans = false
+    @State private var referenceCount = 0
+    @State private var savingInputs = false
+    @State private var presetName = ""
+    @State private var editedSlots: Set<String> = []
+    private var kind: String { template.kind ?? template.id }
+    private var trimmedName: String { presetName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var waves: [WorkspaceItem] { columns.reversed() + (model.workspace.waves ?? []).reversed() }
     private var extra: [WorkspaceItem] { template.extra ?? [] }
     private var missing: String? {
         if template.mass == true {
             if !positive(mass) { return String(localized: "Sample mass (mg)") }
             if !positive(molar) { return String(localized: "Molar mass (g/mol)") }
+        }
+        if cifs.count < referenceCount {
+            return String(localized: "Reference CIF")
         }
         if !cifs.isEmpty && !positive(wavelength.trimmingCharacters(in: CharacterSet(charactersIn: " ÅA"))) {
             return String(localized: "Wavelength (Å)")
@@ -299,9 +308,10 @@ struct FigureInputEditor: View {
                 if panel.runModal() == .OK { addFiles(panel.urls) }
             }
             ForEach(files, id: \.self) { Text($0.lastPathComponent).font(.caption) }
-            if template.title != nil && template.id == "xrd_map" {
-                Toggle("One condition per scan", isOn: $mapScans)
-                    .onChange(of: mapScans) { _, _ in added = 0 }
+            if template.title != nil && kind == "xrd_map" {
+                Toggle("One condition per scan", isOn: Binding(
+                    get: { mapScans }, set: { mapScans = $0; added = 0 }
+                ))
             }
         }
     }
@@ -319,29 +329,39 @@ struct FigureInputEditor: View {
         let unit = input.detail ?? ""
         let suffix = input.required == false ? " " + NSLocalizedString("(optional)", comment: "") : ""
         let label = NSLocalizedString(input.name, comment: "") + (unit.isEmpty ? "" : " (\(unit))") + suffix
-        WaveChooser(label: label, waves: waves, choice: field($assignments, id))
+        WaveChooser(label: label, waves: waves, choice: Binding(
+            get: { assignments[id] ?? "" },
+            set: { editedSlots.insert(id); assignments[id] = $0 }
+        ))
+        if assignments[id, default: ""].isEmpty, let saved = template.preset?.fields[id], !saved.heading.isEmpty {
+            Text("Match manually: \(saved.heading)").font(.caption).foregroundStyle(.secondary)
+        }
         if assignments[id]?.isEmpty == false {
             DisclosureGroup("Input options") {
                 TextField("Rows", text: field($rows, id), prompt: Text("1:50"))
                 TextField("Unit", text: field($units, id), prompt: Text(unit.isEmpty ? "1" : unit))
-                if template.title != nil && id.hasPrefix("scan_") && template.id != "xrd_map" {
+                if template.title != nil && id.hasPrefix("scan_") && kind != "xrd_map" {
                     TextField("Legend", text: field($legends, id), prompt: Text("Series A"))
                 }
             }
         }
     }
-    private var maxCifs: Int { template.id == "xrd_rietveld" ? 6 : 5 }
+    private var maxCifs: Int { kind == "xrd_rietveld" ? 6 : 5 }
     private var supportsCifs: Bool {
-        template.title != nil && ["xrd_stack", "xrd_parent", "xrd_rietveld"].contains(template.id)
+        template.title != nil && ["xrd_stack", "xrd_parent", "xrd_rietveld"].contains(kind)
     }
     private var inputs: [WorkspaceItem] {
         if mapScans { return Array(template.inputs.prefix(2)) + Array(extra.prefix(3 + added * 2)) }
         let base = template.inputs.filter { cifs.isEmpty || !$0.id.hasPrefix("phase_") }
-        return template.id == "xrd_map" ? base : base + Array(extra.prefix(added))
+        return kind == "xrd_map" ? base : base + Array(extra.prefix(added))
     }
 
     @ViewBuilder private var reference: some View {
         if supportsCifs {
+            if cifs.count < referenceCount {
+                Text("Reference CIFs: \(cifs.count) / \(referenceCount)").foregroundStyle(.secondary)
+                Button("Use current reference count") { referenceCount = cifs.count }
+            }
             ForEach(Array(cifs.enumerated()), id: \.offset) { index, file in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -384,7 +404,7 @@ struct FigureInputEditor: View {
                         }
                     }
                 }
-                if !cifs.isEmpty && ["xrd_parent", "xrd_rietveld"].contains(template.id) {
+                if !cifs.isEmpty && ["xrd_parent", "xrd_rietveld"].contains(kind) {
                     Button("Use peak columns") {
                         cifs.removeAll()
                         cifLabels.removeAll()
@@ -392,9 +412,9 @@ struct FigureInputEditor: View {
                 }
             }
         }
-        if template.title != nil && ["xrd_stack", "xrd_parent"].contains(template.id) {
+        if template.title != nil && ["xrd_stack", "xrd_parent"].contains(kind) {
             Toggle("Normalize each scan to 100", isOn: $normalize)
-        } else if template.title != nil && template.id == "xrd_map" {
+        } else if template.title != nil && kind == "xrd_map" {
             Toggle("Normalize to global maximum", isOn: $normalize)
         }
     }
@@ -404,7 +424,7 @@ struct FigureInputEditor: View {
             Form {
                 fileControls
                 Section {
-                    if template.title != nil && template.id != "xrd_map" {
+                    if template.title != nil && kind != "xrd_map" {
                         Picker("Color palette", selection: $palette) {
                             ForEach(model.workspace.figurePalettes ?? []) { item in
                                 Text(verbatim: item.name).tag(item.id)
@@ -417,7 +437,7 @@ struct FigureInputEditor: View {
                     }
                     reference
                     ForEach(inputs) { inputRow($0) }
-                    if mapScans || (!extra.isEmpty && template.id != "xrd_map") {
+                    if mapScans || (!extra.isEmpty && kind != "xrd_map") {
                         HStack {
                             Button("Add series") { added += 1 }
                                 .disabled((mapScans ? 3 + added * 2 : added) >= extra.count)
@@ -425,7 +445,7 @@ struct FigureInputEditor: View {
                         }
                     }
                 } header: {
-                    Text(template.title.map { NSLocalizedString($0, comment: "") } ?? template.id)
+                    Text(template.preset == nil ? NSLocalizedString(template.title ?? kind, comment: "") : template.id)
                 } footer: {
                     Text("Assign each shared wave once.")
                 }
@@ -442,6 +462,7 @@ struct FigureInputEditor: View {
                     Text("Next required input: \(missing)").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                saveInputsButton
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.busy)
                 Button("Create Graph") {
                     let command = template.title == nil ? "graph_template_apply" : "graph_template_standard"
@@ -449,7 +470,7 @@ struct FigureInputEditor: View {
                         let label = (cifLabels[url] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                         return label.isEmpty ? ["path": url.path] : ["path": url.path, "label": label]
                     }
-                    let values: [String: Any] = ["name": template.id, "bindings": assignments.filter { pair in inputs.contains { $0.id == pair.key } },
+                    let values: [String: Any] = ["name": kind, "bindings": activeBindings,
                                                  "units": units, "rows": rows, "legends": legends, "mapScans": mapScans, "mass": mass, "palette": palette,
                                                  "molar": molar, "cif": cifs.first?.path ?? "", "cifs": cifEntries,
                                                  "wavelength": wavelength, "normalize": normalize]
@@ -466,19 +487,76 @@ struct FigureInputEditor: View {
                 .disabled(model.busy || missing != nil)
             }.padding(16)
         }
-        .frame(width: 620, height: 510)
+        .frame(width: 660, height: 540)
         .interactiveDismissDisabled(model.busy)
         .onDisappear { if !files.isEmpty && !model.busy { model.run("template_files", ["paths": [String]()]) } }
-        .onAppear { autoAssignWaves() }
+        .onAppear {
+            if let preset = template.preset {
+                referenceCount = preset.referenceCount
+                added = min(preset.added, extra.count)
+                mapScans = preset.mapScans
+                normalize = preset.normalize
+                palette = preset.palette
+                units = preset.fields.mapValues { $0.unit }
+                rows = preset.fields.mapValues { $0.rows }
+                legends = preset.fields.mapValues { $0.legend }
+            }
+            autoAssignWaves()
+        }
         .alert("Figure Templates", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
         } message: { Text(error ?? "") }
     }
 
+    private var activeBindings: [String: String] {
+        Dictionary(uniqueKeysWithValues: inputs.map { ($0.id, assignments[$0.id] ?? "") })
+    }
+
+    private var saveInputsButton: some View {
+        Button("Save Inputs…") {
+            presetName = template.preset == nil ? "" : template.id
+            savingInputs = true
+        }
+        .disabled(model.busy)
+        .alert("Save Inputs…", isPresented: $savingInputs) {
+            TextField("Template Name", text: $presetName)
+            Button("Cancel", role: .cancel) {}
+            if model.workspace.graphTemplates?.contains(where: { $0.id == trimmedName }) == true {
+                Button("Replace Template", role: .destructive) { saveInputs(overwrite: true) }
+            } else {
+                Button("Save") { saveInputs(overwrite: false) }.disabled(trimmedName.isEmpty)
+            }
+        } message: {
+            Text("Reuse columns, units, rows and display settings. Supply files, masses and wavelength again.")
+        }
+    }
+
+    private func saveInputs(overwrite: Bool) {
+        var values: [String: Any] = [
+            "name": trimmedName, "source": template.id, "overwrite": overwrite,
+            "bindings": activeBindings, "units": units, "rows": rows, "legends": legends,
+            "referenceCount": max(referenceCount, cifs.count), "added": added, "palette": palette, "mapScans": mapScans, "normalize": normalize
+        ]
+        if template.title != nil { values["kind"] = kind }
+        model.run("graph_template_save_inputs", values) { ok in
+            if ok { model.showToast(String(localized: "Input settings saved")) }
+            else { error = model.error; model.error = nil }
+        }
+    }
+
     private func autoAssignWaves() {
+        let candidatesForRestore = waves
         var used = Set(assignments.values.filter { !$0.isEmpty })
         for input in inputs {
             if let existing = assignments[input.id], !existing.isEmpty { continue }
+            if editedSlots.contains(input.id) { continue }
+            if let saved = template.preset?.fields[input.id] {
+                if let match = saved.match(in: candidatesForRestore) {
+                    assignments[input.id] = match
+                    used.insert(match)
+                }
+                continue
+            }
             if let exact = waves.first(where: { $0.id == input.id }) {
                 assignments[input.id] = exact.id
                 used.insert(exact.id)
