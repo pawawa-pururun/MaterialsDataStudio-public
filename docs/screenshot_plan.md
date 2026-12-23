@@ -565,3 +565,7 @@
 - `92_measurement_branch_editor.png`: raw measurement table, selection interval,
   branch names/bounds and optional adjacent-pair averaging preview. Uses only
   `docs/demo_data/ppms_heat_capacity_demo.dat`; no research data or user settings.
+
+## v0.18.4
+
+112_graph_templates.png — Graph Editor, Create Graph from Template. Empty document, no external files. / 空の文書で標準テンプレートの入力欄を表示。外部データは使用しない。

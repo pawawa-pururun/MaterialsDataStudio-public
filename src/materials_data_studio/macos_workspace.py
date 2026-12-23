@@ -338,6 +338,23 @@ class Workspace:
                 self.start_analysis(path)
             case ".mdsg" | ".h5xp" | ".pxp":
                 self.start_graph(path)
+            case ".xy" | ".ras" | ".rasx":
+                # Finder opens are additive. Keep any in-progress graph and analysis session.
+                previous_kind, previous_view = self.kind, self.analysis_view
+                previous = self.analysis
+                module = previous.state.active_module if previous is not None else None
+                try:
+                    if previous is None:
+                        self.start_analysis()
+                    self.kind = "analysis"
+                    self.analysis_action("module", {"value": ModuleType.XRD.value})
+                    self.import_data(path)
+                except Exception:
+                    self.kind, self.analysis_view, self.analysis = previous_kind, previous_view, previous
+                    if previous is not None and module is not None:
+                        previous.state.active_module = module
+                    raise
+                return
             case _:
                 raise ValueError("Choose an MDS session, graph document, or Igor experiment.")
         remember_document(path)

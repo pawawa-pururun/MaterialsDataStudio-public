@@ -96,7 +96,7 @@ def main():
         recovery_path.parent.mkdir(parents=True, exist_ok=True)
         save_session(window.state, recovery_path)
         from types import SimpleNamespace
-        with patch("materials_data_studio.ui.recovery_center.find_recovery_candidates", return_value=[SimpleNamespace(path=recovery_path)]), patch("materials_data_studio.ui.recovery_center.graph_candidates", return_value=[]):
+        with patch("materials_data_studio.ui.recovery_center.find_recovery_candidates", return_value=[SimpleNamespace(path=recovery_path)]), patch("materials_data_studio.ui.recovery_center.find_graph_recovery_paths", return_value=[]):
             recovery = RecoveryCenter(window)
         grab(recovery, "69_recovery_center.png")
         recovery.hide()

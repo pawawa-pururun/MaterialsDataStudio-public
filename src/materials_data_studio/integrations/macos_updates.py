@@ -26,6 +26,7 @@ from packaging.version import Version
 from materials_data_studio.integrations.macos_release import (
     BUNDLE_NAME,
     EXECUTABLE,
+    OFFICIAL_REPOSITORY,
     VERSION_PATTERN,
     bundle_info,
     bundle_update_repository,
@@ -137,6 +138,12 @@ def release_plans(release: dict[str, Any], repository: str):
             continue
 
 
+def is_official_upgrade(plan: dict[str, Any]) -> bool:
+    version = Version(plan["version"])
+    return (plan["release_tag"] == "v" + plan["version"] and not version.is_prerelease
+            and version > Version(__version__))
+
+
 def check(repository: str | None = None) -> dict[str, Any]:
     if repository is not None:
         update_repository(repository)
@@ -146,6 +153,14 @@ def check(repository: str | None = None) -> dict[str, Any]:
         return {"supported": False, "plans": []}
     repository = repository if repository is not None else bundle_update_repository(bundle)
     endpoint = f"https://api.github.com/repos/{repository}/releases"
+    if repository == OFFICIAL_REPOSITORY:
+        release = get_release_json(f"{endpoint}/latest")
+        if not isinstance(release, dict):
+            raise ValueError("Invalid macOS release")
+        candidates = [plan for plan in release_plans(release, repository)
+                      if is_official_upgrade(plan)]
+        return {"supported": True, "plans": candidates, "repository": repository,
+                "installedRepository": bundle_update_repository(bundle)}
     plans: dict[str, dict[str, Any]] = {}
     # Read all pages so addressable releases are selectable and stable is picked by version.
     for page in range(1, 21):
@@ -188,6 +203,8 @@ def download(plan: dict[str, Any], progress) -> dict[str, Any]:
     folder = download_folder(plan["folder"])
     selected = validate_plan(plan)
     repository = selected["repository"]
+    if repository == OFFICIAL_REPOSITORY and not is_official_upgrade(selected):
+        raise ValueError("Expected a newer stable macOS release")
     if selected["version"] == __version__ and repository == bundle_update_repository(bundle):
         raise ValueError("Requested macOS release is already installed")
     endpoint = f"https://api.github.com/repos/{repository}/releases/tags"
@@ -346,6 +363,8 @@ def apply_main(args: list[str]) -> int:
         if not exited:
             raise TimeoutError("Application did not exit")
         plan = downloaded_plan(folder)
+        if plan["repository"] == OFFICIAL_REPOSITORY and not is_official_upgrade(plan):
+            raise ValueError("Expected a newer stable macOS release")
         if plan["version"] == __version__ and plan["repository"] == bundle_update_repository(bundle):
             raise ValueError("Requested macOS release is already installed")
         if other_instances_running():

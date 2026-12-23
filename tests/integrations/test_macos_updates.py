@@ -27,7 +27,7 @@ def image_asset(version, payload=b"test dmg"):
 
 
 def test_catalog_offers_development_and_retained_stable_versions(monkeypatch):
-    monkeypatch.setattr(macos_updates, "bundle_update_repository", lambda _: macos_release.OFFICIAL_REPOSITORY)
+    monkeypatch.setattr(macos_updates, "bundle_update_repository", lambda _: macos_release.FORK_REPOSITORY)
     monkeypatch.setattr(macos_updates, "installed_bundle", lambda: Path("/Applications/Test.app"))
     monkeypatch.setattr(macos_updates, "get_release_json", lambda _url: [
         published("0.20.0", image_asset("0.20.0"), image_asset("0.19.0")),
@@ -39,7 +39,7 @@ def test_catalog_offers_development_and_retained_stable_versions(monkeypatch):
         published("0.25.0-dev.1", image_asset("0.25.0-dev.1")),
         published("0.26.0", {**image_asset("0.26.0"), "digest": None}),
     ])
-    result = macos_updates.check(macos_release.OFFICIAL_REPOSITORY)
+    result = macos_updates.check(macos_release.FORK_REPOSITORY)
     assert result["supported"]
     assert [p["version"] for p in result["plans"]] == ["0.21.0-dev.10", "0.21.0-dev.2", "0.20.0", "0.19.0"]
     assert result["plans"][-1]["release_tag"] == "v0.20.0"
@@ -153,7 +153,8 @@ def test_update_catalog_uses_bundle_repository_and_explicit_override(monkeypatch
         endpoints.append(url)
         if url.startswith(f"https://api.github.com/repos/{macos_release.FORK_REPOSITORY}/"):
             return [published("0.20.1-dev.1", image_asset("0.20.1-dev.1"), prerelease=True)]
-        return [published("0.20.1", image_asset("0.20.1"))]
+        assert url.endswith("/releases/latest")
+        return published("0.20.1", image_asset("0.20.1"), image_asset("0.20.0"))
 
     monkeypatch.setattr(macos_updates, "get_release_json", releases)
     fork = macos_updates.check()["plans"]
@@ -335,3 +336,12 @@ def test_native_version_picker_keeps_manual_images_out_of_installer(monkeypatch,
             service.act("install", confirmed=True)
     finally:
         service.close()
+
+@pytest.mark.parametrize("version", ["0.20.0", "0.19.0", "0.21.0-dev.1"])
+def test_official_mac_update_requires_newer_stable(monkeypatch, version):
+    monkeypatch.setattr(macos_updates, "__version__", "0.20.0")
+    monkeypatch.setattr(macos_updates, "installed_bundle", lambda: Path("/Applications/Test.app"))
+    monkeypatch.setattr(macos_updates, "bundle_update_repository", lambda _: macos_release.OFFICIAL_REPOSITORY)
+    release = published(version, image_asset(version), prerelease="-dev." in version)
+    monkeypatch.setattr(macos_updates, "get_release_json", lambda _: release)
+    assert macos_updates.check()["plans"] == []

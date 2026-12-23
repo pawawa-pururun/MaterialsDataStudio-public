@@ -14,6 +14,40 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE_EXECUTABLE = "MDSWorkspace"
 
 
+def register_documents(info: dict, resources: Path) -> None:
+    """Advertise shared XRD formats as alternate viewers, leaving defaults to Finder."""
+    from PIL import Image
+
+    documents = []
+    exported = []
+    imported = []
+    for extension, name, identifier, parent in (
+        ("mdss", "MDS Session", "org.kageyamalab.mds-session", "public.data"),
+        ("mdsg", "MDS Graph", "org.kageyamalab.mds-graph", "public.data"),
+        ("xy", "XY Data", "org.kageyamalab.xy-data", "public.plain-text"),
+        ("ras", "Rigaku RAS Diffraction Data", "org.kageyamalab.rigaku-ras", "public.plain-text"),
+        ("rasx", "Rigaku RASX Diffraction Data", "org.kageyamalab.rigaku-rasx", "public.zip-archive"),
+    ):
+        native = extension in ("mdss", "mdsg")
+        icon = f"{extension}.icns"
+        with Image.open(ROOT / "resources" / "icons" / f"{extension}.ico") as image:
+            image.convert("RGBA").save(resources / icon, format="ICNS")
+        documents.append({
+            "CFBundleTypeName": name, "CFBundleTypeRole": "Editor" if native else "Viewer",
+            "LSHandlerRank": "Owner" if native else "Alternate",
+            "LSItemContentTypes": [identifier], "CFBundleTypeIconFile": icon,
+        })
+        (exported if native else imported).append({
+            "UTTypeIdentifier": identifier, "UTTypeDescription": name,
+            "UTTypeConformsTo": [parent], "UTTypeIconFile": icon,
+            "UTTypeTagSpecification": {
+                "public.filename-extension": ["mdss", "mdsession"] if extension == "mdss" else [extension],
+            },
+        })
+    info.update(CFBundleDocumentTypes=documents, UTExportedTypeDeclarations=exported,
+                UTImportedTypeDeclarations=imported)
+
+
 def build_macos_workspace(bundle: Path, *, debug: bool = False, identity: str = "") -> Path:
     if sys.platform != "darwin":
         raise RuntimeError("Building the SwiftUI workspace requires macOS and Xcode 26 or later.")
@@ -40,6 +74,7 @@ def build_macos_workspace(bundle: Path, *, debug: bool = False, identity: str = 
         "CFBundlePackageType": "APPL",
         "NSHighResolutionCapable": True,
     }
+    register_documents(info, contents / "Resources")
     previous_executable = info.get("CFBundleExecutable")
     info["CFBundleExecutable"] = NATIVE_EXECUTABLE
     info["LSMinimumSystemVersion"] = "15.0"

@@ -481,7 +481,7 @@ class PreferencesDialog(QDialog):
                     QMessageBox.warning(self, "File associations", str(exc))
             register.clicked.connect(register_files)
             file_layout.addWidget(register)
-            note = QLabel("Select Materials Data Studio as the default for .mdss and .mdsg in Windows Settings. Each document type has its own icon.")
+            note = QLabel("Select Materials Data Studio as the default for .mdss, .mdsg, .xy, .ras or .rasx in Windows Settings. Each document type has its own icon.")
             note.setWordWrap(True)
             file_layout.addWidget(note)
         elif sys.platform.startswith("linux"):
