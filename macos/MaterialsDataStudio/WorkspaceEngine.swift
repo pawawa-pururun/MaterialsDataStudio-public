@@ -20,6 +20,7 @@ extension KeyedDecodingContainer {
 struct WorkspaceItem: Decodable, Identifiable {
     let id: String
     let name: String
+    var heading: String?
     var required: Bool?
     var visible: Bool?
     var detail: String?
@@ -37,7 +38,29 @@ struct PreflightIssue: Decodable, Identifiable, Hashable {
     let fixable: Bool
 }
 
+struct FigureInputPreset: Decodable {
+    struct Field: Decodable {
+        let file: Int
+        let heading, unit, rows, legend: String
+
+        func match(in candidates: [WorkspaceItem]) -> String? {
+            guard !heading.isEmpty else { return nil }
+            let matches = candidates.filter { wave in
+                if file == -1 { return wave.id == heading }
+                return wave.id.hasPrefix("@file:\(file):") && wave.heading == heading
+            }
+            return matches.count == 1 ? matches.first?.id : nil
+        }
+    }
+    let fields: [String: Field]
+    let added, referenceCount: Int
+    let palette: String
+    let normalize, mapScans: Bool
+}
+
 struct FigureTemplate: Decodable, Identifiable {
+    var preset: FigureInputPreset?
+    var kind: String?
     let id: String
     var title: String?
     var mass: Bool?

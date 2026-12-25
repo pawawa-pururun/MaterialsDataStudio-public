@@ -310,3 +310,30 @@ def test_workspace_layout_axis_sync_annotation_edit_and_trace_edit() -> None:
     assert editor.document.graph("reference_1").annotations[0].raw == "Reference A · sim."
     editor.history.undo()
     assert editor.document.graph("reference_1").annotations[0].raw == "ParentPhase · sim."
+
+
+def test_full_style_kit_roundtrip_and_legacy_compatibility(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    editor = _sample_controller()
+    target = editor.document.graph("Graph0")
+    canvas = replace(target.style, width_points=320, height_points=210, plot_background=(65535, 62000, 60000),
+                     margins=(("left", 32), ("bottom", 24)), dash_patterns=((3, (4.0, 2.0)),))
+    trace = replace(target.traces[0], marker=8, line_style=3, line_join=1, line_cap=2,
+                    marker_fill_igor=(50000, 0, 0), marker_stroke_igor=(0, 30000, 0),
+                    marker_thickness=1.25, opaque=True, use_marker_stroke=True)
+    style = extract_style(replace(target, style=canvas, traces=(trace,)))
+    path = tmp_path / "paper.mdsstyle"
+    save_style_file(path, "Paper", style)
+    _, loaded = load_style_file(path)
+    apply_style(editor, target.name, loaded)
+    result = editor.document.graph(target.name)
+    assert result.style.margins == canvas.margins and result.style.plot_background == canvas.plot_background
+    assert result.style.dash_patterns == canvas.dash_patterns
+    assert (result.style.width_points, result.style.height_points) == (320, 210)
+    assert result.traces[0] == trace
+    assert result.traces[1].marker == trace.marker and result.traces[1].name == target.traces[1].name
+    apply_style(editor, target.name, {"traces": [{"lineWidth": 2.5}]})
+    legacy = editor.document.graph(target.name)
+    assert legacy.traces[0].line_width == 2.5 and legacy.traces[0].line_style == 3
+    assert legacy.style.margins == canvas.margins

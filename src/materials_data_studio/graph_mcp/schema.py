@@ -15,7 +15,7 @@ Positive = Annotated[FiniteFloat, Field(gt=0)]
 Limits = tuple[FiniteFloat, FiniteFloat]
 Color = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
 FilePath = Annotated[str, Field(min_length=1, max_length=4096)]
-ColumnIndex = Annotated[int, Field(ge=0, le=4095, strict=True)]
+ColumnIndex = Annotated[int, Field(ge=0, strict=True)]
 ImageFormat = Literal["png", "svg", "pdf"]
 
 
@@ -170,7 +170,7 @@ class Panel(Request):
     name: Id
     x: Axis
     y: Axis
-    traces: list[Trace] = Field(min_length=1, max_length=32)
+    traces: list[Trace] = Field(min_length=1)
     legend_notes: list[Text] = Field(
         default_factory=list,
         max_length=4,
@@ -195,10 +195,10 @@ class Inset(Request):
 class XYPlot(Request):
     palette: PaletteId = "journal_classic"
     kind: Literal["xy"]
-    panels: list[Panel] = Field(min_length=1, max_length=6)
+    panels: list[Panel] = Field(min_length=1)
     layout: Literal["vertical", "horizontal"] = "vertical"
     share_axis: Literal["x", "y"] | None = None
-    insets: list[Inset] = Field(default_factory=list, max_length=6)
+    insets: list[Inset] = Field(default_factory=list)
 
 
 class Scan(XY):
@@ -228,12 +228,12 @@ class XrdStack(Request):
     palette: PaletteId = "journal_classic"
     kind: Literal["xrd_stack"]
     scans: list[Scan] = Field(
-        min_length=1, max_length=8, description="Conditions in order from bottom to top."
+        min_length=1, description="Conditions in order from bottom to top."
     )
     angle_limits_deg: Limits | None = None
     normalization: Literal["none", "peak100"] = "none"
     offsets: list[FiniteFloat] | None = None
-    references: list[Reference] = Field(default_factory=list, max_length=5)
+    references: list[Reference] = Field(default_factory=list)
 
 
 class XrdRietveld(Request):
@@ -242,7 +242,7 @@ class XrdRietveld(Request):
     observed: XY
     calculated: XY
     residual_scale: Literal["shared", "adaptive"] = "shared"
-    phases: list[Reference] = Field(min_length=1, max_length=6)
+    phases: list[Reference] = Field(min_length=1)
     angle_limits_deg: Limits | None = None
     angle_tolerance_deg: float = Field(default=1e-8, ge=0, le=0.1)
 
@@ -253,7 +253,7 @@ class ConditionScan(XY):
 
 class MapScans(Request):
     kind: Literal["scans"]
-    scans: list[ConditionScan] = Field(min_length=2, max_length=256)
+    scans: list[ConditionScan] = Field(min_length=2)
 
 
 class MapLongTable(Request):
@@ -291,9 +291,9 @@ FigurePlot = Annotated[XYPlot | XrdStack | XrdRietveld | XrdMap, Field(discrimin
 
 
 class FigureRecipe(Request):
-    sources: dict[Id, Source] = Field(min_length=1, max_length=256)
-    columns: dict[Id, Column] = Field(min_length=1, max_length=512)
-    transforms: list[Transform] = Field(default_factory=list, max_length=128)
+    sources: dict[Id, Source] = Field(min_length=1)
+    columns: dict[Id, Column] = Field(min_length=1)
+    transforms: list[Transform] = Field(default_factory=list)
     plot: FigurePlot
     provenance: dict[Id, Text | FiniteFloat] = Field(
         default_factory=dict,

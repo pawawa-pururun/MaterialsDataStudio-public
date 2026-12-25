@@ -1069,3 +1069,9 @@
 "Annotation updated" = "注釈を更新しました";
 "Sync X-axis across layout" = "レイアウト内の X 軸範囲を連動";
 "Edit Annotation" = "注釈を編集";
+"Save Inputs…" = "入力設定を保存…";
+"Input settings saved" = "入力設定を保存しました";
+"Reuse columns, units, rows and display settings. Supply files, masses and wavelength again." = "列の割り当て、単位、行範囲、表示設定を再利用します。ファイル、質量、波長は次回改めて指定してください。";
+"Match manually: %@" = "列を手動で選択（%@）";
+"Reference CIFs: %lld / %lld" = "参照CIF（%lld / %lld）";
+"Use current reference count" = "現在の参照数を使う";

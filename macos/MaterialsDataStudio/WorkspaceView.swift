@@ -110,7 +110,7 @@ struct WorkspaceView: View {
                 })
             }
             for item in (state.standardTemplates ?? []) + (state.graphTemplates ?? []) {
-                commands.append(WorkspaceAction(item.title ?? item.id) { model.template = item })
+                commands.append(WorkspaceAction(item.preset == nil ? (item.title ?? item.id) : item.id) { model.template = item })
             }
             if state.selected?.isEmpty == false {
                 commands.append(WorkspaceAction("Auto-Polish Figure") {

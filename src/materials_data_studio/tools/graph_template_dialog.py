@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -44,6 +45,7 @@ from materials_data_studio.tools.graph_templates import (
     SERIES_STYLES,
     STANDARD,
     TEMPLATE_NAMES,
+    VARIABLE_SERIES,
     Binding,
     InputColumn,
     LoadedTable,
@@ -228,8 +230,10 @@ class GraphTemplateDialog(QDialog):
         options = QHBoxLayout()
         self.scans_label, self.phases_label = QLabel(tr("Scans")), QLabel(tr("Reference phases"))
         self.scan_count, self.phase_count = QSpinBox(), QSpinBox()
-        self.scan_count.setRange(1, 8)
-        self.phase_count.setRange(0, 6)
+        for counter in (self.scan_count, self.phase_count):
+            counter.setMaximum(2**31 - 1)  # QSpinBox uses a signed C++ int.
+            counter.setKeyboardTracking(False)
+        self.scan_count.setMinimum(1)
         self.normalize = QCheckBox()
         self.mass_label = QLabel(tr("Sample mass (mg)"))
         self.molar_label = QLabel(tr("Molar mass (g/mol)"))
@@ -246,7 +250,11 @@ class GraphTemplateDialog(QDialog):
         self.phase_panel = QWidget()
         self.phase_layout = QVBoxLayout(self.phase_panel)
         self.phase_layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.phase_panel)
+        self.phase_scroll = QScrollArea()
+        self.phase_scroll.setWidgetResizable(True)
+        self.phase_scroll.setWidget(self.phase_panel)
+        self.phase_scroll.setMaximumHeight(155)
+        layout.addWidget(self.phase_scroll)
 
         self.binding_table = QTableWidget(0, 5)
         self.binding_table.setHorizontalHeaderLabels([tr(text) for text in (
@@ -636,9 +644,9 @@ class GraphTemplateDialog(QDialog):
         stacked, rietveld = kind in {"xrd_stack", "xrd_parent"}, kind == "xrd_rietveld"
         self.preset.setCurrentIndex(0)
         self.add_cif.setVisible(stacked or rietveld)
-        self.scans_label.setText(tr("Series" if kind in SERIES_STYLES else "Scans"))
+        self.scans_label.setText(tr("Series" if kind in SERIES_STYLES or kind in VARIABLE_SERIES else "Scans"))
         for widget in (self.scans_label, self.scan_count):
-            widget.setVisible(stacked or kind in SERIES_STYLES)
+            widget.setVisible(stacked or kind in SERIES_STYLES or kind in VARIABLE_SERIES)
         for widget in (self.phases_label, self.phase_count):
             widget.setVisible(stacked or rietveld)
         for widget in (self.mass_label, self.mass, self.molar_label, self.molar):
@@ -647,18 +655,22 @@ class GraphTemplateDialog(QDialog):
         self.normalize.setText(tr("Normalize each scan to 100" if stacked else "Normalize to global maximum"))
         self.normalize.setChecked(False)
         self.phase_count.blockSignals(True)
-        self.phase_count.setRange(1 if rietveld or kind == "xrd_parent" else 0, 6 if rietveld else 5)
+        self.phase_count.setMinimum(1 if rietveld or kind == "xrd_parent" else 0)
         self.phase_count.setValue(1 if rietveld or kind == "xrd_parent" else 0)
         self.phase_count.blockSignals(False)
         self.description.setText(tr(DESCRIPTIONS[kind]))
         self.status.clear()
         self.controls.clear()
         self.custom_scan_count = False
+        self.scan_count.blockSignals(True)
+        self.scan_count.setMinimum(2 if kind in VARIABLE_SERIES and kind != "xps" else 1)
+        self.scan_count.setValue(self.scan_count.minimum())
+        self.scan_count.blockSignals(False)
         self.set_scan_defaults()
         self.resize_phases()
 
     def uses_separate_scans(self) -> bool:
-        return 1 < len(self.tables) <= 8 and all(len(item.table.headings) == 2 for item in self.tables)
+        return len(self.tables) > 1 and all(len(item.table.headings) == 2 for item in self.tables)
 
     def set_scan_defaults(self) -> None:
         if self.current_kind() in SERIES_STYLES and not self.custom_scan_count:
@@ -675,7 +687,7 @@ class GraphTemplateDialog(QDialog):
             titles = [_heading_key(column.title) for column in self.columns if column.source is self.tables[0]]
             # Numbered scan headers in the baseline table have an explicit
             # ordering. Other columns can be assigned by increasing Scans.
-            for index in range(1, 9):
+            for index in range(1, len(titles) + 1):
                 if not any(re.search(rf"(?:^|_)(?:counts{index - 1}|scan_?{index})$", title) for title in titles):
                     break
                 count = index
@@ -699,7 +711,7 @@ class GraphTemplateDialog(QDialog):
             row.wavelength.textChanged.connect(self.update_guide)
             self.phase_rows.append(row)
             self.phase_layout.addWidget(row)
-        self.phase_panel.setVisible(bool(count))
+        self.phase_scroll.setVisible(bool(count))
         self.rebuild_bindings()
 
     def suggested_index(self, slot: Slot) -> int:
@@ -734,7 +746,7 @@ class GraphTemplateDialog(QDialog):
             index = int(slot.key.split("_")[1]) - 1
             return ys[index] if index < len(ys) else 0
         if self.current_kind() in {"xrd_stack", "xrd_parent"} and self.uses_separate_scans():
-            scan = re.fullmatch(r"(angle|scan)_([1-8])", slot.key)
+            scan = re.fullmatch(r"(angle|scan)_([1-9][0-9]*)", slot.key)
             if slot.key == "angle" or scan is not None:
                 index = int(scan[2]) - 1 if scan else 0
                 if index < len(self.tables):

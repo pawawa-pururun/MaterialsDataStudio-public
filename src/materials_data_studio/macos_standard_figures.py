@@ -1,7 +1,6 @@
 """Native Graph Editor adapters for the shared scientific plot definitions."""
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -19,6 +18,7 @@ from materials_data_studio.tools.graph_templates import (
     TemplateKind,
     TemplateRequest,
     add_template,
+    bound_series_slots,
     clean_label,
     heading_parts,
     parse_wavelength,
@@ -31,17 +31,18 @@ from materials_data_studio.tools.pxp_model import PxpWave
 _CIF_KINDS = {"xrd_stack", "xrd_parent", "xrd_rietveld"}
 
 
-def inputs(kind: TemplateKind) -> list[Slot]:
-    slots = template_slots(kind, 8 if kind in {"xrd_stack", "xrd_parent"} or kind in SERIES_STYLES else 1,
-                           (1,) if kind in {"xrd_parent", "xrd_rietveld"} else ())
-    return [replace(s, required=False) if s.key.startswith("scan_") and s.key != "scan_1" else s for s in slots]
+def inputs(kind: TemplateKind, count: int = 1) -> list[Slot]:
+    return list(template_slots(kind, count, (1,) if kind in {"xrd_parent", "xrd_rietveld"} else ()))
 
 
 def extra_slots(kind: TemplateKind) -> tuple[Slot, ...]:
+    """Send a single repeatable group to SwiftUI, not a preallocated list."""
     if kind == "xrd_map":
-        return template_slots("xrd_stack", 8)[1:]
+        return template_slots("xrd_stack", 2)[1:]
+    if kind in {"xrd_parent", "xrd_stack"} or kind in SERIES_STYLES:
+        return template_slots(kind, 2)[2:]
     if kind in VARIABLE_SERIES:
-        return series_slots(kind, 28)[len(inputs(kind)):]
+        return series_slots(kind, 2 if kind == "xps" else 3)[len(inputs(kind)):]
     return ()
 
 
@@ -107,9 +108,6 @@ def _cif_entries(kind: TemplateKind, request: dict[str, Any]) -> list[tuple[Path
         return []
     if not isinstance(raw_items, list):
         raise ValueError("Select CIF files.")
-    max_phases = 6 if kind == "xrd_rietveld" else 5
-    if len(raw_items) > max_phases:
-        raise ValueError(f"Select at most {max_phases} reference CIF files.")
     entries: list[tuple[Path, str]] = []
     for item in raw_items:
         if isinstance(item, dict):
@@ -152,11 +150,16 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
     scan_waves: list[PxpWave] = []
     scan_names: list[str] = []
     cifs = _cif_entries(kind, request)
-    slots = inputs(kind)
+    selected = request["bindings"]
+    scan_count = sum(1 for key, path in selected.items() if key.startswith("scan_") and path)
+    if any(not selected.get(f"scan_{i}") for i in range(1, scan_count + 1)):
+        raise ValueError("Assign scans in order without gaps.")
     if kind == "xrd_map" and request.get("mapScans"):
-        slots = slots[:2] + list(extra_slots(kind)[:3]) + [replace(s, required=False) for s in extra_slots(kind)[3:]]
+        slots = inputs(kind)[:2] + list(template_slots("xrd_stack", max(2, scan_count))[1:])
     elif kind in VARIABLE_SERIES:
-        slots.extend(extra_slots(kind))
+        slots = list(bound_series_slots(kind, selected))
+    else:
+        slots = inputs(kind, max(1, scan_count))
     for slot in slots:
         if cifs and slot.key.startswith("phase_"):
             continue
@@ -176,10 +179,13 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
             if isinstance(column.source, PxpWave):
                 scan_waves.append(column.source)
                 scan_names.append(column.title)
+            elif kind in SERIES_STYLES:
+                scan_names.append(column.title or column.source.path.stem)
             else:
                 scan_names.append(column.source.path.stem)
     if len(scan_waves) == len(scan_names):
         scan_names = list(_scan_labels(scan_waves))
+
     legends = request.get("legends", {})
     for index, name in enumerate(scan_names):
         scan_names[index] = legends.get(f"scan_{index + 1}", "").strip() or name
@@ -209,3 +215,86 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
         ),
         cancelled or Event(),
     )
+
+
+def input_recipe(document: EditableGraphDocument, request: dict[str, Any],
+                 files: dict[str, InputColumn], saved: dict) -> dict:
+    """Use the desktop field format. Never persist measurement paths or arrays."""
+    kind = request.get("kind")
+    recipe: dict[str, Any]
+    if kind is None:
+        figure = saved.get(request["source"], {}).get("figure")
+        if figure is None:
+            raise ValueError("Template no longer available.")
+        recipe = {"figure": figure}
+    else:
+        if kind not in TEMPLATE_NAMES:
+            raise ValueError("Unknown standard template.")
+        added = int(request.get("added", 0))
+        if added < 0:
+            raise ValueError("Invalid series count.")
+        references = int(request.get("referenceCount", 0))
+        if references < 0 or (references and kind not in _CIF_KINDS):
+            raise ValueError("Invalid reference count.")
+        recipe = dict(kind=kind, palette=request.get("palette", "journal_classic"),
+                      normalize=bool(request.get("normalize")), added=added,
+                      mapScans=kind == "xrd_map" and bool(request.get("mapScans")),
+                      count=1, phases=[True] * references or ([False] if kind in {"xrd_parent", "xrd_rietveld"} else []))
+    fields: dict[str, Any] = {}
+    source = document.render_source()
+    for key, path in request["bindings"].items():
+        if not path:
+            fields[key] = None
+            continue
+        column = files.get(path)
+        if column is not None:
+            index, heading = int(path.split(":")[1]), column.title
+        else:
+            wave = source.wave(path)
+            if wave is None:
+                raise ValueError(f"Select a wave for {key}.")
+            index, heading = -1, wave.igor_path
+            column = InputColumn(wave.name, wave.data_units or "", wave)
+        bind_column(request, key, column, "")
+        fields[key] = [index, heading, request.get("units", {}).get(key, "").strip(),
+                       request.get("rows", {}).get(key, "").strip(), request.get("legends", {}).get(key, "").strip()]
+    if kind is not None:
+        if kind in VARIABLE_SERIES:
+            recipe["count"] = recipe["added"] + (1 if kind == "xps" else 2)
+        else:
+            recipe["count"] = max(1, sum(bool(v) for k, v in fields.items() if k.startswith("scan_")))
+    return {**recipe, "fields": fields}
+
+
+def saved_templates(saved: dict) -> list[dict]:
+    from materials_data_studio.tools.graph_figure_templates import figure_slots
+
+    if not saved:
+        return []
+    standard = {item["id"]: item for item in catalogue()}
+    items = []
+    for name, recipe in sorted(saved.items()):
+        try:
+            kind = recipe.get("kind")
+            if "figure" in recipe:
+                item = {"inputs": [dict(id=s.key, name=s.label, detail=s.unit)
+                                   for s in figure_slots(recipe["figure"])]}
+            else:
+                item = dict(standard[recipe["kind"]], kind=kind)
+            fields = {}
+            for key, value in recipe.get("fields", {}).items():
+                index, heading, unit, rows, label = value or (-1, "", "", "", "")
+                fields[key] = dict(file=int(index), heading=str(heading), unit=str(unit),
+                                   rows=str(rows), legend=str(label))
+            added = int(recipe.get("added", 0))
+            if "figure" not in recipe:
+                base = 2 if recipe.get("mapScans") or (kind in VARIABLE_SERIES and kind != "xps") else 1
+                added = max(added, int(recipe.get("count", 1)) - base)
+            preset = dict(fields=fields, referenceCount=sum(bool(v) for v in recipe.get("phases", [])),
+                          added=max(0, added),
+                          palette=str(recipe.get("palette", "journal_classic")),
+                          normalize=bool(recipe.get("normalize")), mapScans=bool(recipe.get("mapScans")))
+            items.append(dict(item, id=name, preset=preset))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return items

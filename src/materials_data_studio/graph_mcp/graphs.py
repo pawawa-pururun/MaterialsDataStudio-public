@@ -277,12 +277,6 @@ def _panel(
             entries.append((trace, spec.label))
 
     count = len(entries) + len(panel.legend_notes)
-    if count > 12:
-        raise PlotError(
-            "legend_too_long",
-            panel.name,
-            "Use up to 12 legend lines per panel or split the figure into panels.",
-        )
     height = max(height, count * 27)
     x_bounds = (
         limits(panel.x.limits, panel.name, logarithmic=panel.x.scale == "log")
