@@ -46,6 +46,11 @@ private struct PlotPanel: View {
     @State private var problem: String?
     @State private var axisMode = 0
     @State private var selectingRange = false
+    @State private var selectedTemperature: [Double]?
+    private var exclusions: [[Double]]? {
+        guard setRange != nil, info.token == model.workspace.plotInfo?.token else { return nil }
+        return model.workspace.excludedTemperatures
+    }
     @State private var rectangleMode = false
     @State private var showOptions = false
     @State private var editLimits = false
@@ -138,6 +143,12 @@ private struct PlotPanel: View {
                 showOptions = false
             }
         }
+        if let exclusions, !exclusions.isEmpty {
+            Button("Clear temperature exclusions") {
+                model.run("analysis_setting", ["id": "excluded_ranges", "value": ""])
+                showOptions = false
+            }
+        }
         Toggle("X grid", isOn: $grid[0])
         Toggle("Y grid", isOn: $grid[1])
         Toggle("Legend", isOn: $legend).disabled(!info.hasLegend)
@@ -200,16 +211,27 @@ private struct PlotPanel: View {
             if selectingRange {
                 Button("Drag across the fit interval or click here to cancel") { selectingRange = false }
             }
+            if let bounds = selectedTemperature {
+                VStack {
+                    Text(String(format: "%.4f – %.4f K", bounds[0], bounds[1])).monospacedDigit()
+                    ViewThatFits(in: .horizontal) {
+                        HStack { intervalButtons(bounds) }.fixedSize()
+                        VStack { intervalButtons(bounds) }
+                    }
+                }
+            }
             if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
             if cursor { Text(reading.isEmpty ? " " : reading).monospacedDigit().font(.caption) }
             Image(nsImage: rendered ?? original).resizable().scaledToFit()
                 .overlay {
                     PlotInput(model: model, radiation: radiation, info: renderedInfo ?? info, ranges: ranges, mode: axisMode, rectangle: rectangleMode, selecting: selectingRange,
-                              cursor: cursor, read: { reading = $0 }, showPeak: { peak = $0 }, change: { n, r in
+                              cursor: cursor, exclusions: exclusions ?? [], read: { reading = $0 }, showPeak: { peak = $0 }, change: { n, r in
                                   if selectingRange {
                                       selectingRange = false
-                                      setRange?(info.logs[n][0] ? pow(10, r[0]) : r[0],
-                                                info.logs[n][0] ? pow(10, r[1]) : r[1])
+                                      let lo = info.logs[n][0] ? pow(10, r[0]) : r[0]
+                                      let hi = info.logs[n][0] ? pow(10, r[1]) : r[1]
+                                      if exclusions != nil { selectedTemperature = [lo, hi] }
+                                      else { setRange?(lo, hi) }
                                   } else { apply(n, r) }
                               }, menu: { showOptions = true })
                 }
@@ -226,6 +248,18 @@ private struct PlotPanel: View {
         }
         .onChange(of: grid) { _, _ in if expanded == focused { revision += 1 } }
         .onChange(of: legend) { _, _ in if expanded == focused { revision += 1 } }
+    }
+
+    @ViewBuilder private func intervalButtons(_ bounds: [Double]) -> some View {
+        Button("Set fit range") {
+            setRange?(bounds[0], bounds[1])
+            selectedTemperature = nil
+        }
+        Button("Exclude from Debye–Einstein fit") {
+            model.run("analysis_range", ["token": info.token, "bounds": bounds, "exclude": true])
+            selectedTemperature = nil
+        }
+        Button("Cancel") { selectedTemperature = nil }
     }
 
     private func exportVector(_ suffix: String) {
@@ -253,6 +287,7 @@ private struct PlotInput: NSViewRepresentable {
     let ranges: [[Double]]
     let mode: Int
     let rectangle, selecting, cursor: Bool
+    let exclusions: [[Double]]
     let read: (String) -> Void
     let showPeak: (String?) -> Void
     let change: (Int, [Double]) -> Void
@@ -339,6 +374,18 @@ private struct PlotInput: NSViewRepresentable {
         }
 
         override func draw(_ dirtyRect: NSRect) {
+            if !input.exclusions.isEmpty, let r = input.ranges.first, r[1] > r[0] {
+                let f = frameForAxis(0)
+                let scale = f.width / (r[1] - r[0])
+                NSColor.systemOrange.withAlphaComponent(0.17).setFill()
+                for pair in input.exclusions where pair.count == 2 {
+                    let left = max(pair[0], r[0]), right = min(pair[1], r[1])
+                    if right > left {
+                        CGRect(x: f.minX + (left - r[0]) * scale, y: f.minY,
+                               width: (right - left) * scale, height: f.height).fill()
+                    }
+                }
+            }
             if let selection {
                 NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
                 selection.fill()

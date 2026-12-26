@@ -40,8 +40,8 @@ def _make_wave(name: str, values: list[float]) -> PxpWave:
         dtype=str(arr.dtype),
         shape=arr.shape,
         data=arr,
-        dimension_scaling=(),
-        dimension_units=(),
+        dimension_scaling=((0.0, 1.0),),
+        dimension_units=("",),
         data_units="",
         wave_note="",
     )
@@ -337,3 +337,71 @@ def test_full_style_kit_roundtrip_and_legacy_compatibility(tmp_path: Path) -> No
     legacy = editor.document.graph(target.name)
     assert legacy.traces[0].line_width == 2.5 and legacy.traces[0].line_style == 3
     assert legacy.style.margins == canvas.margins
+
+
+def test_native_advanced_fit_preview_and_commit() -> None:
+    from materials_data_studio.macos_graph_analysis import prepare_analysis
+
+    editor = _sample_controller()
+    doc = editor.document
+    original = doc.current
+    change = prepare_analysis(doc, "Graph0", {
+        "operation": "fit", "trace": "y_data", "model": "line",
+        "initial": ["0.2", "0.1"], "held": [0], "mask": "root:x_data",
+        "limits": ["0", "4"], "extent": ["-1", "5"], "report": True,
+    })
+    assert doc.current is original
+    assert change.preview["coefficients"][0] == 0.2
+    assert change.preview["residualX"] == [1.0, 2.0, 3.0, 4.0]
+    assert len(change.preview["residualY"]) == 4
+    editor.commit(original, change.state, change.title)
+    assert len(doc.graph("Graph0").traces) == 3
+    assert len(doc.graph("Graph0").annotations) == 1
+    editor.history.undo()
+    assert len(doc.graph("Graph0").traces) == 2
+
+
+def test_native_analysis_forms_preview_working_copy() -> None:
+    from materials_data_studio.macos_graph_analysis import prepare_analysis
+
+    editor = _sample_controller()
+    doc = editor.document
+    original = doc.current
+    for operation in ("ttest", "interpolate", "summary", "smooth"):
+        change = prepare_analysis(doc, "", {
+            "operation": operation, "inputs": ["root:y_data"],
+            "destination": "W_preview", "count": 3,
+        })
+        assert doc.current is original
+        assert "root:" in change.preview["summary"]
+        assert change.state.environment["command_recipe"][-1]["source"] == change.preview["command"]
+        assert change.state != original
+    np.testing.assert_array_equal(doc.render_source().waves[1].data, [0.1, 0.2, 0.3, 0.8, 1.0])
+
+
+def test_native_analysis_rejects_overwrite_and_bad_mask() -> None:
+    import pytest
+
+    from materials_data_studio.macos_graph_analysis import prepare_analysis
+
+    doc = _sample_controller().document
+    with pytest.raises(ValueError, match="already exists"):
+        prepare_analysis(doc, "", {"operation": "summary", "inputs": ["root:x_data"], "destination": "y_data"})
+    with pytest.raises(ValueError, match="mask"):
+        prepare_analysis(doc, "Graph0", {"operation": "fit", "trace": "y_data", "model": "line", "mask": "missing"})
+
+
+def test_panel_grid_preserves_blank_slots_and_y_sharing() -> None:
+    from materials_data_studio.macos_figure_actions import panel_grid, panel_settings, update_axes
+
+    editor = _layout_controller()
+    names = ["reference_1", "", "xrd_stack", "reference_1", "xrd_stack", "reference_1"]
+    doc, page = panel_grid(editor.document, names, 3, updating="xrd_parent", sharing="y")
+    assert panel_settings(doc, doc.graph(page)) == {"names": names, "columns": 3, "sharing": "y"}
+    assert len(doc.graph(page).layout_items) == 5
+    editor.commit(editor.document.current, doc.current, "Arrange Panels")
+    update_axes(editor, "xrd_stack", {"bottom": (30, 40), "left": (10, 20)})
+    sibling = {a.name: a.limits for a in editor.document.graph("reference_1").axes}
+    assert sibling["bottom"] == (10, 80) and sibling["left"] == (10, 20)
+    update_axes(editor, "xrd_stack", {"left": (3, 4)}, sync=False)
+    assert next(a.limits for a in editor.document.graph("reference_1").axes if a.name == "left") == (10, 20)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -15,14 +16,13 @@ from materials_data_studio.plotting.colors import igor_color
 from materials_data_studio.plotting.palettes import FIGURE_PALETTES, series_colors
 from materials_data_studio.tools.graph_cells import DocumentTable, edited_wave
 from materials_data_studio.tools.graph_controller import GraphController
-from materials_data_studio.tools.graph_document import EditableGraphDocument
+from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_waves import put_waves
 from materials_data_studio.tools.pxp_model import (
     PxpAnnotation,
     PxpAnnotationStyle,
     PxpAxisStyle,
     PxpGraph,
-    PxpGraphStyle,
     PxpLayoutItem,
 )
 from materials_data_studio.tools.pxp_render import annotation_offsets
@@ -625,24 +625,12 @@ def graph_edit(
             if len(limits) != 2 or not all(map(math.isfinite, limits)) or limits[0] == limits[1]:
                 raise ValueError("Select a larger rectangle.")
             low, high = float(limits[0]), float(limits[1])
-            parsed[axis_name] = (min(low, high), max(low, high))
-        siblings = set(layout_sibling_names(editor.document, name)) if "bottom" in parsed else set()
-        if len(siblings) > 1:
-            updated_graphs = []
-            for item in editor.document.current.graphs:
-                if item.name == name:
-                    item_axes = tuple(replace(a, limits=parsed[a.name]) if a.name in parsed else a for a in item.axes)
-                    updated_graphs.append(replace(item, axes=item_axes))
-                elif item.name in siblings:
-                    item_axes = tuple(replace(a, limits=parsed["bottom"]) if a.name == "bottom" else a for a in item.axes)
-                    updated_graphs.append(replace(item, axes=item_axes))
-                else:
-                    updated_graphs.append(item)
-            doc = editor.document
-            editor.commit(doc.current, replace(doc.current, graphs=tuple(updated_graphs)), "Zoom Axes")
-        else:
-            axes = tuple(replace(a, limits=parsed[a.name]) if a.name in parsed else a for a in graph.axes)
-            editor.edit_graph(replace(graph, axes=axes), "Zoom Axes")
+            original = next(a.limits for a in graph.axes if a.name == axis_name)
+            if original and original[0] > original[1]:
+                parsed[axis_name] = (max(low, high), min(low, high))
+            else:
+                parsed[axis_name] = (min(low, high), max(low, high))
+        update_axes(editor, name, dict(parsed), title="Zoom Axes")
     else:
         key = request["target"]
 
@@ -672,33 +660,220 @@ def annotated(graph: PxpGraph, text: str, *, panel: bool = False) -> PxpGraph:
     return replace(graph, annotations=(*annotations, label))
 
 
-def panels(doc: EditableGraphDocument, names: list[str], columns: int) -> EditableGraphDocument:
-    if (len(names), columns) not in {(4, 2), (3, 1), (3, 3)}:
-        raise ValueError("Choose a complete panel grid.")
-    graphs = []
+_SHARED_AXES = {"bottom": "x", "left": "y"}
+
+
+def parent_layout(doc: EditableGraphDocument, graph_name: str) -> PxpGraph | None:
+    graph = doc.graph(graph_name)
+    if graph.window_kind == "Layout":
+        return graph
+    parents = [g for g in doc.current.graphs if g.window_kind == "Layout"
+               and any(item.graph == graph_name for item in g.layout_items)]
+    # Multiple pages may reuse this graph. Do not pick an arbitrary page.
+    return parents[0] if len(parents) == 1 else None
+
+
+def shared_axes(doc: EditableGraphDocument, page: PxpGraph | None) -> str:
+    if page is None:
+        return "none"
+    mode = doc.current.layout.get(page.name, {}).get("shareAxes")
+    if mode in ("none", "x", "y", "xy"):
+        return str(mode)
+    # Older diffraction pages have phase strips with the same 2θ wave.
+    children = [doc.graph(name) for name in layout_sibling_names(doc, page.name)]
+    if any(a.name == "phase_label" for g in children for a in g.annotations):
+        grids = {trace.x_wave for g in children for trace in g.traces}
+        if len(grids) == 1 and all(grids):
+            return "x"
+    return "none"
+
+
+def axis_target(children: list[PxpGraph], axis: str) -> str:
+    candidates = [(child.name, a) for child in children for a in child.axes if a.name == axis]
+    return next((name for name, a in candidates if a.label_raw), candidates[0][0] if candidates else "")
+
+
+def update_axes(editor: GraphController, name: str, limits: dict[str, tuple[float, float] | None],
+                *, label: str | None = None, sync: bool | None = None, title: str = "Edit Axis") -> None:
+    doc = editor.document
+    page = parent_layout(doc, name)
+    siblings = {item.graph for item in page.layout_items} if page else set()
+    mode = shared_axes(doc, page)
+    state = doc.current.clone()
+    if page and sync is not None:
+        key = _SHARED_AXES.get(next(iter(limits)))
+        if key:
+            linked = {k for k in "xy" if k in mode}
+            if sync:
+                linked.add(key)
+            else:
+                linked.discard(key)
+            mode = "".join(sorted(linked)) or "none"
+            state.layout.setdefault(page.name, {})["shareAxes"] = mode
+    children = [doc.graph(key) for key in layout_sibling_names(doc, name)] if page and page.name == name else []
+    targets = {axis: axis_target(children, axis) if children else name for axis in limits}
+    if any(not target or not any(a.name == axis for a in doc.graph(target).axes)
+           for axis, target in targets.items()):
+        raise ValueError("Axis is unavailable.")
+
+    updated = []
+    for item in state.graphs:
+        if item.name != name and item.name not in siblings:
+            updated.append(item)
+            continue
+        axes = []
+        for axis in item.axes:
+            primary = item.name == targets.get(axis.name)
+            linked_axis = _SHARED_AXES.get(axis.name, "-") in mode and item.name in siblings
+            if axis.name in limits and (primary or linked_axis):
+                override = state.layout.get(item.name, {}).get("view", {}).get("axes", {}).get(axis.name, {})
+                override.pop("limits", None)
+                if primary and label is not None:
+                    override.pop("label", None)
+                axis = replace(axis, limits=limits[axis.name], label_raw=label if primary and label is not None else axis.label_raw)
+            axes.append(axis)
+        updated.append(replace(item, axes=tuple(axes)))
+    state.graphs = tuple(updated)
+    editor.commit(doc.current, state, title)
+
+
+def _panel_letter(index: int) -> str:
+    text = ""
+    index += 1
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        text = chr(97 + remainder) + text
+    return text
+
+
+def _initial_panel_ranges(doc: EditableGraphDocument, state: GraphState, items: list[PxpLayoutItem], sharing: str) -> None:
+    """Show all selected data on shared axes before the first explicit zoom."""
+    linked = {axis for axis, key in _SHARED_AXES.items() if key in sharing}
+    names = dict.fromkeys(item.graph for item in items)
+    if not linked or len(names) < 2:
+        return
+    staged = replace(doc, current=state)
+    ranges: dict[str, list[tuple[float, float]]] = {axis: [] for axis in linked}
+    for name in names:
+        graph = staged.graph(name)
+        overrides = state.layout.get(name, {}).get("view", {}).get("axes", {})
+        limits = {a.name: overrides.get(a.name, {}).get("limits", a.limits) for a in graph.axes if a.name in linked}
+        if any(value is None for value in limits.values()):
+            from matplotlib.backends.backend_agg import FigureCanvasAgg
+            from matplotlib.figure import Figure
+
+            from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
+
+            # Ask the normal renderer for automatic bounds, including images,
+            # error bars, reversed axes, log scales and implicit X coordinates.
+            figure = Figure(figsize=IgorMatplotlibRenderer.export_size(graph))
+            FigureCanvasAgg(figure)
+            mapping = IgorMatplotlibRenderer().render(figure, staged, name)
+            for ax in figure.axes:
+                for obj, span in ((ax.xaxis, ax.get_xlim()), (ax.yaxis, ax.get_ylim())):
+                    key = mapping[obj][1] if obj in mapping else ""
+                    if key in limits and limits[key] is None:
+                        limits[key] = (float(span[0]), float(span[1]))
+            figure.clear()
+        for key, value in limits.items():
+            if value is not None:
+                ranges[key].append(value)
+    shared = {}
+    for key, spans in ranges.items():
+        if len(spans) < 2:
+            continue
+        lower = min(min(span) for span in spans)
+        upper = max(max(span) for span in spans)
+        shared[key] = (upper, lower) if spans[0][0] > spans[0][1] else (lower, upper)
+    for name in names:
+        overrides = state.layout.get(name, {}).get("view", {}).get("axes", {})
+        for key in shared:
+            overrides.get(key, {}).pop("limits", None)
+    state.graphs = tuple(
+        replace(g, axes=tuple(replace(a, limits=shared[a.name]) if a.name in shared else a for a in g.axes))
+        if g.name in names else g for g in state.graphs
+    )
+
+
+def fit_all_axes(editor: GraphController, name: str) -> None:
+    document = editor.document
+    graph = document.graph(name)
+    if graph.window_kind != "Layout":
+        update_axes(editor, name, {a.name: None for a in graph.axes}, title="Fit Axes to Data")
+        return
+    state = document.current.clone()
+    children = {item.graph for item in graph.layout_items}
+    for child in children:
+        for override in state.layout.get(child, {}).get("view", {}).get("axes", {}).values():
+            override.pop("limits", None)
+    state.graphs = tuple(replace(g, axes=tuple(replace(axis, limits=None) for axis in g.axes))
+                         if g.name in children else g for g in state.graphs)
+    _initial_panel_ranges(document, state, list(graph.layout_items), shared_axes(document, graph))
+    editor.commit(document.current, state, "Fit Axes to Data")
+
+
+def panel_grid(doc: EditableGraphDocument, names: list[str], columns: int, *, title: str = "Figure",
+               updating: str = "", annotate: bool = False, sharing: str = "none") -> tuple[EditableGraphDocument, str]:
+    from materials_data_studio.plotting.igor_names import unique_igor_name
+
+    if (not names or not any(names) or type(columns) is not int or not 1 <= columns <= len(names)
+            or sharing not in ("none", "x", "y", "xy")):
+        raise ValueError("Choose a grid with at least one graph.")
+    sources = {g.name: g for g in doc.current.graphs if g.window_kind == "Graph"}
+    if any(name and name not in sources for name in names):
+        raise ValueError("Choose individual graphs for each panel.")
+    state = doc.current.clone()
+    used = {g.name.casefold() for g in state.graphs} | {t.casefold() for t in doc.render_source().tables}
+    if updating and not any(g.name == updating and g.window_kind == "Layout" for g in state.graphs):
+        raise ValueError("Choose an existing layout.")
+    page_name = updating or unique_igor_name(title, used, fallback="Figure")
     items = []
     width, height = 432, 324
+    extras: list[PxpGraph] = []
     for i, name in enumerate(names):
-        graph = doc.graph(name)
-        if graph.window_kind != "Graph":
-            raise ValueError("Choose individual graphs for each panel.")
-        child = replace(annotated(graph, f"({chr(97+i)})", panel=True), name=f"Panel{i}")
-        graphs.append(child)
+        if not name:
+            continue
+        if annotate:
+            new_name = unique_igor_name(f"Panel{i}", used)
+            extras.append(replace(annotated(sources[name], f"({_panel_letter(len(items))})", panel=True), name=new_name))
+            if name in state.layout:
+                state.layout[new_name] = deepcopy(state.layout[name])
+            name = new_name
         x, y = i % columns * width, i // columns * height
-        items.append(PxpLayoutItem(child.name, (x, y, x + width, y + height)))
-    size = (width * columns, height * (len(names) // columns))
-    page = PxpGraph("Figure", window_kind="Layout", layout_items=tuple(items),
-                    style=PxpGraphStyle(window_size=size, width_points=size[0], height_points=size[1]))
-    return replace(doc, current=replace(doc.current, graphs=(*graphs, page)))
+        items.append(PxpLayoutItem(name, (x, y, x + width, y + height)))
+    size = (width * columns, height * math.ceil(len(names) / columns))
+    base = doc.graph(updating) if updating else PxpGraph(page_name, window_kind="Layout")
+    page = replace(base, layout_items=tuple(items),
+                   style=replace(base.style, window_size=size, width_points=size[0], height_points=size[1]))
+    state.graphs = tuple(page if g.name == updating else g for g in state.graphs) + tuple(extras)
+    if not updating:
+        state.graphs += (page,)
+    _initial_panel_ranges(doc, state, items, sharing)
+    state.layout.setdefault(page.name, {}).update(
+        shareAxes=sharing, gridColumns=columns, gridSlots=[bool(name) for name in names])
+    return replace(doc, current=state), page_name
+
+
+def panel_settings(doc: EditableGraphDocument, page: PxpGraph) -> dict[str, Any] | None:
+    settings = doc.current.layout.get(page.name, {})
+    slots = settings.get("gridSlots")
+    columns = settings.get("gridColumns")
+    if (not isinstance(slots, list) or type(columns) is not int or not 1 <= columns <= len(slots)
+            or not all(type(v) is bool for v in slots) or sum(slots) != len(page.layout_items)):
+        return None
+    items = iter(page.layout_items)
+    names = [next(items).graph if present else "" for present in slots]
+    return {"names": names, "columns": columns, "sharing": shared_axes(doc, page)}
+
+
+def panels(doc: EditableGraphDocument, names: list[str], columns: int) -> EditableGraphDocument:
+    return panel_grid(doc, names, columns, annotate=True)[0]
 
 
 def layout_sibling_names(doc: EditableGraphDocument, graph_name: str) -> list[str]:
-    """Return child graph names belonging to the same Layout as graph_name."""
-    available = {g.name for g in doc.current.graphs}
-    for g in doc.current.graphs:
-        if g.window_kind != "Layout":
-            continue
-        children = [item.graph for item in g.layout_items if item.graph in available]
-        if g.name == graph_name or graph_name in children:
-            return children
-    return []
+    """List editable graphs once even when a page repeats a panel."""
+    available = {g.name for g in doc.current.graphs if g.window_kind == "Graph"}
+    page = parent_layout(doc, graph_name)
+    if page is None:
+        return []
+    return list(dict.fromkeys(item.graph for item in page.layout_items if item.graph in available))

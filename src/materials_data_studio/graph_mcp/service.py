@@ -54,6 +54,10 @@ def build_document(workspace: InputFiles, data: Data, plot: FigurePlot) -> tuple
     document.current = put_waves(document, list(data.waves.values()))
     # Graph Editor selects the first graph when opening a new document.
     document.current.graphs = tuple(sorted(graphs, key=lambda graph: graph.name != name))
+    if document.current.graphs[0].window_kind == "Layout":
+        # Keep the physical relationship, not just coincident numerical limits.
+        shared = (plot.share_axis or "none") if isinstance(plot, XYPlot) else "x"
+        document.current.layout[name] = {"shareAxes": shared}
     validate_references(document, document.current)
     for graph in graphs:
         report = document.compatibility(graph.name)

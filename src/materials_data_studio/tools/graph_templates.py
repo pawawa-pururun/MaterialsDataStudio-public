@@ -454,6 +454,40 @@ class InputColumn:
         return f"{description} ({self.unit})" if self.unit else description
 
 
+def heading_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.casefold().replace("θ", "theta")).strip("_")
+
+
+def match_column(slot: Slot, candidates: list[tuple[int, InputColumn]]) -> int:
+    names = [(i, heading_key(column.title)) for i, column in candidates]
+    for hint in map(heading_key, slot.hints):
+        exact = [i for i, name in names if name == hint]
+        matches = exact or [i for i, name in names if name.endswith("_" + hint)]
+        if matches:
+            return matches[0] if len(matches) == 1 else 0
+    return 0
+
+
+def series_columns(candidates: list[tuple[int, InputColumn]], *, diffraction: bool = False) -> list[int]:
+    """Shared Qt and SwiftUI ordering for an X column followed by all Y columns.
+
+    A table without recognized headers retains its input order. When the best
+    matching header occurs more than once, require an explicit assignment.
+    """
+    if not candidates:
+        return []
+    slot = ANGLE if diffraction else template_slots("xy")[0]
+    x = match_column(slot, candidates)
+    if not x:
+        hints = [heading_key(hint) for hint in slot.hints]
+        for _, column in candidates:
+            name = heading_key(column.title)
+            if name in hints or any(name.endswith("_" + hint) for hint in hints):
+                return []
+        x = candidates[0][0]
+    return [x, *(i for i, _ in candidates if i != x)]
+
+
 @dataclass(frozen=True, slots=True)
 class Binding:
     column: InputColumn
@@ -715,5 +749,6 @@ def add_template(
     )
     after = put_waves(document, list(generated.render_source().waves))
     after.graphs = (*after.graphs, *graphs)
+    after.layout.update({names[key]: value for key, value in generated.current.layout.items() if key in names})
     validate_references(document, after)
     return names[graph_name], after

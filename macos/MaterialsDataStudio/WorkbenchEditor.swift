@@ -53,7 +53,10 @@ struct WorkbenchEditor: View {
             }
             .frame(minWidth: 830, idealWidth: 1050, minHeight: 570, idealHeight: 700)
             .background(Color(nsColor: .windowBackgroundColor))
-            .onAppear { load(workbench) }
+            .onAppear {
+                load(workbench)
+                if model.openRecipeTab { tab = "recipe"; model.openRecipeTab = false }
+            }
             .onChange(of: workbench.recipe) { _, value in recipe = value }
             .onChange(of: workbench.parameters) { _, choices in
                 if !choices.contains(parameter) { parameter = choices.first ?? "" }
@@ -92,7 +95,7 @@ struct WorkbenchEditor: View {
                 .toggleStyle(.checkbox)
             }
             .listStyle(.sidebar)
-            HStack {
+            VStack(alignment: .leading) {
                 Button("Select All") { model.run("workbench_scope", ["ids": workbench.datasets.map(\.id)]) }
                 Button("Clear Selection") { model.run("workbench_scope", ["ids": [String]()]) }
             }
@@ -116,6 +119,14 @@ struct WorkbenchEditor: View {
                 TableColumn("Unit", value: \.unit)
                 TableColumn("Status", value: \.status)
             }
+            .overlay {
+                if workbench.rows.isEmpty {
+                    Text(workbench.selected.isEmpty ? String(localized: "Select datasets on the left.")
+                         : String(localized: "No results yet. Run a fit or apply an analysis recipe."))
+                        .foregroundStyle(.secondary).frame(maxWidth: 300).multilineTextAlignment(.center)
+                        .allowsHitTesting(false)
+                }
+            }
             if let item = workbench.rows.first(where: { $0.id == selectedRow }) {
                 VStack(alignment: .leading, spacing: 4) {
                     if !item.sample.isEmpty { Text("Sample: \(item.sample)") }
@@ -137,9 +148,15 @@ struct WorkbenchEditor: View {
                     if workbench.parameters.isEmpty { Text("None").tag("") }
                     ForEach(workbench.parameters, id: \.self) { Text($0).tag($0) }
                 }
-                TextField("Metadata Field", text: $condition, prompt: Text("temperature"))
+                .frame(maxWidth: .infinity)
+                LabeledContent("Metadata Field") {
+                    TextField("Metadata Field", text: $condition, prompt: Text("temperature")).labelsHidden().frame(width: 122)
+                }
+            }
+            HStack {
+                Spacer()
                 Button("Create Comparison Graph") {
-                    if !model.workspace.hasGraph || model.mayReplace() {
+                    model.replacing("graph") {
                         model.run("workbench_compare", ["parameter": parameter, "condition": condition])
                     }
                 }
@@ -148,27 +165,32 @@ struct WorkbenchEditor: View {
         }
     }
 
+    private var hasRecipeSteps: Bool {
+        guard !recipe.isEmpty, recipe.utf8.count <= 2 * 1024 * 1024,
+              let root = try? JSONSerialization.jsonObject(with: Data(recipe.utf8)) as? [String: Any],
+              let steps = root["steps"] as? [[String: Any]] else { return false }
+        return !steps.isEmpty
+    }
+
     private func recipeEditor(_ workbench: WorkbenchState) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Button("Capture Processing Steps") { model.run("workbench_capture") }.disabled(workbench.selected.isEmpty)
+                Button("Capture Processing Steps") { model.run("workbench_capture", completion: replaceRecipe) }.disabled(workbench.selected.isEmpty)
                 Button("Load Recipe…") { loadRecipe() }
                 Button("Save Recipe…") {
                     if let path = model.destination(suffix: "mdsr") { submit("save", values: ["path": path]) }
                 }
-                .disabled(recipe.isEmpty)
+                .disabled(!hasRecipeSteps)
             }
-            TextEditor(text: $recipe).font(.system(.body, design: .monospaced))
-                .accessibilityLabel("Analysis Recipe")
-                .border(Color(nsColor: .separatorColor))
+            RecipeStepsEditor(workbench: workbench, recipe: $recipe)
             HStack {
                 Button("Check Selected Datasets") { submit("inspect") }
                 Button("Preview Result") { submit("preview") }
                 Spacer()
                 Button("Apply Recipe…") { confirmApply = true }.buttonStyle(.borderedProminent)
             }
-            .disabled(recipe.isEmpty || workbench.selected.isEmpty)
-            if !workbench.messages.isEmpty {
+            .disabled(!hasRecipeSteps || workbench.selected.isEmpty)
+            if recipe == workbench.recipe && !workbench.messages.isEmpty {
                 ScrollView {
                     Text(workbench.messages.joined(separator: "\n"))
                         .font(.caption).textSelection(.enabled)
@@ -176,9 +198,9 @@ struct WorkbenchEditor: View {
                 }
                 .frame(maxHeight: 75)
             }
-            if let preview = model.workbenchPreview {
+            if recipe == workbench.recipe, let preview = model.workbenchPreview {
                 AnalysisPreview(model: model, image: preview, info: model.workbenchPlotInfo)
-                    .frame(maxWidth: .infinity, maxHeight: 245)
+                    .frame(maxWidth: .infinity, maxHeight: 175)
                     .accessibilityLabel("Recipe Figure Preview")
             }
         }
@@ -267,10 +289,14 @@ struct WorkbenchEditor: View {
         model.run("workbench_\(action)", request)
     }
 
+    private func replaceRecipe(_ success: Bool) {
+        if success, let value = model.workspace.workbench?.recipe { recipe = value }
+    }
+
     private func loadRecipe() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "mdsr") ?? .data, .json]
-        if panel.runModal() == .OK, let url = panel.url { model.run("workbench_load", ["path": url.path]) }
+        if panel.runModal() == .OK, let url = panel.url { model.run("workbench_load", ["path": url.path], completion: replaceRecipe) }
     }
 
     private func copy(_ rows: [WorkbenchRow]) {

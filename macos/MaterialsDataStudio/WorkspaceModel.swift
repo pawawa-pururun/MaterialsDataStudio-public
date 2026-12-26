@@ -4,10 +4,26 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class WorkspaceModel: ObservableObject {
+    static let instances = NSHashTable<WorkspaceModel>.weakObjects()
+    static var incomingWindows: [UUID: (WorkspaceModel) -> Void] = [:]
+    let windowID = UUID()
+    weak var window: NSWindow?
+    var createWindow: ((UUID) -> Void)?
+    @Published var showGraphCommands = false
+    @Published var showGraphAnalysis = false
+    @Published var showPanelEditor = false
+    @Published var pendingTransfer: TransferRequest?
+    @Published var selectedTrace = ""
+    @Published var formatTarget = ""
+    var traceName: String {
+        workspace.traces?.first { $0.selectionKey == selectedTrace }?.id ?? workspace.series?.first ?? ""
+    }
+    @Published var addition: GraphAddition?
     static let recentsChanged = Notification.Name("MDSRecentsChanged")
     @Published var showInspector = true
     @Published var showSidebar = true
     var reopenSequence = false
+    var openRecipeTab = false
     @Published var workspace = WorkspaceState()
     @Published var preview: NSImage?
     @Published var phasePreview: NSImage?
@@ -79,19 +95,46 @@ final class WorkspaceModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    private let documentTypes = ["mdss", "mdsession", "mdsg", "pxp", "h5xp"]
+
+    func inNewWindow(_ action: @escaping (WorkspaceModel) -> Void) {
+        guard let createWindow else { error = String(localized: "Open a workspace first."); return }
+        let id = UUID()
+        Self.incomingWindows[id] = action
+        createWindow(id)
+    }
+
     func acceptDrop(_ urls: [URL]) -> Bool {
-        guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL }), !busy else { return false }
-        if urls.allSatisfy({ xrdExtensions.contains($0.pathExtension.lowercased()) }) {
-            for url in urls { open(url) }
-            return true
+        guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL }), !busy, !importingFiles else { return false }
+        let documents = urls.filter { documentTypes.contains($0.pathExtension.lowercased()) }
+        let measurements = urls.filter { !documentTypes.contains($0.pathExtension.lowercased()) }
+        if !documents.isEmpty && !measurements.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Open documents separately and import the other files here?")
+            alert.addButton(withTitle: String(localized: "Continue"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return false }
         }
-        if urls.count == 1 && ["mdss", "mdsession", "mdsg", "pxp", "h5xp"].contains(urls[0].pathExtension.lowercased()) {
-            open(urls[0])
-            return true
+        for url in documents {
+            let graph = !["mdss", "mdsession"].contains(url.pathExtension.lowercased())
+            let path = graph ? workspace.graphPath : workspace.analysisPath
+            if path == url.path {
+                openWorkspace(graph ? "graph" : "analysis")
+            } else if documents.count > 1 || !measurements.isEmpty || (graph ? workspace.hasGraph : workspace.hasAnalysis) {
+                inNewWindow { $0.open(url) }
+            } else {
+                open(url)
+            }
         }
-        if workspace.hasAnalysis && !mayReplace() { return false }
-        run("analysis") { ok in
-            if ok { _ = self.importFiles(urls) }
+        guard !measurements.isEmpty else { return true }
+        if workspace.kind != "graph" && measurements.allSatisfy({ xrdExtensions.contains($0.pathExtension.lowercased()) }) {
+            for url in measurements { open(url) }
+        } else if workspace.kind == "welcome" {
+            run(workspace.hasAnalysis ? "resume" : "analysis", ["value": "analysis"]) { ok in
+                if ok { _ = self.importFiles(measurements) }
+            }
+        } else {
+            return importFiles(measurements)
         }
         return true
     }
@@ -185,13 +228,13 @@ final class WorkspaceModel: ObservableObject {
         switch command {
         case "template_files", "import", "graph_import_open": operation = String(localized: "Reading data…")
         case "graph_template_standard", "graph_template_apply": operation = String(localized: "Building figure…")
-        case "cif_edit_apply": operation = String(localized: "Calculating CIF…")
+        case "cif_edit_apply", "cif_edit_preview": operation = String(localized: "Calculating CIF…")
         case "export": operation = String(localized: "Exporting figure…")
         default: operation = String(localized: "Processing")
         }
         let formats = ["png", "pdf", "svg", "jpg", "jpeg", "tiff"]
         let graphical = command == "export" && formats.contains(((values["path"] as? String ?? "") as NSString).pathExtension.lowercased())
-        if graphical || ["template_files", "import", "graph_import_open", "cif_edit_apply", "graph_template_standard", "graph_template_apply"].contains(command) {
+        if graphical || ["template_files", "import", "graph_import_open", "cif_edit_apply", "cif_edit_preview", "template_preview", "graph_analysis", "graph_template_standard", "graph_template_apply"].contains(command) {
             cancelFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             request["cancelFile"] = cancelFile?.path
         }
@@ -245,9 +288,14 @@ final class WorkspaceModel: ObservableObject {
                 if ["open", "save"].contains(command), let path = result.path {
                     NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: path))
                 }
+                if workspace.selected != result.selected || workspace.kind != result.kind ||
+                    result.traces?.contains(where: { $0.selectionKey == selectedTrace }) != true {
+                    selectedTrace = result.traces?.first?.selectionKey ?? ""
+                    formatTarget = ""
+                }
                 workspace = result
-                if ["open", "save", "recent_remove"].contains(command) {
-                    NotificationCenter.default.post(name: Self.recentsChanged, object: result.recents)
+                if ["open", "save", "recent_remove", "recent_pin"].contains(command) {
+                    NotificationCenter.default.post(name: Self.recentsChanged, object: result.recents, userInfo: ["pins": result.pinnedPaths ?? []])
                 }
                 succeeded = true
             } catch {
@@ -258,6 +306,11 @@ final class WorkspaceModel: ObservableObject {
 
     // Plot requests share the serial service connection, but never replace
     // the session snapshot or block the stop button during a running fit.
+    func pickGraph(_ name: String, u: CGFloat, v: CGFloat) async -> WorkspaceItem? {
+        let response = try? await engine.send("graph_pick", values: ["graph": name, "u": u, "v": v])
+        return response?.picked
+    }
+
     func cursorReading(token: String, axis: Int, x: Double, y: Double,
                        tolerance: Double, radiation: Bool) async throws -> PlotReading? {
         let result = try await engine.send("plot_cursor", values: [
@@ -281,7 +334,7 @@ final class WorkspaceModel: ObservableObject {
 
     func openDocument() {
         guard !busy else { return }
-        let types = (["mdss", "mdsession", "mdsg", "pxp", "h5xp"] + xrdExtensions).compactMap { UTType(filenameExtension: $0) }
+        let types = (documentTypes + xrdExtensions).compactMap { UTType(filenameExtension: $0) }
         if let url = choose(types) { open(url) }
     }
 
@@ -291,10 +344,18 @@ final class WorkspaceModel: ObservableObject {
             queuedOpen.append(url)
             return
         }
-        if xrdExtensions.contains(url.pathExtension.lowercased()) || mayReplace() {
+        if xrdExtensions.contains(url.pathExtension.lowercased()) {
             run("open", ["path": url.path])
-        } else {
-            openQueuedDocumentIfReady()
+            return
+        }
+        let kind = ["mdss", "mdsession"].contains(url.pathExtension.lowercased()) ? "analysis" : "graph"
+        if (kind == "graph" ? workspace.graphPath : workspace.analysisPath) == url.path {
+            openWorkspace(kind)
+            return
+        }
+        confirmReplacement(kind) { ok in
+            if ok { self.run("open", ["path": url.path]) }
+            else { self.openQueuedDocumentIfReady() }
         }
     }
 
@@ -303,14 +364,69 @@ final class WorkspaceModel: ObservableObject {
         run(exists ? "resume" : kind, exists ? ["value": kind] : [:])
     }
 
-    func mayReplace() -> Bool {
-        guard workspace.hasUnsaved else { return true }
+    func documentName(_ kind: String, mark: Bool = true) -> String {
+        let graph = kind == "graph"
+        let path = graph ? workspace.graphPath : workspace.analysisPath
+        let title = path.map { URL(fileURLWithPath: $0).lastPathComponent }
+            ?? (graph ? String(localized: "Untitled Graph") : String(localized: "Untitled Analysis"))
+        let dirty = graph ? workspace.graphDirty : workspace.analysisDirty
+        return (mark && dirty == true ? "● " : "") + title
+    }
+
+    func replacing(_ kind: String, perform: @escaping () -> Void) {
+        confirmReplacement(kind) { if $0 { perform() } }
+    }
+
+    func confirmReplacement(_ kind: String? = nil, completion: @escaping (Bool) -> Void) {
+        guard !busy, !toolIsBusy else { completion(false); return }
+        let pending = ["analysis", "graph"].filter {
+            (kind == nil || $0 == kind) && ($0 == "graph" ? workspace.graphDirty : workspace.analysisDirty) == true
+        }
+        guard !pending.isEmpty else { completion(true); return }
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString("Discard unsaved changes?", comment: "Unsaved document confirmation")
-        alert.informativeText = NSLocalizedString("Save the working documents before opening a replacement or closing the window.", comment: "Unsaved document confirmation")
-        alert.addButton(withTitle: NSLocalizedString("Keep Working", comment: "Unsaved document confirmation"))
-        alert.addButton(withTitle: NSLocalizedString("Continue", comment: "Unsaved document confirmation"))
-        return alert.runModal() == .alertSecondButtonReturn
+        alert.messageText = String(localized: "Save changes before closing?")
+        alert.informativeText = pending.map { documentName($0, mark: false) }.joined(separator: "\n")
+        alert.addButton(withTitle: pending.count == 1 ? String(localized: "Save") : String(localized: "Save All"))
+        alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: String(localized: "Don’t Save")).hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertThirdButtonReturn: completion(true)
+        case .alertFirstButtonReturn: savePending(pending[...], completion: completion)
+        default: completion(false)
+        }
+    }
+
+    // Saving a hidden document must not change the selected workspace or dismiss a tool sheet.
+    private func savePending(_ kinds: ArraySlice<String>, completion: @escaping (Bool) -> Void) {
+        guard let kind = kinds.first else { completion(true); return }
+        let suffix = kind == "graph" ? "mdsg" : "mdss"
+        let existing = kind == "graph" ? workspace.graphPath : workspace.analysisPath
+        let current = existing.flatMap { ($0 as NSString).pathExtension.lowercased() == suffix ? $0 : nil }
+        guard let path = current ?? destination(suffix: suffix, suggested: documentName(kind, mark: false)) else {
+            completion(false)
+            return
+        }
+        busy = true
+        Task {
+            do {
+                let saved = try await engine.send("save_document", values: ["kind": kind, "path": path])
+                workspace.graphPath = saved.graphPath
+                workspace.analysisPath = saved.analysisPath
+                workspace.graphDirty = saved.graphDirty
+                workspace.analysisDirty = saved.analysisDirty
+                workspace.hasUnsaved = saved.hasUnsaved
+                workspace.dirty = saved.dirty
+                workspace.path = saved.path
+                workspace.recents = saved.recents
+                NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: path))
+                busy = false
+                savePending(kinds.dropFirst(), completion: completion)
+            } catch {
+                busy = false
+                self.error = error.localizedDescription
+                completion(false)
+            }
+        }
     }
 
     private func openQueuedDocumentIfReady() {
@@ -326,12 +442,12 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func importData() {
-        guard canImportFiles else { return }
+        guard canImportFiles || workspace.kind == "welcome" else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.data]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK { importFiles(panel.urls) }
+        if panel.runModal() == .OK { _ = acceptDrop(panel.urls) }
     }
 
     @discardableResult
@@ -384,11 +500,11 @@ final class WorkspaceModel: ObservableObject {
         if let path = destination(suffix: suffix) { run("save", ["path": path]) }
     }
 
-    func destination(suffix: String) -> String? {
+    func destination(suffix: String, suggested: String? = nil) -> String? {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         if let kind = UTType(filenameExtension: suffix) { panel.allowedContentTypes = [kind] }
-        let stem = (name as NSString).deletingPathExtension
+        let stem = ((suggested ?? name) as NSString).deletingPathExtension
         panel.nameFieldStringValue = "\(stem).\(suffix)"
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         return url.pathExtension.isEmpty ? url.appendingPathExtension(suffix).path : url.path

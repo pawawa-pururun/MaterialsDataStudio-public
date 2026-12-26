@@ -39,7 +39,7 @@ struct RecoveryEditor: View {
                     if let entry = entries.first(where: { $0.id == selected }) {
                         Button("Delete Copy…", role: .destructive) { deleting = entry }
                         Button("Recover Copy") {
-                            if model.mayReplace() { model.run("recovery_restore", ["id": entry.id]) }
+                            model.replacing(entry.kind) { model.run("recovery_restore", ["id": entry.id]) }
                         }
                         .buttonStyle(.borderedProminent)
                     }

@@ -126,9 +126,29 @@ def describe(widget: Any) -> list[dict[str, Any]]:
     return view
 
 
+def heat_exclusions(widget: Any) -> tuple[tuple[float, float], ...] | None:
+    if not isinstance(widget, Heat) or widget.plot_tabs.currentIndex() != 0:
+        return None
+    try:
+        return tuple((lo, hi) for lo, hi in widget._excluded() if 0 <= lo < hi <= widget.de_max.maximum())
+    except ValueError:
+        # Keep a malformed legacy value editable in the inspector.
+        return ()
+
+
 def set_option(widget: Any, name: str, value: Any) -> None:
     if not any(name in section.fields for section in sections(widget)):
         raise ValueError("This analysis setting is unavailable.")
+    if name == "excluded_ranges" and isinstance(widget, Heat):
+        previous = widget.excluded_ranges.text()
+        try:
+            widget.excluded_ranges.setText(str(value))
+            if not all(0 <= lo < hi <= widget.de_max.maximum() for lo, hi in widget._excluded()):
+                raise ValueError
+        except ValueError as error:
+            raise ValueError("Use increasing temperature intervals, e.g. 5-10, 15-20 K.") from error
+        finally:
+            widget.excluded_ranges.setText(previous)
     set_field(widget, name, value)
     widget.save_branch(name)
 
@@ -162,7 +182,7 @@ def fit_fields(widget: Any) -> tuple[str, str] | None:
     return None
 
 
-def set_fit_range(widget: Any, bounds: list[float]) -> None:
+def set_fit_range(widget: Any, bounds: list[float], *, exclude: bool = False) -> None:
     import math
 
     fields = fit_fields(widget)
@@ -184,6 +204,13 @@ def set_fit_range(widget: Any, bounds: list[float]) -> None:
     if (not first.minimum() <= low <= first.maximum() or not last.minimum() <= high <= last.maximum()
             or round(low, first.decimals()) >= round(high, last.decimals())):
         raise ValueError("Choose a distinct lower and upper bound within the fit limits.")
+    if exclude:
+        if heat_exclusions(widget) is None:
+            raise ValueError("Select a heat capacity interval in the Cp–T plot.")
+        previous = widget.excluded_ranges.text().strip()
+        value = (previous + ", " if previous else "") + f"{low:.4f}-{high:.4f}"
+        set_option(widget, "excluded_ranges", value)
+        return
     first.setValue(low)
     last.setValue(high)
     widget.save_branch(fields[0])

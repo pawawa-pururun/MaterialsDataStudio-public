@@ -11,15 +11,26 @@ struct CifStructureEditor: View {
     @State private var settings: CifSimulationSettings
     @State private var broadened: Bool
     @State private var width: Double
+    @State private var preview: NSImage?
+    @State private var simulated: CifPreviewDraft?
+    @State private var livePreview = true
+    @State private var sliderCenters: [String: Double]
 
     init(structure: CifStructure, model: WorkspaceModel) {
         self.model = model
         _cell = State(initialValue: structure.cell)
+        _sliderCenters = State(initialValue: structure.cell)
         _group = State(initialValue: structure.symmetry.name)
         _sites = State(initialValue: structure.sites.map(CifSiteDraft.init))
         _settings = State(initialValue: structure.settings)
         _broadened = State(initialValue: structure.settings.width != nil)
         _width = State(initialValue: structure.settings.width ?? 0.15)
+    }
+
+    private var currentDraft: CifPreviewDraft {
+        var options = settings
+        options.width = broadened ? width : nil
+        return CifPreviewDraft(cell: cell, group: group, sites: sites, settings: options)
     }
 
     var body: some View {
@@ -43,6 +54,25 @@ struct CifStructureEditor: View {
                         .frame(minWidth: 550, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
                 Divider()
+                if let preview {
+                    Image(nsImage: preview).resizable().scaledToFit()
+                        .frame(maxWidth: .infinity, minHeight: 148, idealHeight: 194, maxHeight: 228)
+                        .accessibilityLabel("Simulated diffraction preview")
+                        .opacity(simulated == currentDraft ? 1 : 0.28)
+                        .overlay {
+                            if simulated != currentDraft && !model.busy {
+                                Button("Preview Pattern") { submit("preview") }
+                            }
+                        }
+                }
+                HStack {
+                    Button("Preview Pattern") { submit("preview") }
+                    Toggle("Preview after slider edits", isOn: $livePreview)
+                    Spacer()
+                    if preview != nil {
+                        Button("Hide Preview") { preview = nil }
+                    }
+                }.padding(.horizontal, 16).padding(.top, 8)
                 HStack {
                     Button("Revert Changes") { model.run("cif_edit_revert", completion: load) }
                     Button("Save Edited CIF As…") {
@@ -54,7 +84,7 @@ struct CifStructureEditor: View {
                 }
                 .padding(16)
             }
-            .frame(minWidth: 720, idealWidth: 880, minHeight: 450, idealHeight: 550)
+            .frame(minWidth: 760, idealWidth: 900, minHeight: 535, idealHeight: 690)
             .background(Color(nsColor: .windowBackgroundColor))
             .disabled(model.busy)
             .overlay(alignment: .top) { if model.busy { TaskStatus(model: model) } }
@@ -84,10 +114,7 @@ struct CifStructureEditor: View {
             }
             Section("Lattice Parameters") {
                 ForEach(["a", "b", "c", "alpha", "beta", "gamma"], id: \.self) { key in
-                    TextField(LocalizedStringKey("\(key) (\(key.count == 1 ? "Å" : "°"))"), value: Binding(
-                        get: { cell[key] ?? 0 }, set: { value in cell[key] = value; changed = key }
-                    ), format: .number.precision(.fractionLength(0...8)), prompt: Text("0"))
-                    .disabled(!structure.editable.contains(key))
+                    latticeValue(key, editable: structure.editable.contains(key))
                 }
             }
             if !structure.warnings.isEmpty {
@@ -95,6 +122,36 @@ struct CifStructureEditor: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func latticeValue(_ key: String, editable: Bool) -> some View {
+        let center = sliderCenters[key] ?? 1.0
+        let low = max(0.001, center * 0.95)
+        let high = max(low + 0.001, min(center * 1.05, key.count == 1 ? Double.greatestFiniteMagnitude : 179.999))
+        let value = Binding<Double>(
+            get: { cell[key] ?? center },
+            set: { number in cell[key] = number; changed = key }
+        )
+        let label = "\(key) (\(key.count == 1 ? "Å" : "°"))"
+        return LabeledContent {
+            HStack {
+                if editable {
+                    Slider(value: Binding(
+                        get: { min(high, max(low, value.wrappedValue)) },
+                        set: { value.wrappedValue = $0 }
+                    ), in: low...high, onEditingChanged: { editing in
+                        if !editing && livePreview { submit("preview") }
+                    }).accessibilityLabel(Text(label))
+                }
+                TextField(label, value: value, format: .number.precision(.fractionLength(0...8)))
+                    .labelsHidden().monospacedDigit().frame(width: 118)
+                    .onSubmit {
+                        if value.wrappedValue.isFinite && value.wrappedValue > 0 { sliderCenters[key] = value.wrappedValue }
+                        if livePreview { submit("preview") }
+                    }
+            }
+        } label: { Text(label) }
+        .disabled(!editable)
     }
 
     private var siteTable: some View {
@@ -113,7 +170,7 @@ struct CifStructureEditor: View {
                             siteField("x", value: $site.x)
                             siteField("y", value: $site.y)
                             siteField("z", value: $site.z)
-                            siteField("Occupancy", value: $site.occupancy)
+                            occupancyField($site.occupancy)
                             siteField("U/B iso", value: $site.displacement)
                             Menu {
                                 Button("Duplicate Site") {
@@ -136,6 +193,18 @@ struct CifStructureEditor: View {
                 sites.append(CifSiteDraft(label: "Site\(sites.count + 1)"))
             }
             .padding(.horizontal, 15).padding(.bottom, 13)
+        }
+    }
+
+    private func occupancyField(_ value: Binding<String>) -> some View {
+        HStack {
+            siteField("Occupancy", value: value)
+            Slider(value: Binding(
+                get: { min(1, max(0, Double(value.wrappedValue) ?? 0)) },
+                set: { value.wrappedValue = String($0) }
+            ), in: 0...1, step: 0.001, onEditingChanged: { editing in
+                if !editing && livePreview { submit("preview") }
+            }).frame(width: 100).accessibilityLabel("Occupancy")
         }
     }
 
@@ -180,18 +249,37 @@ struct CifStructureEditor: View {
                                "minimum": settings.minimum, "maximum": settings.maximum,
                                "width": broadened ? width as Any : NSNull(), "step": settings.step,
                                "scale": settings.scale, "offset": settings.offset] as [String: Any]
-        model.run("cif_edit_\(action)", request, completion: action == "review" ? load : nil)
+        if action == "preview" {
+            model.run("cif_edit_preview", request) { success in
+                if success, let data = model.workspace.cifPreview {
+                    cell = data.cell
+                    simulated = currentDraft
+                    preview = NSImage(data: data.image)
+                }
+            }
+        } else {
+            model.run("cif_edit_\(action)", request, completion: action == "review" ? load : nil)
+        }
     }
 
     private func load(_ success: Bool) {
         guard success, let structure = model.workspace.cifStructure else { return }
         cell = structure.cell
+        sliderCenters = cell
+        preview = nil
         group = structure.symmetry.name
         sites = structure.sites.map(CifSiteDraft.init)
     }
 }
 
-private struct CifSiteDraft: Identifiable {
+private struct CifPreviewDraft: Equatable {
+    let cell: [String: Double]
+    let group: String
+    let sites: [CifSiteDraft]
+    let settings: CifSimulationSettings
+}
+
+private struct CifSiteDraft: Identifiable, Equatable {
     var id = UUID()
     var label: String
     var species = ""

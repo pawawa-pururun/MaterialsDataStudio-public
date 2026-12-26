@@ -35,6 +35,7 @@ struct WorkspaceWelcome: View {
                     _ = model.acceptDrop([url])
                 }
             }.disabled(model.busy)
+            Button("Import Measurements…") { model.importData() }.disabled(model.busy)
             DiffractionIllustration()
                 .padding(.top, 16)
                 .accessibilityHidden(true)
@@ -58,10 +59,10 @@ struct WorkspaceWelcome: View {
                 }
             }
             VStack(spacing: 0) {
-                action("Materials Analysis", detail: "Import measurements and run analyses.", symbol: "waveform.path") {
+                action(model.workspace.hasAnalysis ? "Resume Analysis" : "Materials Analysis", detail: model.workspace.hasAnalysis ? model.documentName("analysis") : String(localized: "Import measurements and run analyses."), symbol: "waveform.path") {
                     model.openWorkspace("analysis")
                 }
-                action("Graph Editor", detail: "Edit plots and prepare figures for export.", symbol: "chart.xyaxis.line") {
+                action(model.workspace.hasGraph ? "Resume Graph" : "Graph Editor", detail: model.workspace.hasGraph ? model.documentName("graph") : String(localized: "Edit plots and prepare figures for export."), symbol: "chart.xyaxis.line") {
                     model.openWorkspace("graph")
                 }
             }
@@ -81,8 +82,18 @@ struct WorkspaceWelcome: View {
                     .foregroundStyle(.secondary)
             } else {
                 List(model.workspace.recents, id: \.self, selection: $selectedRecent) { path in
-                    recentDocument(URL(fileURLWithPath: path)).tag(path)
+                    HStack {
+                        if model.workspace.pinnedPaths?.contains(path) == true { Image(systemName: "pin.fill") }
+                        recentDocument(URL(fileURLWithPath: path))
+                    }
+                        .tag(path)
                         .contextMenu {
+                            let pinned = model.workspace.pinnedPaths?.contains(path) == true
+                            Button(pinned ? "Unpin" : "Pin") { model.run("recent_pin", ["path": path, "pin": !pinned]) }
+                            Button("Copy Path") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(path, forType: .string)
+                            }
                             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
                             Button("Remove from Recents") { model.run("recent_remove", ["path": path]) }
                             Button("Remove missing files") { model.run("recent_remove", ["missing": true]) }
@@ -90,10 +101,13 @@ struct WorkspaceWelcome: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .onChange(of: selectedRecent) { _, path in
-                    guard let path else { return }
+                .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { paths in
+                    if let path = paths.first { model.open(URL(fileURLWithPath: path)) }
+                }
+                .onKeyPress(.return) {
+                    guard let path = selectedRecent else { return .ignored }
                     model.open(URL(fileURLWithPath: path))
-                    selectedRecent = nil
+                    return .handled
                 }
             }
         }
@@ -106,11 +120,11 @@ struct WorkspaceWelcome: View {
             Text(url.deletingLastPathComponent().lastPathComponent)
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
-        .help(url.lastPathComponent)
+        .help(url.path)
     }
 
     private func action(
-        _ title: LocalizedStringKey, detail: LocalizedStringKey, symbol: String, action: @escaping () -> Void
+        _ title: LocalizedStringKey, detail: String, symbol: String, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
@@ -216,5 +230,33 @@ private struct DiffractionIllustration: View {
         context.stroke(axis, with: .color(.secondary.opacity(0.7)), lineWidth: 0.75)
         context.draw(Text(verbatim: "2θ").font(.caption2).foregroundColor(.secondary),
                      at: CGPoint(x: plot.midX, y: plot.maxY + 23), anchor: .top)
+    }
+}
+
+struct WorkspaceSwitches: View {
+    @ObservedObject var model: WorkspaceModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Workspaces") { model.run("welcome") }
+        Button {
+            model.openWorkspace("analysis")
+        } label: {
+            if model.workspace.hasAnalysis { Text("Resume Analysis") + Text(" · " + model.documentName("analysis")) }
+            else { Text("Materials Analysis") }
+        }
+        Button {
+            model.openWorkspace("graph")
+        } label: {
+            if model.workspace.hasGraph { Text("Resume Graph") + Text(" · " + model.documentName("graph")) }
+            else { Text("Graph Editor") }
+        }
+        Divider()
+        Button("New Window") { openWindow(id: "workspace", value: UUID()) }
+        ForEach(WorkspaceModel.instances.allObjects.filter { $0 !== model }, id: \.windowID) { entry in
+            Button(entry.workspace.kind == "welcome" ? "Materials Data Studio" : entry.name) {
+                entry.window?.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 }

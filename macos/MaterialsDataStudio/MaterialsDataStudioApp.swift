@@ -7,13 +7,24 @@ import SwiftUI
 final class ApplicationDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     @Published var active = WorkspaceModel()
     var started = false
-    let models = NSHashTable<WorkspaceModel>.weakObjects()
+    var models: NSHashTable<WorkspaceModel> { WorkspaceModel.instances }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        for model in models.allObjects where model.busy || model.toolIsBusy || !model.mayReplace() {
-            return .terminateCancel
+        let documents = models.allObjects
+        guard !documents.contains(where: { $0.busy || $0.toolIsBusy }) else { return .terminateCancel }
+        let pending = documents.filter { $0.workspace.hasUnsaved }
+        guard !pending.isEmpty else { return .terminateNow }
+        DispatchQueue.main.async { self.confirmTermination(pending[...]) }
+        return .terminateLater
+    }
+
+    private func confirmTermination(_ pending: ArraySlice<WorkspaceModel>) {
+        guard let model = pending.first else { NSApp.reply(toApplicationShouldTerminate: true); return }
+        model.window?.makeKeyAndOrderFront(nil)
+        model.confirmReplacement { ok in
+            if ok { self.confirmTermination(pending.dropFirst()) }
+            else { NSApp.reply(toApplicationShouldTerminate: false) }
         }
-        return .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -24,15 +35,30 @@ struct MaterialsDataStudioApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
 
     var body: some Scene {
-        WindowGroup("Materials Data Studio", id: "workspace") {
-            WorkspaceHost(delegate: delegate)
+        WindowGroup("Materials Data Studio", id: "workspace", for: UUID.self) { id in
+            WorkspaceHost(delegate: delegate, requestID: id.wrappedValue)
         }
         .defaultSize(width: 1260, height: 800)
         .windowToolbarStyle(.unified)
         .commands { WorkspaceMenus(delegate: delegate) }
+        WindowGroup("Tools", id: "utility", for: UtilityKind.self) { kind in
+            if let value = kind.wrappedValue {
+                UtilityHost(kind: value)
+            }
+        }
+        .windowResizability(.contentSize)
         Settings {
             SettingsHost(delegate: delegate)
         }
+    }
+}
+
+private struct UtilityHost: View {
+    let kind: UtilityKind
+    @StateObject private var model = WorkspaceModel()
+    var body: some View {
+        UtilityEditor(kind: kind, model: model)
+            .navigationTitle(kind.title)
     }
 }
 
@@ -77,11 +103,11 @@ private struct ActiveWorkspaceMenus: Commands {
                     .disabled(model.workspace.kind == "welcome")
             }
             CommandGroup(replacing: .newItem) {
-                Button("New Window") { openWindow(id: "workspace") }
+                Button("New Window") { openWindow(id: "workspace", value: UUID()) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
-                Button("New Analysis") { if model.mayReplace() { model.run("analysis") } }
+                Button("New Analysis") { model.replacing("analysis") { model.run("analysis") } }
                     .keyboardShortcut("n")
-                Button("New Graph Document") { if model.mayReplace() { model.run("graph") } }
+                Button("New Graph Document") { model.replacing("graph") { model.run("graph") } }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Open…") { model.openDocument() }.keyboardShortcut("o")
                 Divider()
@@ -106,6 +132,31 @@ private struct ActiveWorkspaceMenus: Commands {
                     .disabled(model.workspace.kind == "welcome" || model.busy)
                 Button("Workspaces") { model.run("welcome") }
                     .disabled(model.workspace.kind == "welcome" || model.busy || model.toolIsBusy || model.toolIsOpen)
+            }
+            CommandMenu("Workspaces") {
+                WorkspaceSwitches(model: model)
+                Divider()
+                Button("Import Data") { model.importData() }
+                Button("Recovery Center…") { model.run("recovery_list") }
+                Divider()
+                ForEach(UtilityKind.allCases) { kind in
+                    Button(kind.title) { openWindow(id: "utility", value: kind) }
+                }
+            }
+            CommandMenu("Analysis") {
+                if model.workspace.kind == "graph" {
+                    Button("Analysis and Statistics…") { model.showGraphAnalysis = true }
+                        .disabled(model.workspace.waves?.isEmpty != false)
+                    Button("Graph Commands…") { model.showGraphCommands = true }
+                        .keyboardShortcut("k", modifiers: [.command, .shift])
+                    Button("Arrange panels…") { model.showPanelEditor = true }
+                        .disabled(model.workspace.items?.isEmpty != false)
+                } else {
+                    Button("Analysis Workbench…") { model.run("workbench_open") }
+                        .disabled(model.workspace.kind != "analysis")
+                    Button("Send to Graph Editor") { model.pendingTransfer = TransferRequest() }
+                        .disabled(model.workspace.series?.isEmpty != false)
+                }
             }
             CommandGroup(replacing: .undoRedo) {
                 Button(String(localized: "Undo") + (model.workspace.undoName.map { " " + NSLocalizedString($0, comment: "") } ?? "")) { model.run("undo") }.keyboardShortcut("z")
@@ -139,6 +190,8 @@ private struct ActiveWorkspaceMenus: Commands {
 
 private struct WorkspaceHost: View {
     let delegate: ApplicationDelegate
+    let requestID: UUID?
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var model = WorkspaceModel()
     @State private var started = false
     @Environment(\.controlActiveState) private var activity
@@ -293,6 +346,23 @@ private struct WorkspaceHost: View {
                 return
             }
             if success && tool == "preferences" { return }
+            if success, let tool {
+                switch tool {
+                case "gallery": model.showingTemplateGallery = true
+                case "panels": model.showPanelEditor = true
+                case "analysis": model.showGraphAnalysis = true
+                case "transfer": model.pendingTransfer = TransferRequest()
+                case "recipe":
+                    model.openRecipeTab = true
+                    model.run("workbench_open", completion: captureTestWindow)
+                    return
+                default: break
+                }
+                if ["gallery", "panels", "analysis", "transfer"].contains(tool) {
+                    captureTestWindow(success: true)
+                    return
+                }
+            }
             if success && tool == "template" {
                 model.template = model.workspace.standardTemplates?.first { $0.id == "xrd_parent" }
                 captureTestWindow(success: model.template != nil)
@@ -344,6 +414,11 @@ private struct WorkspaceHost: View {
                 .task {
                     guard !started else { return }
                     started = true
+                    model.createWindow = { openWindow(id: "workspace", value: $0) }
+                    if let requestID, let action = WorkspaceModel.incomingWindows.removeValue(forKey: requestID) {
+                        action(model)
+                        return
+                    }
                     let first = !delegate.started
                     delegate.started = true
                     if !first {
@@ -399,9 +474,11 @@ private struct WindowCloseGuard: NSViewRepresentable {
     final class GuardView: NSView, NSWindowDelegate {
         weak var model: WorkspaceModel?
         weak var previous: NSWindowDelegate?
+        private var confirmed = false
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window, window.delegate !== self else { return }
+            model?.window = window
             previous = window.delegate
             window.delegate = self
         }
@@ -413,7 +490,20 @@ private struct WindowCloseGuard: NSViewRepresentable {
             return super.forwardingTarget(for: selector)
         }
         func windowShouldClose(_ sender: NSWindow) -> Bool {
-            if let model, model.busy || model.toolIsBusy || !model.mayReplace() { return false }
+            if let model {
+                if model.busy || model.toolIsBusy { return false }
+                if !confirmed && model.workspace.hasUnsaved {
+                    model.confirmReplacement { [weak self, weak sender] ok in
+                        guard ok, let self, let sender else { return }
+                        DispatchQueue.main.async {
+                            self.confirmed = true
+                            sender.performClose(nil)
+                            self.confirmed = false
+                        }
+                    }
+                    return false
+                }
+            }
             return previous?.windowShouldClose?(sender) ?? true
         }
     }

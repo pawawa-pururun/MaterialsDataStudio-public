@@ -207,11 +207,24 @@ Density normalization includes finite observations outside explicit bins, so a t
 
 ### Creating figures on macOS
 
-1. Choose a category in **Figure Templates** or search by name with **⌘K**. Drop measurement files such as RASX, XY, CSV or DAT on the sheet and search the wave list for each input. New file columns appear first. Check the measured wavelength when using a reference CIF. Cu Kα and Mo Kα buttons fill in common values.
-2. Use **Input options** to set rows (one-based and inclusive, for example 1:50), override units or label comparison scans. A unit override does not rescale values. Follow the required-input hint. Saved figures also accept numeric file columns. Select matching document waves for matrices or text.
-3. Use **Add series** to add more bands, phonon branches, XPS components, ρ–T, Cp–T or Raman series. In XRD maps, **One condition per scan** accepts two or more scans on a common angle grid. Provide a condition column with one value per scan in order.
-4. Change the palette under **Appearance** or switch to **Axes** or **Fit & notes**. Pinch or use **⌘+ / ⌘− / ⌘0** to change preview magnification. Hover to read primary coordinates on an individual graph. Drag a rectangle to change axis limits or drag a legend or annotation to reposition it. White paper, checkerboard and system backgrounds affect the preview only.
-5. **⌘⇧C** copies PDF and **⌥⌘⇧C** copies 600 dpi PNG. Choose **Arrange panels…** from the save and export menu. Assign individual graphs to a 2×2, 1×3 or 3×1 grid to export one lettered PDF or SVG. Original graphs stay intact.
+1. Open the gallery from **+ → Create from Template…**. Search by name or category, browse recently used templates, favorites, your figures or saved inputs, and star templates for quick access. **⌘K** also searches by figure name.
+2. Drop measurement files such as RASX, XY, CSV or DAT on the sheet. Use **Data Preview** to check headers and values. Replace files as needed. Review suggested assignments and select any missing columns. Document waves are also available.
+3. Set rows (one-based and inclusive, for example 1:50), units and legends. A unit override does not rescale values. In series tables drag row numbers to reorder entries. **Copy options to all series…** copies units and row ranges and numbers the legends.
+4. Order stacked XRD scans from bottom to top. A blank 2θ assignment uses the first scan’s angles. Choose a CIF or peak columns for reference data. Verify the measured wavelength for CIF calculations. In XRD condition maps supply one condition per scan in order for two or more scans on a common angle grid.
+5. Use **Add series** for additional bands, phonon branches, XPS components, ρ–T, Cp–T or Raman series. Check the figure with **Preview** and choose **Create Graph**.
+
+#### Editing figures and arranging panels
+
+- Use **Appearance** for individual traces, **Axes** for limits and labels, and **Fit & notes** for legends and annotations. **Finishing** groups color palettes, style kits, finishing recipes, Auto-Polish and preflight checks. **⌥⌘C / ⌥⌘V** copy and paste styles.
+- Pinch or use **⌘+ / ⌘− / ⌘0** to change preview magnification. Hover to read primary coordinates on an individual graph. Drag a rectangle to change axis limits or drag a legend or annotation to reposition it. White paper, checkerboard and system backgrounds affect the preview only. **⇧⌘C** copies PDF and **⌥⇧⌘C** copies 600 dpi PNG.
+- Choose **+ → Arrange panels…** to set columns, assign graphs, leave cells empty and reorder panels. Add or update an editable layout in the document, or export a lettered PDF or SVG directly. Layouts reference the original graphs. Choose whether to synchronize X and Y limits independently. In **Axes**, check the panel being edited before applying limits. Labels change only on that panel, even when limits are synchronized.
+
+#### Curve fitting, statistics and signal processing
+
+Choose **Analysis → Analysis and Statistics…**, select a calculation and choose **Preview Result** before applying it. Preview again after changing inputs. **⌘Z** undoes an applied calculation.
+
+- On an individual graph, choose a trace and fit model. Set the fitted interval and output curve range separately. Optional masks include finite nonzero entries. Use Y uncertainties as weights if available. Preview automatic estimates and residuals, then choose **Use as initial values** to adjust or hold coefficients. Residual waves retain every included point even when the preview samples them.
+- For t-tests, ANOVA, correlation tests, interpolation, FFT and similar operations, choose input waves in the indicated order and specify a new output name. Smoothing changes the selected working wave in place. Review applied statistics and signal commands in **Graph Commands** (**⇧⌘K**).
 
 #### Reuse input settings
 
@@ -226,7 +239,7 @@ Click a table cell and Shift-click to select a range on the current page. Inspec
 
 ### Turn your own figure into a template
 
-On macOS, choose **Figure Templates > Save Figure as Template…** in the SwiftUI inspector. Import new data into the document, select the saved name from the same menu, check the wave assignments and click **Create Graph**. The steps below apply to Windows and Linux.
+On Mac, select a graph or layout and choose **Figure Templates → Save Figure as Template…**. Reopen it under **My Figures** in the gallery, then assign numeric file columns or document waves. Import matrices or text into the document first. Save an edited figure under the same name to update the template. The steps below apply to Windows and Linux.
 
 1. Design any graph or layout in Graph Editor. Select it and choose **Graph > Save Figure as Template…**. Give it a name. You can use a design outside the built-in list.
 2. Choose **Graph > Create Graph from Template…** and select the name under **My templates**. Add files or select document waves. Assign each shared wave once, even across panels. Import matrices and text into the document first.
@@ -244,7 +257,7 @@ The template preserves axes, traces, error-bar references, annotations, insets a
 
 [Compare all 27 templates in the figure gallery](template_gallery/README.md)
 
-All 27 templates are available on first launch. On Windows and Linux choose **Graph > Create Graph from Template…** and select a graph template. On Mac import waves into the document and open **Figure Templates > Standard Templates**. Confirm the displayed units, which are used when wave units are blank. Edit the result and save it under a new name to create a personal template.
+All 27 templates are available on first launch. On Windows and Linux choose **Graph > Create Graph from Template…** and select a graph template. On Mac choose **+ → Create from Template…**. Confirm the displayed units, which are used when wave units are blank. Edit the result and save it under a new name to create a personal template.
 
 Choose a **Color palette** for comparisons (Journal Classic, Nature Muted, CVD Safe, Monochrome + Accent or High Contrast) or ordered sweeps (Thermal or Sequential Ink). Sort the series by increasing temperature or pressure before applying a sweep palette. The same choices are available in the analysis workspace. XRD condition maps use a separate intensity scale.
 

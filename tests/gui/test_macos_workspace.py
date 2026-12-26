@@ -1111,3 +1111,65 @@ def test_mac_saved_inputs_survive_new_workspace_without_measurement_paths(tmp_pa
     assert preset["fields"]["scan_1"] == dict(file=0, heading="signal", unit="", rows="2:3", legend="Series A")
     assert not any(value in json.dumps(template) for value in (source.name, "1234567", "987.65", "1.23456", "ignored.cif"))
     assert not reopened.dispatch({"command": "graph_template_delete", "name": "Stack"})["graphTemplates"]
+
+
+def test_mac_transfer_between_windows_preserves_source_and_undo(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    source, destination = Workspace(), Workspace()
+    source.dispatch({"command": "analysis"})
+    source.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    staged = str(tmp_path / "plot.mdsg")
+    posted = source.dispatch({"command": "transfer_stage", "path": staged})
+    assert posted["kind"] == "analysis" and not posted["hasGraph"]
+    receive = {"command": "transfer_receive", "path": staged}
+    created = destination.dispatch({**receive, "mode": "new"})
+    assert created["graphDirty"] and not created["hasAnalysis"]
+    assert destination.editor is not None
+    doc = destination.editor.document
+    name = created["selected"]
+    first = doc.graph(name)
+    updated = destination.dispatch({**receive, "mode": "traces", "target": name, "note": "Comparison"})
+    assert updated["selected"] == name
+    assert doc.graph(name).annotations[-1].raw == "Comparison"
+    assert len(doc.graph(name).traces) == 2 * len(first.traces)
+    assert doc.graph(name).axes == first.axes
+    destination.dispatch({"command": "undo"})
+    assert doc.graph(name) == first
+    count = len(doc.render_source().waves)
+    destination.dispatch({**receive, "mode": "waves"})
+    assert len(doc.render_source().waves) > count
+    assert doc.graph(name) == first
+    destination.dispatch({"command": "undo"})
+    assert len(doc.render_source().waves) == count
+    other = destination.dispatch({**receive, "mode": "graph"})
+    assert other["selected"] != name
+    assert {g["id"] for g in other["graphTargets"]} == {name, other["selected"]}
+
+
+def test_mac_save_inactive_document_and_fit_axes(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    graph = workspace.dispatch({"command": "transfer"})
+    assert graph["analysisDirty"] and graph["graphDirty"]
+    session = str(tmp_path / "analysis.mdss")
+    save = {"command": "save_document", "kind": "analysis", "path": session}
+    result = workspace.dispatch(save)
+    assert result["kind"] == "graph" and result["analysisPath"] == session
+    assert not result["analysisDirty"] and result["graphDirty"]
+    assert load_session(Path(session)).datasets
+    workspace.dispatch({"command": "axis", "axis": "bottom", "label": "X", "limits": [15, 32]})
+    workspace.dispatch({"command": "fit_all_axes"})
+    assert workspace.editor is not None
+    doc = workspace.editor.document
+    assert all(a.limits is None for a in doc.graph(graph["selected"]).axes)
+    workspace.dispatch({"command": "undo"})
+    assert any(a.limits == (15, 32) for a in doc.graph(graph["selected"]).axes)
+    workspace.dispatch({"command": "resume", "value": "analysis"})
+    path = str(tmp_path / "graph.mdsg")
+    result = workspace.dispatch({**save, "kind": "graph", "path": path})
+    assert result["graphPath"] == path and not result["hasUnsaved"]
+    assert result["kind"] == "analysis" and result["path"] == session
