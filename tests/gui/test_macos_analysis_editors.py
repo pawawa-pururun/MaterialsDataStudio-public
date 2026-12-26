@@ -73,3 +73,6 @@ def test_heat_capacity_drag_exclusions_preserve_fit_bounds(workspace):
     assert not cleared["excludedTemperatures"]
     squared = workspace.dispatch({"command": "tab", "group": "plot", "index": 1})
     assert squared["excludedTemperatures"] is None
+    with pytest.raises(ValueError, match="Cp–T"):
+        workspace.dispatch({"command": "analysis_range", "token": squared["plotInfo"]["token"],
+                            "bounds": [16, 64], "exclude": True})

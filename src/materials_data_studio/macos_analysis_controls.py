@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from materials_data_studio.macos_analysis import CustomPlot, Heat, Magnetization, Transport
 from materials_data_studio.macos_fields import Choice, Flag, Integer, Scalar, Text
@@ -126,8 +126,12 @@ def describe(widget: Any) -> list[dict[str, Any]]:
     return view
 
 
+def _is_heat_capacity_plot(widget: object) -> TypeGuard[Heat]:
+    return isinstance(widget, Heat) and widget.plot_tabs.currentIndex() == 0
+
+
 def heat_exclusions(widget: Any) -> tuple[tuple[float, float], ...] | None:
-    if not isinstance(widget, Heat) or widget.plot_tabs.currentIndex() != 0:
+    if not _is_heat_capacity_plot(widget):
         return None
     try:
         return tuple((lo, hi) for lo, hi in widget._excluded() if 0 <= lo < hi <= widget.de_max.maximum())
@@ -205,7 +209,7 @@ def set_fit_range(widget: Any, bounds: list[float], *, exclude: bool = False) ->
             or round(low, first.decimals()) >= round(high, last.decimals())):
         raise ValueError("Choose a distinct lower and upper bound within the fit limits.")
     if exclude:
-        if heat_exclusions(widget) is None:
+        if not _is_heat_capacity_plot(widget):
             raise ValueError("Select a heat capacity interval in the Cp–T plot.")
         previous = widget.excluded_ranges.text().strip()
         value = (previous + ", " if previous else "") + f"{low:.4f}-{high:.4f}"

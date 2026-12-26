@@ -319,6 +319,9 @@ def test_template_preview_leaves_document_and_staged_files_untouched(qtbot, tmp_
     staged = workspace.dispatch({"command": "template_files", "paths": [str(path)]})
     bindings = {item["suggestedRoles"][0]: item["id"] for item in staged["fileColumns"]}
     request = dict(name="lines", bindings=bindings, palette="custom:Pair")
+    for unknown in ("missing", "custom:missing"):
+        with pytest.raises(ValueError, match="Unknown figure palette"):
+            workspace.dispatch(dict(request, command="graph_template_standard", palette=unknown))
     preview = workspace.dispatch(dict(request, command="template_preview"))
     assert base64.b64decode(preview["templatePreview"]).startswith(b"\x89PNG")
     assert preview["previewUnchanged"] and not preview["items"] and not preview["canUndo"]

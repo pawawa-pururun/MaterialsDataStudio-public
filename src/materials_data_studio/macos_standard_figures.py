@@ -5,10 +5,11 @@ from dataclasses import replace
 from itertools import cycle
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, TypeGuard
 
 from materials_data_studio.graph_mcp.inputs import MAX_CELLS
 from materials_data_studio.plotting.colors import igor_color
+from materials_data_studio.plotting.palettes import FIGURE_PALETTES, PaletteId
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_templates import (
     SERIES_STYLES,
@@ -173,6 +174,10 @@ def bind_column(request: dict[str, Any], key: str, column: InputColumn, default_
     return Binding(column, unit, rows)
 
 
+def _is_standard_palette(name: str) -> TypeGuard[PaletteId]:
+    return name in FIGURE_PALETTES
+
+
 def build(document: EditableGraphDocument, request: dict[str, Any],
           files: dict[str, InputColumn] | None = None, cancelled: Event | None = None) -> tuple[str, GraphState]:
     kind: TemplateKind = request["name"]
@@ -244,6 +249,8 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
         if not custom:
             raise ValueError("Unknown figure palette.")
         palette = "journal_classic"
+    if not _is_standard_palette(palette):
+        raise ValueError("Unknown figure palette.")
     selected_graph, result = add_template(
         document,
         TemplateRequest(
