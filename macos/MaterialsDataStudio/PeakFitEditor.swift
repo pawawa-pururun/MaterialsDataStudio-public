@@ -216,7 +216,7 @@ struct PeakFitEditor: View {
                 Menu("Export Fit") {
                     if !fit.sequenceFit {
                         Button("Plot with results") {
-                            if !model.workspace.hasGraph || model.mayReplace() { model.run("peak_fit_transfer") }
+                            model.replacing("graph") { model.run("peak_fit_transfer") }
                         }
                         Divider()
                     }

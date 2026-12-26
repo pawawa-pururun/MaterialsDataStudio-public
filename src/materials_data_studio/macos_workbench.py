@@ -29,6 +29,43 @@ if TYPE_CHECKING:
     from materials_data_studio.macos_session import AnalysisSession
 
 
+def recipe_step_defaults(dataset: Dataset | None) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Only suggest model inputs supplied by the selected measurement type."""
+    if dataset is None:
+        return {}, []
+    keys = [key for key, array in {**dataset.raw_data, **dataset.processed_data}.items()
+            if array.ndim == 1 and array.dtype.kind in "biuf"]
+    steps: dict[str, dict[str, Any]] = {
+        "settings": {"normalization": "max_100", "scale": 1.0, "offset": 0.0},
+    }
+    if dataset.module_type.value == "xrd":
+        steps.update(background={"smoothness": 1e5, "convergence_ratio": 0.01, "max_iterations": 50},
+                     clear_background={})
+    kind = dataset.metadata.get("ppms_kind")
+    if dataset.metadata.get("generic_columns"):
+        steps.update(derive_column={"name": "Derived", "symbol": "derived", "expression": "sample_moles",
+                                    "key": "derived_recipe"}, recalculate_columns={})
+    if len(keys) >= 2:
+        steps["expression_fit"] = dict(expression="a*x+b", minimum_x=0.0, maximum_x=300.0, x=keys[0], y=keys[1])
+    columns: tuple[str, ...] = ()
+    if kind == "heat_capacity":
+        columns = ("__heat_temperature", "__heat_cp_molar", "__heat_sigma")
+        inputs = dict(x=columns[0], y=columns[1], sigma=None, minimum_k=2.0)
+        steps["low_temperature"] = dict(inputs, maximum_k=10.0, fix_gamma_zero=False)
+        steps["debye_einstein"] = dict(inputs, maximum_k=300.0, n_einstein=2)
+    elif kind == "resistivity":
+        columns = ("__transport_temperature", "__transport_value", "__transport_sigma")
+        bridge = next(iter(dataset.metadata.get("bridge_settings", {})), 1)
+        steps["arrhenius"] = dict(x=columns[0], y=columns[1], sigma=None, minimum_k=2.0, maximum_k=300.0,
+                                  bridge=int(bridge), vertical_source="resistivity")
+        steps["mott_vrh"] = dict(steps["arrhenius"], dimension=3)
+    elif dataset.module_type.value == "mpms" and {"moment_emu", "temperature_k", "field_oe"} <= dataset.raw_data.keys():
+        columns = ("__mpms_temperature", "__mpms_inverse")
+        steps["curie_weiss"] = dict(x=columns[0], y=columns[1], branch="ZFC", minimum_k=100., maximum_k=300.,
+                                    c_init=1.0, fix_c=False, fix_chi0=False)
+    return steps, [*keys, *columns]
+
+
 class Workbench:
     def __init__(self, window: AnalysisSession) -> None:
         self.window = window
@@ -65,6 +102,8 @@ class Workbench:
         self.set_scope(request)
         datasets = self.selection()
         if action == "scope":
+            self.preview = None
+            self.messages = []
             return None
         if action == "save_samples":
             registry = parse_registry(request["samples"])
@@ -80,6 +119,9 @@ class Workbench:
         if action == "compare":
             method, parameter = request["parameter"].split(" / ", 1)
             return comparison_plot(datasets, method, parameter, request["condition"])
+        if action in {"capture", "load"}:
+            self.preview = None
+            self.messages = []
         if action == "capture":
             if not datasets:
                 raise ValueError("Select a dataset with recorded processing steps.")
@@ -90,6 +132,9 @@ class Workbench:
             return None
         if action not in {"save", "inspect", "preview", "apply"}:
             raise ValueError("Unknown Workbench action.")
+        if self.recipe != request["recipe"]:
+            self.preview = None
+            self.messages = []
         self.recipe = request["recipe"]
         if len(self.recipe.encode("utf-8")) > 2 * 1024**2:
             raise ValueError("Recipe is too large.")
@@ -143,6 +188,7 @@ class Workbench:
 
     def snapshot(self) -> dict[str, Any]:
         datasets = self.selection()
+        defaults, columns = recipe_step_defaults(datasets[0] if datasets else None)
         rows = result_rows(datasets, include_stale=self.include_stale)
         samples = self.window.state.axis_settings.get("sample_registry", {})
         return {"datasets": [{"id": d.dataset_id, "name": d.display_name, "detail": d.module_type.value.upper()}
@@ -156,4 +202,5 @@ class Workbench:
                 "history": json.dumps([{"dataset": item.display_name, "source_sha256": item.source_hash,
                                          "operations": item.metadata.get("processing_history", []), "last_recipe": item.metadata.get("last_recipe")}
                                         for item in datasets], ensure_ascii=False, indent=2),
+                "stepDefaults": json.dumps(defaults, ensure_ascii=False), "numericKeys": columns,
                 "recipe": self.recipe, "messages": self.messages, "busy": bool(self.jobs)}

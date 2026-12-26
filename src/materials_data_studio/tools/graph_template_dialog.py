@@ -55,9 +55,12 @@ from materials_data_studio.tools.graph_templates import (
     TemplateRequest,
     add_template,
     clean_label,
+    heading_key,
     heading_parts,
+    match_column,
     parse_wavelength,
     read_template_table,
+    series_columns,
     template_slots,
 )
 from materials_data_studio.tools.pxp_model import PxpWave
@@ -154,20 +157,6 @@ class PhaseControls(QWidget):
 def _key(column: InputColumn) -> tuple[Path | str, int]:
     source = column.source
     return (source.id if isinstance(source, PxpWave) else source.path, column.index)
-
-
-def _heading_key(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", text.casefold().replace("θ", "theta")).strip("_")
-
-
-def _match_column(slot: Slot, candidates: list[tuple[int, InputColumn]]) -> int:
-    names = [(i, _heading_key(column.title)) for i, column in candidates]
-    for hint in map(_heading_key, slot.hints):
-        exact = [i for i, name in names if name == hint]
-        matches = exact or [i for i, name in names if name.endswith("_" + hint)]
-        if matches:
-            return matches[0] if len(matches) == 1 else 0
-    return 0
 
 
 class GraphTemplateDialog(QDialog):
@@ -684,7 +673,7 @@ class GraphTemplateDialog(QDialog):
         if self.uses_separate_scans():
             count = len(self.tables)
         elif self.tables:
-            titles = [_heading_key(column.title) for column in self.columns if column.source is self.tables[0]]
+            titles = [heading_key(column.title) for column in self.columns if column.source is self.tables[0]]
             # Numbered scan headers in the baseline table have an explicit
             # ordering. Other columns can be assigned by increasing Scans.
             for index in range(1, len(titles) + 1):
@@ -739,12 +728,9 @@ class GraphTemplateDialog(QDialog):
         if self.current_kind() in SERIES_STYLES:
             if len(self.tables) > 1 or not candidates:
                 return 0
-            x = _match_column(template_slots("xy")[0], candidates) or candidates[0][0]
-            if slot.key == "x":
-                return x
-            ys = [i for i, _ in candidates if i != x]
-            index = int(slot.key.split("_")[1]) - 1
-            return ys[index] if index < len(ys) else 0
+            order = series_columns(candidates)
+            index = 0 if slot.key == "x" else int(slot.key.split("_")[1])
+            return order[index] if index < len(order) else 0
         if self.current_kind() in {"xrd_stack", "xrd_parent"} and self.uses_separate_scans():
             scan = re.fullmatch(r"(angle|scan)_([1-9][0-9]*)", slot.key)
             if slot.key == "angle" or scan is not None:
@@ -752,12 +738,9 @@ class GraphTemplateDialog(QDialog):
                 if index < len(self.tables):
                     selected = [(i, column) for i, column in candidates if column.source is self.tables[index]]
                     is_angle = scan is None or scan[1] == "angle"
-                    angle_slot, intensity_slot = template_slots("xrd_stack")
-                    angle = _match_column(angle_slot, selected) or selected[0][0]
-                    return angle if is_angle else _match_column(intensity_slot, [
-                        (i, column) for i, column in selected if i != angle
-                    ]) or next(i for i, _column in selected if i != angle)
-        chosen = _match_column(slot, candidates)
+                    order = series_columns(selected, diffraction=True)
+                    return order[int(not is_angle)] if order else 0
+        chosen = match_column(slot, candidates)
         if chosen:
             return chosen
         if len(candidates) == 2:

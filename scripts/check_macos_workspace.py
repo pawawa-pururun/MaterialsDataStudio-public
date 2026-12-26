@@ -88,6 +88,14 @@ def check(work: Path) -> None:
         ("settings-ja-update", session, True, "preferences"),
         ("graph-import", graph, True, "graph_import_open"),
         ("graph-template-ja-light", graph, False, "template"),
+        ("graph-gallery-ja-dark", graph, True, "gallery"),
+        ("graph-layout", graph, False, "panels"),
+        ("graph-analysis-ja-dark", graph, True, "analysis"),
+        ("analysis-transfer-ja-light", session, False, "transfer"),
+        ("analysis-recipe", session, False, "recipe"),
+        ("phase-ja-dark-narrow", session, True, "phase_open"),
+        ("phase-light-narrow", session, False, "phase_open"),
+        ("graph-light-narrow", graph, False, ""),
     ):
         capture = work / f"{name}.png"
         capture.unlink(missing_ok=True)
@@ -121,6 +129,7 @@ def check(work: Path) -> None:
         )
         with Image.open(capture) as image:
             minimum_width, minimum_height = {
+                "panels": (730, 520), "gallery": (720, 540), "analysis": (748, 510), "transfer": (530, 440),
                 "recovery_list": (760, 420), "preferences": (600, 500), "template": (620, 510),
             }.get(tool, (800 if tool else 820, 520))
             if image.width < minimum_width or image.height < minimum_height or len(image.convert("RGB").getcolors(128) or []) == 1:

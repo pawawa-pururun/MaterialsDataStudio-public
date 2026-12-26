@@ -59,6 +59,12 @@ signing identity and notarytool profile through the build script.
 
 ## SwiftUI workspace on Apple Silicon
 
+Use ⌘K to search for actions and ⇧⌘K for Graph Commands. Drop documents to open them or measurement files to import data on the home screen or in a workspace. Pin frequently used documents in Recents.
+
+Choose **Send to Graph Editor** to start a document in a new window or add a graph, traces or waves to an open document. Check the axes and units before appending traces. Units are preserved without conversion. Undo removes the entire addition in one step.
+
+Search the XRD inspector for settings, background processing and actions for all datasets. Preview CIF changes by simulation. In Analysis Workbench, edit recipe steps individually or import and export JSON.
+
 The standard Mac build opens the native workspace. The optional `--swiftui`
 argument adds a review label to the DMG filename. In the Welcome window, choose
 **Materials Analysis** or **Graph Editor** under **Start a Workspace**. Select a recent

@@ -19,20 +19,19 @@ struct FormattingTarget: Decodable, Identifiable {
 struct FormattingInspector: View {
     @ObservedObject var model: WorkspaceModel
     let targets: [FormattingTarget]
-    @State private var selection = ""
     @State private var changes: [String: String] = [:]
     @State private var axes = Set<String>()
     @State private var search = ""
 
     private var target: FormattingTarget? {
-        targets.first { $0.id == selection } ?? targets.first
+        targets.first { $0.id == model.formatTarget } ?? targets.first
     }
 
     var body: some View {
         if let target {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Detailed Formatting").font(.headline)
-                Picker("Format", selection: Binding(get: { target.id }, set: { selection = $0 })) {
+                Picker("Format", selection: Binding(get: { target.id }, set: { model.formatTarget = $0 })) {
                     ForEach(targets) { item in
                         HStack {
                             Text(LocalizedStringKey(item.kind.capitalized))
@@ -78,6 +77,10 @@ struct FormattingInspector: View {
                     }
                 }
                 Divider()
+            }
+            .onChange(of: target.id) { _, _ in
+                changes.removeAll()
+                axes.removeAll()
             }
             .onChange(of: target.id) { _, _ in changes.removeAll(); axes.removeAll() }
         }

@@ -68,7 +68,7 @@ struct SequenceEditor: View {
                 }
                 settings(state)
                 HSplitView {
-                    List(state.rows) { row in pattern(row) }
+                    List(state.rows) { row in pattern(row, conditionLabel: conditionLabel(state)) }
                         .frame(minWidth: 520)
                         .disabled(state.busy || model.busy)
                     if let preview {
@@ -91,6 +91,10 @@ struct SequenceEditor: View {
                             .disabled(!state.queued)
                         Button("Stop") { model.run("sequence_stop") }
                     } else {
+                        if let hint = runHint(state) {
+                            Text(hint).font(.callout).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Button("Run") {
                             model.run("sequence_run", ["minimum": minimum, "maximum": maximum])
                         }.disabled(!canRun(state))
@@ -177,7 +181,7 @@ struct SequenceEditor: View {
                 unit = state.unit
                 editLabels = true
             } label: {
-                Label("\(state.variable) (\(state.unit))", systemImage: "pencil")
+                Label(conditionLabel(state), systemImage: "pencil").lineLimit(1).help(conditionLabel(state))
             }
             .disabled(state.busy || model.busy)
             .popover(isPresented: $editLabels) { labelEditor }
@@ -188,18 +192,31 @@ struct SequenceEditor: View {
         if let box = state.choices[key] {
             Picker(label, selection: Binding(get: { box.index }, set: { model.run("sequence_" + key, ["index": $0]) })) {
                 if box.index == -1 { Text("—").tag(-1) }
-                ForEach(box.items.indices, id: \.self) { i in Text(box.items[i]).tag(i) }
+                ForEach(box.items.indices, id: \.self) { i in
+                    let raw = box.items[i]
+                    let userLabel = key == "phase" || (key == "sequences_box" && raw != "New sequence")
+                    Text(verbatim: userLabel ? raw : NSLocalizedString(raw, comment: "")).tag(i)
+                }
             }
         }
     }
 
-    private func canRun(_ state: RefinementState) -> Bool {
-        state.rows.contains { $0.enabled } && (state.choices["phase"]?.index ?? -1) >= 0
-            && !state.rows.contains { row in
-                if let draft = conditions[row.id] { return draft != row.condition }
-                return false
-            }
+    private func conditionLabel(_ state: RefinementState) -> String {
+        let variable = ["Pressure", "Temperature"].contains(state.variable)
+            ? NSLocalizedString(state.variable, comment: "") : state.variable
+        return state.unit.isEmpty ? variable : "\(variable) (\(state.unit))"
     }
+
+    private func runHint(_ state: RefinementState) -> LocalizedStringKey? {
+        if (state.choices["phase"]?.index ?? -1) < 0 { return "Select a phase or import a CIF first." }
+        if !state.rows.contains(where: { $0.enabled }) { return "Check at least one measured pattern." }
+        for row in state.rows {
+            if let draft = conditions[row.id], draft != row.condition { return "Press Return to confirm the edited condition." }
+        }
+        return nil
+    }
+
+    private func canRun(_ state: RefinementState) -> Bool { runHint(state) == nil }
 
     private func update(_ row: RefinementState.Pattern, _ enabled: Bool) {
         model.run("sequence_pattern", ["id": row.id, "enabled": enabled,
@@ -208,16 +225,23 @@ struct SequenceEditor: View {
         }
     }
 
-    private func pattern(_ row: RefinementState.Pattern) -> some View {
+    private func pattern(_ row: RefinementState.Pattern, conditionLabel: String) -> some View {
         VStack(alignment: .leading) {
             HStack {
                 if row.reference { Image(systemName: "star.fill").help("Reference") }
                 Toggle(row.name, isOn: Binding(get: { row.enabled }, set: { update(row, $0) }))
                     .lineLimit(1).help(row.name)
                 Spacer()
-                TextField("Condition", text: Binding(get: { conditions[row.id] ?? row.condition },
-                                                     set: { conditions[row.id] = $0 }), prompt: Text("300"))
-                    .frame(width: 95).onSubmit { update(row, row.enabled) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(conditionLabel).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).help(conditionLabel)
+                    TextField("Condition", text: Binding(get: { conditions[row.id] ?? row.condition },
+                                                         set: { conditions[row.id] = $0 }), prompt: Text("300"))
+                        .labelsHidden()
+                        .accessibilityLabel(Text(conditionLabel))
+                        .onSubmit { update(row, row.enabled) }
+                }
+                .frame(width: 107)
                 if let draft = conditions[row.id], draft != row.condition {
                     Button { update(row, row.enabled) } label: { Image(systemName: "checkmark.circle") }
                         .help("Apply")
@@ -336,7 +360,7 @@ struct SequenceEditor: View {
 
     private func transfer(_ options: [String: Any]) {
         showGraph = false
-        if !model.workspace.hasGraph || model.mayReplace() {
+        model.replacing("graph") {
             model.run("sequence_graph", options)
         }
     }

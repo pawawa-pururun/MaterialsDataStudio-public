@@ -167,8 +167,8 @@ struct FigureCanvas: View {
                         "dx": event.translation.width / (size.width * info.rect[2]),
                         "dy": -event.translation.height / (size.height * info.rect[3])])
                 } else if area.width > 6 && area.height > 6 && info.x != info.y {
-                    let a = info.values(event.startLocation, size: size)
-                    let b = info.values(event.location, size: size)
+                    let a = info.values(CGPoint(x: area.minX, y: area.minY), size: size)
+                    let b = info.values(CGPoint(x: area.maxX, y: area.maxY), size: size)
                     model.run("graph_zoom", ["graph": info.name, "bounds": [info.x: [a[0], b[0]], info.y: [a[1], b[1]]]])
                 }
             }
@@ -207,15 +207,22 @@ struct FigureCanvas: View {
                     } else { reading = "" }
                 }
                 .onTapGesture { location in
-                    guard let info = model.workspace.geometry, let onSelectTarget else { return }
-                    if let hit = clickableTarget(location, info) {
+                    guard let name = model.workspace.selected, let onSelectTarget, !model.busy,
+                          size.width > 0, size.height > 0 else { return }
+                    if let info = model.workspace.geometry, let hit = clickableTarget(location, info) {
                         onSelectTarget(hit.kind ?? "annotation", hit.id)
-                    } else if box(info.rect).contains(location) {
-                        onSelectTarget("plot", "")
+                    } else {
+                        Task { @MainActor in
+                            let hit = await model.pickGraph(name, u: location.x / size.width, v: 1 - location.y / size.height)
+                            guard name == model.workspace.selected, image === model.preview else { return }
+                            onSelectTarget(hit?.name ?? "plot", hit?.id ?? "")
+                        }
                     }
                 }
                 .gesture(drag)
                 .accessibilityLabel("Scientific figure")
+                .help("Drag a rectangle to change the exported axes. Pinch to magnify the preview only.")
+                .accessibilityHint("Drag a rectangle to change the exported axes. Pinch to magnify the preview only.")
                 .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 58)
                 .frame(minWidth: space.width, minHeight: space.height)
         }
@@ -223,7 +230,9 @@ struct FigureCanvas: View {
             state = value.magnification
         }.onEnded { zoom = max(0.25, min(6, zoom * $0.magnification)) })
         .overlay(alignment: .topLeading) {
-            if !reading.isEmpty {
+            if selection != nil {
+                Text("Editing axes or annotation").font(.caption).padding(6).background(.regularMaterial).allowsHitTesting(false)
+            } else if !reading.isEmpty {
                 Text(reading)
                     .font(.caption.monospacedDigit())
                     .padding(.horizontal, 10)
@@ -243,47 +252,133 @@ struct PanelEditor: View {
     @State private var columns = 2
     @State private var names = ["", "", "", ""]
     @State private var format = "pdf"
-    private var count: Int { columns == 2 ? 4 : 3 }
+    @State private var title = "Figure"
+    @State private var sharing = "none"
+    @State private var editing: String?
+    @State private var error: String?
+
     private var candidates: [WorkspaceItem] {
         (model.workspace.items ?? []).filter { $0.canPanel == true }
     }
+    private var ready: Bool {
+        names.contains { !$0.isEmpty } && !model.busy
+    }
+
+    private func preset(_ count: Int, columns: Int) {
+        self.columns = columns
+        let selected = names.filter { !$0.isEmpty }
+        names = selected + Array(repeating: "", count: max(0, count - selected.count))
+    }
+
+    private func perform(_ command: String, _ values: [String: Any]) {
+        error = nil
+        model.run(command, values) { success in
+            if success { dismiss() }
+            else { error = model.error; model.error = nil }
+        }
+    }
+
+    private var placement: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("Layout")
+                Button("1 × 3") { preset(3, columns: 3) }
+                Button("3 × 1") { preset(3, columns: 1) }
+                Button("2 × 2") { preset(4, columns: 2) }
+                Spacer()
+                Stepper("Columns: \(columns)", value: $columns, in: 1...max(1, names.count))
+                    .fixedSize()
+            }
+            Picker("Shared axes", selection: $sharing) {
+                Text("Independent").tag("none")
+                Text("X").tag("x")
+                Text("Y").tag("y")
+                Text("X and Y").tag("xy")
+            }.pickerStyle(.segmented)
+            ScrollView([.vertical, .horizontal]) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(205)), count: columns), spacing: 12) {
+                    ForEach(names.indices, id: \.self) { i in
+                        slot(i)
+                    }
+                }.padding(10)
+            }.background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+            HStack {
+                Button("Add panel", systemImage: "plus") { names.append("") }
+                Spacer()
+                Text("Empty cells are kept.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func slot(_ index: Int) -> some View {
+        VStack {
+            Picker("Graph", selection: Binding(get: { names.indices.contains(index) ? names[index] : "" }, set: {
+                if names.indices.contains(index) { names[index] = $0 }
+            })) {
+                Text("Empty").tag("")
+                ForEach(candidates) { Text(verbatim: $0.name).tag($0.id) }
+            }.labelsHidden().frame(maxWidth: .infinity)
+            HStack {
+                Text("#\(index + 1)").monospacedDigit()
+                Spacer()
+                Button("Move earlier", systemImage: "arrow.left") { names.swapAt(index, index - 1) }.disabled(index == 0)
+                Button("Move later", systemImage: "arrow.right") { names.swapAt(index, index + 1) }
+                    .disabled(index + 1 >= names.count)
+                Button("Remove panel", systemImage: "minus.circle") {
+                    names.remove(at: index)
+                    columns = min(columns, names.count)
+                }.disabled(names.count == 1)
+            }.labelStyle(.iconOnly)
+        }.padding(10).background(.background, in: RoundedRectangle(cornerRadius: 8))
+    }
 
     var body: some View {
-        VStack {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Arrange panels…").font(.title3.bold())
+                Spacer()
+                TextField("Layout name", text: $title).disabled(editing != nil).frame(width: 210)
+            }
             if candidates.isEmpty {
                 Text("Multi-panel export requires individual graphs.").foregroundStyle(.secondary)
             }
-            Picker("Layout", selection: $columns) {
-                Text("2 × 2").tag(2)
-                Text("1 × 3").tag(3)
-                Text("3 × 1").tag(1)
-            }.pickerStyle(.segmented)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: columns)) {
-                ForEach(0..<count, id: \.self) { i in
-                    Picker(["(a)", "(b)", "(c)", "(d)"][i], selection: $names[i]) {
-                        Text("Select a Graph").tag("")
-                        ForEach(candidates) { Text($0.name).tag($0.id) }
-                    }
-                }
-            }
-            Picker("Format", selection: $format) {
-                Text("PDF").tag("pdf")
-                Text("SVG").tag("svg")
-            }
+            placement
+            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+            Divider()
             HStack {
-                if model.busy { TaskStatus(model: model) }
-                Spacer()
-                Button("Cancel") { dismiss() }.disabled(model.busy)
+                Picker("Format", selection: $format) {
+                    Text("PDF").tag("pdf")
+                    Text("SVG").tag("svg")
+                }.labelsHidden().frame(width: 86)
                 Button("Export…") {
                     guard let path = model.destination(suffix: format) else { return }
-                    let options: [String: Any] = ["panels": Array(names.prefix(count)), "columns": columns]
-                    model.run("export", ["path": path, "options": options]) { if $0 { dismiss() } }
-                }.disabled(candidates.isEmpty || names.prefix(count).contains("") || model.busy)
+                    let options: [String: Any] = ["panels": names, "columns": columns, "sharing": sharing]
+                    perform("export", ["path": path, "options": options])
+                }.disabled(!ready)
+                Text("Export adds letters.").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(editing == nil ? LocalizedStringKey("Add layout") : LocalizedStringKey("Update layout")) {
+                    perform("arrange_panels", ["title": title, "panels": names, "columns": columns,
+                                               "sharing": sharing, "updating": editing ?? ""])
+                }.disabled(!ready).keyboardShortcut(.defaultAction)
             }
-        }.padding().frame(width: 580)
+        }
+        .padding(20).frame(width: 730, height: 520).disabled(model.busy)
+        .interactiveDismissDisabled(model.busy)
+        .onAppear {
+            if let grid = model.workspace.panelGrid, let current = model.workspace.selected {
+                editing = current
+                title = current
+                names = grid.names
+                columns = grid.columns
+                sharing = grid.sharing
+            } else if let current = model.workspace.selected, candidates.contains(where: { $0.id == current }) {
+                names[0] = current
+            }
+        }
     }
 }
-
 struct WorkspaceAction: Identifiable {
     let id = UUID()
     let name: String

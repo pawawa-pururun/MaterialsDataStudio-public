@@ -10,7 +10,6 @@ struct WorkspaceView: View {
     @Binding var showSidebar: Bool
     @State private var filter = ""
     @State private var tableIsWave: Bool?
-    @State private var showCommands = false
     @State private var showCreateGraph = false
     @State private var showPlotExport = false
     @State private var showGraphImport = false
@@ -23,7 +22,8 @@ struct WorkspaceView: View {
     @State private var removal: WorkspaceItem?
     @State private var editedName = ""
     @State private var editedTags = ""
-    @State private var utility: UtilityKind?
+    @Environment(\.openWindow) private var openWindow
+    @State private var sections: Set<String> = []
     @State private var showWorkbench = false
     @State private var showRecovery = false
     @State private var dataset: WorkspaceItem?
@@ -32,7 +32,6 @@ struct WorkspaceView: View {
     @State private var cvd = 0
     @State private var tab = 0
     @State private var focusedAxis: String?
-    @State private var showPanels = false
     @State private var dropTargeted = false
     @State private var showProgress = false
 
@@ -52,9 +51,12 @@ struct WorkspaceView: View {
             .sheet(isPresented: $model.showingTemplateGallery) { TemplateGallerySheet(model: model) }
             .sheet(isPresented: $model.showingPaletteEditor) { CustomPaletteEditor(model: model) }
             .sheet(item: $model.template) { FigureInputEditor(model: model, template: $0) }
-            .sheet(isPresented: $showPanels) { PanelEditor(model: model) }
+            .sheet(isPresented: $model.showPanelEditor) { PanelEditor(model: model) }
             .onReceive(NotificationCenter.default.publisher(for: WorkspaceModel.recentsChanged)) { note in
-                if let paths = note.object as? [String], paths != state.recents { model.workspace.recents = paths }
+                if let paths = note.object as? [String] {
+                    model.workspace.recents = paths
+                    model.workspace.pinnedPaths = note.userInfo?["pins"] as? [String]
+                }
             }
             .task(id: shouldPollAnalysis) { await pollAnalysis() }
             .alert("Materials Data Studio", isPresented: errorPresented) {
@@ -88,11 +90,15 @@ struct WorkspaceView: View {
 
     private var actions: some View {
         var commands: [WorkspaceAction] = [
-            WorkspaceAction("Open…") { model.openDocument() }
+            WorkspaceAction("Open…") { model.openDocument() },
+            WorkspaceAction("Recovery Center…") { model.run("recovery_list") },
+            WorkspaceAction("Materials Analysis") { model.openWorkspace("analysis") },
+            WorkspaceAction("Graph Editor") { model.openWorkspace("graph") },
+            WorkspaceAction("New Window") { openWindow(id: "workspace", value: UUID()) },
+            WorkspaceAction("Import Data") { model.importData() }
         ]
         if !isWelcome {
             commands.append(WorkspaceAction("Save") { model.save() })
-            commands.append(WorkspaceAction("Import Data") { model.importData() })
             if state.exportOptions != nil {
                 commands.append(WorkspaceAction("Export…") { showPlotExport = true })
                 commands.append(WorkspaceAction("Copy PDF") { model.copyFigure("pdf") })
@@ -100,6 +106,14 @@ struct WorkspaceView: View {
             }
         }
         if isGraph {
+            commands.append(WorkspaceAction("Graph Commands…") { model.showGraphCommands = true })
+            commands.append(WorkspaceAction("Load Waves…") { model.importData() })
+            if state.waves?.isEmpty == false {
+                commands.append(WorkspaceAction("Analysis and Statistics…") { model.showGraphAnalysis = true })
+            }
+            if !items.isEmpty {
+                commands.append(WorkspaceAction("Arrange panels…") { model.showPanelEditor = true })
+            }
             commands.append(WorkspaceAction("Template Gallery…") { model.showingTemplateGallery = true })
             commands.append(WorkspaceAction("Custom Palette Editor…") { model.showingPaletteEditor = true })
             for recipe in state.workflowRecipes ?? [] {
@@ -134,11 +148,12 @@ struct WorkspaceView: View {
                 for item in state.figurePalettes ?? [] {
                     commands.append(WorkspaceAction(item.name) { applyPalette(item) })
                 }
-                commands.append(WorkspaceAction("Arrange panels…") { showPanels = true })
             }
-        } else {
-            commands.append(WorkspaceAction("Graph Editor") { model.openWorkspace("graph") })
-            commands.append(WorkspaceAction("Materials Analysis") { model.openWorkspace("analysis") })
+        } else if !isWelcome {
+            commands.append(WorkspaceAction("Analysis Workbench…") { model.run("workbench_open") })
+            if state.series?.isEmpty == false {
+                commands.append(WorkspaceAction("Send to Graph Editor") { model.pendingTransfer = TransferRequest() })
+            }
             if state.module == "xrd" && !items.isEmpty {
                 commands.append(WorkspaceAction("Peak Fitting") { model.run("peak_fit_open") })
                 commands.append(WorkspaceAction("Phase Search–Match") { model.run("phase_open") })
@@ -168,12 +183,7 @@ struct WorkspaceView: View {
                 return ("Template Gallery…", { model.showingTemplateGallery = true })
             }
             if message.contains("rectangle") || message.contains("axis") || message.contains("range") || message.contains("limit") {
-                return ("Fit Axes to Data", {
-                    let axes = (state.axes ?? []).filter { !$0.id.contains("'") && !$0.id.contains("\\") }
-                    if !axes.isEmpty {
-                        model.run("graph_command", ["source": axes.map { "SetAxis/A '\($0.id)'" }.joined(separator: "\n")])
-                    }
-                })
+                return ("Fit Axes to Data", { model.run("fit_all_axes") })
             }
             if message.contains("font") || message.contains("unit") || message.contains("label") {
                 return ("Fix Figure Preflight", {
@@ -220,7 +230,9 @@ struct WorkspaceView: View {
             canvas.frame(minWidth: 318, maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
             if showInspector {
-                inspector.frame(minWidth: 240, idealWidth: 280, maxWidth: 400)
+                GeometryReader { space in
+                    inspector(width: space.size.width)
+                }.frame(minWidth: 264, idealWidth: 306, maxWidth: 420)
             }
         }
         // Keep the AppKit split dividers inside the content safe area.
@@ -228,12 +240,14 @@ struct WorkspaceView: View {
         .padding(.top, 1)
         .contentShape(Rectangle())
         .dropDestination(for: URL.self) { urls, _ in
-            model.importFiles(urls)
+            model.acceptDrop(urls)
         } isTargeted: { targeted in
             dropTargeted = targeted
         }
         .overlay {
             if dropTargeted && model.canImportFiles {
+                Text("Open documents or import data here")
+                    .padding(10).background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
                 RoundedRectangle(cornerRadius: 10)
                     .strokeBorder(Color.accentColor, lineWidth: 3)
                     .padding(4).allowsHitTesting(false)
@@ -260,7 +274,7 @@ struct WorkspaceView: View {
                 }
             }
             .sheet(isPresented: $showCreateGraph) { GraphCreationEditor(model: model) }
-            .sheet(isPresented: $showCommands) { GraphCommands(model: model) }
+            .sheet(isPresented: $model.showGraphCommands) { GraphCommands(model: model) }
             .sheet(isPresented: $showPlotExport) {
                 if let options = state.exportOptions {
                     PlotExportEditor(model: model, options: options, series: exportSeries, isGraph: isGraph)
@@ -290,7 +304,13 @@ struct WorkspaceView: View {
             .sheet(isPresented: $showSequence, onDismiss: {
                 if model.workspace.fit != nil { showPeakFit = true }
             }) { SequenceEditor(model: model).interactiveDismissDisabled() }
-            .sheet(item: $utility) { kind in UtilityEditor(kind: kind, model: model) }
+            .sheet(item: $model.pendingTransfer) { request in TransferEditor(model: model, request: request) }
+            .sheet(item: $model.addition) { operation in
+                GraphAdditionEditor(operation: operation, waves: model.availableWaves, model: model)
+            }
+            .sheet(isPresented: $model.showGraphAnalysis) {
+                GraphAnalysisEditor(model: model, initialTrace: model.traceName)
+            }
             .sheet(isPresented: $showWorkbench) { WorkbenchEditor(model: model).interactiveDismissDisabled() }
             .sheet(isPresented: $showRecovery) { RecoveryEditor(model: model).interactiveDismissDisabled() }
     }
@@ -330,7 +350,9 @@ struct WorkspaceView: View {
     private var workspaceToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             toolButton("Sidebar", "sidebar.leading") { showSidebar.toggle() }
-            toolButton("Workspaces", "rectangle.grid.2x2") { model.run("welcome") }
+            Menu { WorkspaceSwitches(model: model) } label: {
+                Label("Workspaces", systemImage: "rectangle.grid.2x2")
+            }.disabled(model.busy || model.toolIsBusy).help("Workspaces")
         }
         ToolbarItemGroup(placement: .automatic) {
             if state.analysisJobBusy == true {
@@ -340,7 +362,7 @@ struct WorkspaceView: View {
                 if !isGraph {
                     toolButton("Import Data", "plus") { model.importData() }
                     toolButton("Edit Plot in Graph Editor", "chart.xyaxis.line") {
-                        if !state.hasGraph || model.mayReplace() { model.run("transfer") }
+                        model.pendingTransfer = TransferRequest()
                     }
                     .disabled(model.preview == nil)
                     if state.module == "xrd" {
@@ -369,6 +391,11 @@ struct WorkspaceView: View {
                     Button("Load Waves…") { model.importData() }
                     Button("Create Graph or Table") { showCreateGraph = true }
                         .disabled(state.waves?.isEmpty != false)
+                    Button("Arrange panels…") { model.showPanelEditor = true }.disabled(items.isEmpty)
+                    if state.selected?.isEmpty == false && state.layoutPanels?.isEmpty != false {
+                        Divider()
+                        GraphAdditions(model: model)
+                    }
                 }
             }
             toolbarMenu("Save and Export", symbol: "square.and.arrow.up", disabled: model.busy) {
@@ -379,17 +406,6 @@ struct WorkspaceView: View {
                     .disabled(state.exportOptions == nil)
                 Button("Copy PDF") { model.copyFigure("pdf") }.disabled(model.preview == nil)
                 Button("Copy PNG") { model.copyFigure("png") }.disabled(model.preview == nil)
-                if isGraph {
-                    Button("Arrange panels…") { showPanels = true }.disabled(items.isEmpty)
-                } else if let controls = state.analysisControls {
-                    ForEach(controls) { group in
-                        ForEach(group.results, id: \.self) { result in
-                            Button {
-                                if !state.hasGraph || model.mayReplace() { model.run("transfer", ["note": result]) }
-                            } label: { Text("Annotate plot: \(String(result.prefix(36)))") }
-                        }
-                    }
-                }
                 Button("Send to Igor Pro…") { model.run("send_to_igor") }
                     .disabled(model.preview == nil)
             }
@@ -405,15 +421,17 @@ struct WorkspaceView: View {
     private var secondaryCommands: some ToolbarContent {
         toolbarMenu("More", symbol: "ellipsis") {
             if isGraph {
-                Button("Graph Commands…") { showCommands = true }
-                    .keyboardShortcut("k")
+                Button("Graph Commands…") { model.showGraphCommands = true }
+                Button("Analysis and Statistics…") { model.showGraphAnalysis = true }
+                    .disabled(state.waves?.isEmpty != false)
+                Button("Finishing") { showInspector = true; tab = 3 }
             } else if !isWelcome {
                 Button("Analysis Workbench…") { model.run("workbench_open") }
                     .keyboardShortcut("a", modifiers: [.command, .shift])
                     .disabled(model.busy || model.toolIsBusy)
             }
             ForEach(UtilityKind.allCases) { kind in
-                Button(kind.title) { utility = kind }
+                Button(kind.title) { openWindow(id: "utility", value: kind) }
                     .disabled(model.busy || model.toolIsBusy)
             }
             Divider()
@@ -675,12 +693,18 @@ struct WorkspaceView: View {
                             .padding(8)
                     } else if let image = model.preview {
                         FigureCanvas(model: model, image: image, space: geometry.size, zoom: $zoom, paper: paper, cvd: cvd) { kind, targetID in
-                            if kind == "axis" {
+                            showInspector = true
+                            model.formatTarget = kind + ":" + targetID
+                            if kind == "trace" {
+                                model.selectedTrace = state.traces?.first { $0.id == targetID }?.selectionKey ?? ""
+                                tab = 0
+                            } else if kind == "axis" {
                                 focusedAxis = targetID
                                 tab = 1
                             } else if kind == "legend" || kind == "annotation" {
                                 tab = 2
                             } else {
+                                if kind == "plot" { model.formatTarget = "geometry:" + (state.selected ?? "") }
                                 tab = 0
                             }
                         }
@@ -777,7 +801,7 @@ struct WorkspaceView: View {
         .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
     }
 
-    private var inspector: some View {
+    private func inspector(width: CGFloat) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let table = state.table {
@@ -796,221 +820,238 @@ struct WorkspaceView: View {
                         }.labelStyle(.iconOnly)
                     }
                 } else if isGraph {
-                    Picker("Inspector", selection: $tab) {
-                        Text("Appearance").tag(0)
-                        Text("Axes").tag(1)
-                        Text("Fit & notes").tag(2)
-                    }.labelsHidden().pickerStyle(.segmented)
-                    FigureTemplateControls(model: model)
-                    if tab == 0 {
-                        if state.selected?.isEmpty == false {
-                            HStack(spacing: 6) {
-                                StyleKitControls(model: model)
-                                WorkflowRecipeControls(model: model)
-                                Button {
-                                    model.run("auto_polish") { ok in
-                                        if ok { model.showToast(String(localized: "Figure polished")) }
-                                    }
-                                } label: {
-                                    Label("Auto-Polish", systemImage: "wand.and.stars")
-                                }
-                                .disabled(model.busy)
-                                .help("Apply publication ticks, typography, box frame and non-overlapping legend")
-                            }
-                            if let issues = state.preflightIssues {
-                                PreflightSection(issues: issues, model: model)
-                            }
-                        }
-                        if let traces = state.traces, !traces.isEmpty {
-                            Menu("Color palette") {
-                                ForEach(state.figurePalettes ?? []) { item in
-                                    Button { applyPalette(item) } label: {
-                                        HStack {
-                                            Text(verbatim: item.name)
-                                            if let colors = item.colors, !colors.isEmpty {
-                                                PaletteSwatch(colors: colors)
-                                            }
-                                        }
-                                    }
-                                }
-                                Divider()
-                                Button("Custom Palette Editor…") { model.showingPaletteEditor = true }
-                                let customItems = (state.figurePalettes ?? []).filter { $0.detail == "custom" }
-                                if !customItems.isEmpty {
-                                    Menu("Delete Custom Palette…") {
-                                        ForEach(customItems) { item in
-                                            Button(item.name, role: .destructive) {
-                                                model.run("custom_palette_delete", ["name": item.name])
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
-                        }
-                        if let panels = state.layoutPanels, !panels.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Layout Panels").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                ForEach(panels) { panel in
-                                    Button {
-                                        model.run("select", ["value": panel.id])
-                                    } label: {
-                                        HStack {
-                                            Text(panel.name).lineLimit(1)
-                                            Spacer()
-                                            if let detail = panel.detail, !detail.isEmpty {
-                                                Text(detail).font(.caption).foregroundStyle(.secondary)
-                                            }
-                                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                                        }
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                        if let annotations = state.annotations, !annotations.isEmpty, state.layoutPanels?.isEmpty == false {
-                            AnnotationListEditor(annotations: annotations, model: model).id(state.selected)
-                        }
-                        if let targets = state.formatting, !targets.isEmpty {
-                            FormattingInspector(model: model, targets: targets).id(state.selected)
-                        }
-                    } else if tab == 1 {
-                        ForEach(state.axes ?? []) { axis in
-                            AxisEditor(
-                                axis: axis,
-                                initiallyExpanded: focusedAxis == axis.id || (state.axes?.count == 1),
-                                inLayout: state.inLayout == true
-                            ) { values in
-                                model.run("axis", values)
-                            }.id("\(axis.id)-\(focusedAxis == axis.id)-\(state.selected ?? "")")
-                        }
-                    } else if state.selected?.isEmpty == false {
-                        GraphEditingControls(model: model).id(state.selected)
-                        if let annotations = state.annotations, !annotations.isEmpty {
-                            AnnotationListEditor(annotations: annotations, model: model).id(state.selected)
-                        }
-                        if let series = state.series, !series.isEmpty {
-                            QuickFitEditor(series: series, models: state.graphFitModels ?? ["line"], summary: state.graphFitSummary) {
-                                model.run("fit", $0)
-                            }.id(state.selected)
-                        }
-                    } else { Text("Select a graph to inspect its axes.") }
+                    graphInspector(width: width)
                 } else {
-                    tabSelector("Workspace", group: "workspace")
-                    tabSelector("View", group: "plot")
-                    if state.hasResidual == true {
-                        Picker("Plot", selection: Binding(get: { state.analysisView ?? "main" }, set: {
-                            model.run("analysis_view", ["value": $0])
-                        })) {
-                            Text("Data").tag("main")
-                            Text("Residuals").tag("residual")
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                    if let options = state.options, !options.isEmpty {
-                        Text("Plot").font(.headline).accessibilityAddTraits(.isHeader)
-                        ForEach(options) { option in
-                            AnalysisOptionEditor(option: option) {
-                                model.run("xrd_option", ["id": option.id, "value": $0])
-                            }
-                            .id("\(option.id)-\(option.number ?? 0)")
-                        }
-                    }
-                    if let selected = state.analysisSelected, let fields = state.styleFields {
-                        DisclosureGroup("Dataset style") {
-                            ForEach(fields) { field in
-                                AnalysisOptionEditor(option: field) {
-                                    model.run("analysis_style", ["dataset": selected, "id": field.id, "value": $0])
-                                }
-                            }
-                            Button("Reset Style") {
-                                model.run("analysis_style", ["dataset": selected, "id": "reset"])
-                            }
-                        }
-                    }
-                    if let feedback = state.analysisFeedback, !feedback.isEmpty {
-                        Text(feedback).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    ForEach(state.analysisControls ?? []) { section in
-                        DisclosureGroup(LocalizedStringKey(section.id)) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(section.options) { option in
-                                    AnalysisOptionEditor(option: option) {
-                                        model.run("analysis_setting", ["id": option.id, "value": $0])
-                                    }
-                                    .id("\(option.id)-\(option.number ?? 0)")
-                                }
-                                ForEach(section.buttons) { button in
-                                    Button(LocalizedStringKey(button.name)) { model.run("analysis_run", ["id": button.id]) }
-                                }
-                                if let rows = section.rows, !rows.isEmpty {
-                                    FitResultsGrid(rows: rows)
-                                    Button("Plot with results") {
-                                        let note = rows.filter { $0.count >= 2 }.map { row in
-                                            let unit = row.count > 3 ? row[3] : ""
-                                            return row[0] + " = " + row[1] + " " + unit
-                                        }.joined(separator: "\n")
-                                        if !state.hasGraph || model.mayReplace() { model.run("transfer", ["note": note]) }
-                                    }.disabled(model.preview == nil)
-                                } else {
-                                    ForEach(Array(section.results.enumerated()), id: \.offset) { _, result in
-                                        Text(result).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                                    }
-                                }
-                            }
-                            .padding(.top, 8)
-                        }
-                    }
-                    if let dataset {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Divider()
-                            Text("Dataset").font(.headline).accessibilityAddTraits(.isHeader)
-                            Text(dataset.name).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-                                .help(dataset.name)
-                            if state.module == "xrd" {
-                                Button("Apply Normalization to All") {
-                                    model.run("xrd_all", ["id": "normalization"])
-                                }
-                                Button("Apply Wavelength to All") {
-                                    model.run("xrd_all", ["id": "wavelength"])
-                                }
-                                if items.first(where: { $0.id == dataset.id })?.canEditStructure == true {
-                                    Button("Edit CIF Structure…") { model.run("cif_edit_open", ["id": dataset.id]) }
-                                } else if state.options?.contains(where: { $0.id == "arpls_smoothness" }) == true {
-                                    Button("Estimate arPLS Background") {
-                                        model.run("estimate_background", ["id": dataset.id])
-                                    }
-                                    Button("Clear Background") {
-                                        model.run("clear_background", ["id": dataset.id])
-                                    }
-                                }
-                            }
-                            Button("Data and Branches…") {
-                                model.run("measurement", ["id": dataset.id, "includeBranches": true]) { success in
-                                    showMeasurement = success
-                                }
-                            }
-                            Button("Apply Analysis Recipe…") { model.applyRecipe(to: dataset) }
-                        }
-                    }
+                    analysisInspector
                 }
                 if let series = state.series, !series.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Divider().padding(.bottom, 4)
-                        Text("Series").font(.headline).accessibilityAddTraits(.isHeader)
+                    DisclosureGroup("Series") {
                         ForEach(Array(series.enumerated()), id: \.offset) { _, label in
                             Text(label).font(.callout).lineLimit(2)
                         }
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
+            .frame(width: max(140, width - 42), alignment: .leading)
+            .padding(.vertical, 16)
         }
-        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .disabled(model.busy || state.analysisJobBusy == true)
+        .id(isGraph ? tab : -1)
+    }
+
+    @ViewBuilder private var analysisInspector: some View {
+        tabSelector("Workspace", group: "workspace")
+        tabSelector("View", group: "plot")
+        if state.hasResidual == true {
+            Picker("Plot", selection: Binding(get: { state.analysisView ?? "main" }, set: {
+                model.run("analysis_view", ["value": $0])
+            })) {
+                Text("Data").tag("main")
+                Text("Residuals").tag("residual")
+            }
+            .pickerStyle(.segmented)
+        }
+        if let dataset {
+            Text(dataset.name).font(.headline).lineLimit(2).help(dataset.name)
+        }
+        if let options = state.options, !options.isEmpty {
+            XRDSettings(model: model, options: options, dataset: dataset, count: items.count)
+        }
+        if let samples = state.provisionalSamples, !samples.isEmpty {
+            Text("Provisional molar mass (1 g/mol). Check the sample before interpreting molar values.")
+                .font(.callout).foregroundStyle(.orange)
+            Text(samples.joined(separator: ", ")).font(.caption).textSelection(.enabled)
+            Button("Edit sample information") { sections.insert("Sample") }
+        }
+        if let selected = state.analysisSelected, let fields = state.styleFields {
+            DisclosureGroup("Dataset style") {
+                ForEach(fields) { field in
+                    AnalysisOptionEditor(option: field) {
+                        model.run("analysis_style", ["dataset": selected, "id": field.id, "value": $0])
+                    }
+                }
+                Button("Reset Style") {
+                    model.run("analysis_style", ["dataset": selected, "id": "reset"])
+                }
+            }
+        }
+        if let feedback = state.analysisFeedback, !feedback.isEmpty {
+            Text(feedback).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+        ForEach(state.analysisControls ?? []) { section in
+            DisclosureGroup(LocalizedStringKey(section.id), isExpanded: Binding(
+                get: { sections.contains(section.id) }, set: { on in
+                    if on { sections.insert(section.id) } else { sections.remove(section.id) }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(section.options) { option in
+                        AnalysisOptionEditor(option: option) {
+                            model.run("analysis_setting", ["id": option.id, "value": $0])
+                        }
+                        .id("\(option.id)-\(option.number ?? 0)")
+                    }
+                    ForEach(section.buttons) { button in
+                        Button(LocalizedStringKey(button.name)) { model.run("analysis_run", ["id": button.id]) }
+                    }
+                    if let rows = section.rows, !rows.isEmpty {
+                        FitResultsGrid(rows: rows)
+                        Button("Plot with results") {
+                            let note = rows.filter { $0.count >= 2 }.map { row in
+                                let unit = row.count > 3 ? row[3] : ""
+                                return row[0] + " = " + row[1] + " " + unit
+                            }.joined(separator: "\n")
+                            model.pendingTransfer = TransferRequest(note: note)
+                        }.disabled(model.preview == nil)
+                    } else {
+                        ForEach(Array(section.results.enumerated()), id: \.offset) { _, result in
+                            Text(result).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
+                }
+                .padding(.top, 8)
+            }
+        }
+        if let dataset {
+            VStack(alignment: .leading, spacing: 8) {
+                Divider()
+                Button("Data and Branches…") {
+                    model.run("measurement", ["id": dataset.id, "includeBranches": true]) { success in
+                        showMeasurement = success
+                    }
+                }
+                Menu("Analysis Recipes") {
+                    Button("Edit and Preview…") { model.openRecipeTab = true; model.run("workbench_open") }
+                    Button("Apply Analysis Recipe…") { model.applyRecipe(to: dataset) }
+                }
+            }
+        }
+    }
+
+    private var traceBinding: Binding<String> {
+        Binding(get: { model.traceName }, set: { name in
+            if let trace = state.traces?.first(where: { $0.id == name }) {
+                model.selectedTrace = trace.selectionKey
+            }
+        })
+    }
+
+    @ViewBuilder private func graphInspector(width: CGFloat) -> some View {
+        Picker("Inspector", selection: $tab) {
+            Text("Appearance").tag(0)
+            Text("Axes").tag(1)
+            Text("Fit & notes").tag(2)
+            Text("Finishing").tag(3)
+        }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+        FigureTemplateControls(model: model)
+        if tab == 3 {
+            if state.selected?.isEmpty == false {
+                VStack(alignment: .leading, spacing: 8) {
+                    StyleKitControls(model: model)
+                    WorkflowRecipeControls(model: model)
+                    Button {
+                        model.run("auto_polish") { ok in
+                            if ok { model.showToast(String(localized: "Figure polished")) }
+                        }
+                    } label: {
+                        Label("Auto-Polish", systemImage: "wand.and.stars")
+                    }
+                    .disabled(model.busy)
+                    .help("Apply publication ticks, typography, box frame and non-overlapping legend")
+                }
+                if let issues = state.preflightIssues {
+                    PreflightSection(issues: issues, model: model)
+                }
+            }
+            if let traces = state.traces, !traces.isEmpty {
+                Menu("Color palette") {
+                    ForEach(state.figurePalettes ?? []) { item in
+                        Button { applyPalette(item) } label: {
+                            HStack {
+                                Text(verbatim: item.name)
+                                if let colors = item.colors, !colors.isEmpty {
+                                    PaletteSwatch(colors: colors)
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Custom Palette Editor…") { model.showingPaletteEditor = true }
+                    let customItems = (state.figurePalettes ?? []).filter { $0.detail == "custom" }
+                    if !customItems.isEmpty {
+                        Menu("Delete Custom Palette…") {
+                            ForEach(customItems) { item in
+                                Button(item.name, role: .destructive) {
+                                    model.run("custom_palette_delete", ["name": item.name])
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if tab == 0 {
+            if let traces = state.traces, !traces.isEmpty {
+                TraceAppearanceEditor(traces: traces, model: model).id(state.selected)
+            }
+            if let panels = state.layoutPanels, !panels.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Layout Panels").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(panels) { panel in
+                        Button {
+                            model.run("select", ["value": panel.id])
+                        } label: {
+                            HStack {
+                                Text(panel.name).lineLimit(1)
+                                Spacer()
+                                if let detail = panel.detail, !detail.isEmpty {
+                                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            if let annotations = state.annotations, !annotations.isEmpty, state.layoutPanels?.isEmpty == false {
+                AnnotationListEditor(annotations: annotations, model: model).id(state.selected)
+            }
+            if let targets = state.formatting, !targets.isEmpty {
+                FormattingInspector(model: model, targets: targets).id(state.selected)
+            }
+        } else if tab == 1 {
+            Button("Fit Axes to Data") { model.run("fit_all_axes") }
+                .disabled(state.axes?.isEmpty != false)
+            ForEach(state.axes ?? []) { axis in
+                AxisEditor(
+                    axis: axis,
+                    initiallyExpanded: focusedAxis == axis.id || (state.axes?.count == 1),
+                    inLayout: state.inLayout == true
+                ) { values in
+                    model.run("axis", values)
+                }.id("\(axis.id)-\(focusedAxis == axis.id)-\(state.selected ?? "")")
+            }
+        } else if state.selected?.isEmpty == false {
+            if state.layoutPanels?.isEmpty != false {
+                Button("Add Annotation…") { model.addition = .annotation }
+                Menu("Legend") {
+                    Button("Show Legend") { model.run("graph_command", ["source": "Legend"]) }
+                    Button("Hide Legend") { model.run("graph_command", ["source": "Legend/K"]) }
+                }
+            }
+            Button("Analysis and Statistics…") { model.showGraphAnalysis = true }
+                .disabled(state.waves?.isEmpty != false)
+            if let annotations = state.annotations, !annotations.isEmpty {
+                AnnotationListEditor(annotations: annotations, model: model).id(state.selected)
+            }
+            if let series = state.series, !series.isEmpty {
+                QuickFitEditor(series: series, models: state.graphFitModels ?? ["line"], summary: state.graphFitSummary,
+                               apply: { model.run("fit", $0) }, trace: traceBinding).id(state.selected)
+            }
+        } else { Text("Select a graph to inspect its axes.") }
     }
 
     @ViewBuilder
@@ -1288,7 +1329,7 @@ private struct WorkflowRecipeControls: View {
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        Menu("Recipes") {
+        Menu("Finishing Recipes") {
             Button("Save Current as Recipe…") {
                 name = model.workspace.selected ?? ""
                 saving = true
@@ -1519,13 +1560,14 @@ private struct AxisEditor: View {
     @State private var label: String
     @State private var minimum: String
     @State private var maximum: String
-    @State private var syncLayoutX = true
+    @State private var synchronize: Bool
 
     init(axis: GraphAxis, initiallyExpanded: Bool = false, inLayout: Bool = false, apply: @escaping ([String: Any]) -> Void) {
         self.axis = axis
         self.inLayout = inLayout
         self.apply = apply
         _expanded = State(initialValue: initiallyExpanded)
+        _synchronize = State(initialValue: axis.synchronized == true)
         _label = State(initialValue: axis.label)
         _minimum = State(initialValue: axis.limits?.first.map { String($0) } ?? "")
         _maximum = State(initialValue: axis.limits?.last.map { String($0) } ?? "")
@@ -1552,17 +1594,20 @@ private struct AxisEditor: View {
                     TextField("Minimum", text: $minimum, prompt: Text("0")).monospacedDigit()
                     TextField("Maximum", text: $maximum, prompt: Text("100")).monospacedDigit()
                 }
-                if inLayout && axis.id == "bottom" {
-                    Toggle("Sync X-axis across layout", isOn: $syncLayoutX)
-                        .font(.caption)
+                if inLayout && axis.synchronized != nil {
+                    let caption: LocalizedStringKey = axis.id == "bottom" ? "Sync X-axis across layout" : "Sync Y-axis across layout"
+                    Toggle(caption, isOn: $synchronize).font(.caption)
+                    if let name = axis.primary {
+                        Text("Editing panel: \(name)").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Button("Apply") {
                     var values: [String: Any] = ["axis": axis.id, "label": label]
                     if let lo = Double(minimum), let hi = Double(maximum) {
                         values["limits"] = [lo, hi]
                     }
-                    if inLayout && axis.id == "bottom" {
-                        values["syncLayoutX"] = syncLayoutX
+                    if inLayout && axis.synchronized != nil {
+                        values[axis.id == "bottom" ? "syncLayoutX" : "syncLayoutY"] = synchronize
                     }
                     apply(values)
                 }
@@ -1570,6 +1615,12 @@ private struct AxisEditor: View {
                           && (Double(minimum)?.isFinite != true || Double(maximum)?.isFinite != true))
             }
             .padding(.top, 8)
+        }
+        .onChange(of: axis) { _, next in
+            minimum = next.limits?.first.map { String($0) } ?? ""
+            maximum = next.limits?.last.map { String($0) } ?? ""
+            synchronize = next.synchronized == true
+            label = next.label
         }
         .font(.callout)
         .padding(.vertical, 2)

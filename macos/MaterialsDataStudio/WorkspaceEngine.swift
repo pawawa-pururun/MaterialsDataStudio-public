@@ -21,6 +21,8 @@ struct WorkspaceItem: Decodable, Identifiable {
     let id: String
     let name: String
     var heading: String?
+    var suggestedRoles: [String]?
+    var sampleValues: [String]?
     var required: Bool?
     var visible: Bool?
     var detail: String?
@@ -68,7 +70,15 @@ struct FigureTemplate: Decodable, Identifiable {
     var extra: [WorkspaceItem]?
 }
 
+struct PanelGrid: Decodable {
+    let names: [String]
+    let columns: Int
+    let sharing: String
+}
+
 struct GraphAxis: Decodable, Identifiable, Hashable {
+    var synchronized: Bool?
+    var primary: String?
     let id: String
     @DisplayText var label: String
     let limits: [Double]?
@@ -174,7 +184,7 @@ struct CifSite: Decodable {
     let displacement: Double?
 }
 
-struct CifSimulationSettings: Decodable {
+struct CifSimulationSettings: Decodable, Equatable {
     var radiation: String
     var wavelength: Double
     var minimum: Double
@@ -189,6 +199,11 @@ struct CifSymmetry: Decodable {
     let name: String
     let number: Int
     let crystal_system: String
+}
+
+struct CifPreview: Decodable {
+    let image: Data
+    let cell: [String: Double]
 }
 
 struct CifStructure: Decodable {
@@ -362,6 +377,8 @@ struct WorkbenchRow: Decodable, Identifiable {
 }
 
 struct WorkbenchState: Decodable {
+    let stepDefaults: String?
+    let numericKeys: [String]?
     let plotInfo: PlotInfo?
     let datasets: [WorkspaceItem]
     let selected: [String]
@@ -409,10 +426,18 @@ struct PlotReading: Decodable {
 }
 
 struct WorkspaceState: Decodable {
+    var graphAnalysisOptions: GraphAnalysisOptions?
+    var graphAnalysisPreview: GraphAnalysisPreview?
     var geometry: GraphGeometry?
     var fileColumns: [WorkspaceItem]?
+    var templatePreview: Data?
+    var graphTargets: [WorkspaceItem]?
+    var pinnedPaths: [String]?
+    var analysisPath, graphPath, transferAxes: String?
+    var analysisDirty, graphDirty: Bool?
     var undoName, redoName: String?
     var cursor: PlotReading?
+    var picked: WorkspaceItem?
     var kind = "welcome"
     var recents: [String] = []
     var hasAnalysis = false
@@ -449,6 +474,7 @@ struct WorkspaceState: Decodable {
     var measurement: MeasurementPage?
     var importPreview: ImportMapping?
     var cifStructure: CifStructure?
+    var cifPreview: CifPreview?
     var options: [AnalysisOption]?
     var analysisControls: [AnalysisControlSection]?
     var styleFields: [AnalysisOption]?
@@ -457,6 +483,8 @@ struct WorkspaceState: Decodable {
     var graphImport: GraphTextMapping?
     var analysisJobBusy: Bool?
     var analysisFeedback: String?
+    var provisionalSamples: [String]?
+    var excludedTemperatures: [[Double]]?
     var analysisSelected: String?
     var analysisView: String?
     var hasResidual: Bool?
@@ -471,6 +499,7 @@ struct WorkspaceState: Decodable {
     var workflowRecipes: [WorkspaceItem]?
     var hasCopiedStyle: Bool?
     var preflightIssues: [PreflightIssue]?
+    var panelGrid: PanelGrid?
     var inLayout: Bool?
     var layoutPanels: [WorkspaceItem]?
     var annotations: [GraphAnnotationItem]?

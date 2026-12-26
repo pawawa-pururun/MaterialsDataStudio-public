@@ -6,6 +6,7 @@ import SwiftUI
 struct AnalysisOptionEditor: View {
     let option: AnalysisOption
     let apply: (Any) -> Void
+    @FocusState private var editingNumber: Bool
     @State private var number = ""
     @State private var text = ""
     @State private var dragStart: Double?
@@ -37,7 +38,8 @@ struct AnalysisOptionEditor: View {
                     .onSubmit { apply(text) }
             }
         } else if let value = option.number {
-            LabeledContent {
+            VStack(alignment: .leading, spacing: 4) {
+                numericLabel(value)
                 TextField(LocalizedStringKey(option.label), text: $number, prompt: Text("0"))
                     .textFieldStyle(.roundedBorder)
                     .labelsHidden()
@@ -46,41 +48,46 @@ struct AnalysisOptionEditor: View {
                     .frame(minWidth: 68, maxWidth: 92)
                     .onAppear { number = String(value) }
                     .onChange(of: value) { _, next in number = String(next) }
-                    .onSubmit {
+                    .focused($editingNumber)
+                    .onSubmit { editingNumber = false }
+                    .onChange(of: editingNumber) { _, focused in
+                        guard !focused else { return }
                         if let next = Double(number), next.isFinite {
-                            apply(next)
+                            if next != value { apply(next) }
                         } else {
                             number = String(value)
                         }
                     }
-            } label: {
-                Text(LocalizedStringKey(option.label))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .contentShape(Rectangle())
-                    .help("Drag to adjust")
-                    .gesture(DragGesture(minimumDistance: 3)
-                        .onChanged { gesture in
-                            if dragStart == nil { dragStart = value }
-                            let initial = dragStart ?? value
-                            let step = max(abs(initial) / 200, 0.0001)
-                            let updated = initial + Double(gesture.translation.width) * step
-                            number = String(format: "%.6f", clamp(updated))
-                        }
-                        .onEnded { _ in
-                            dragStart = nil
-                            if let next = Double(number) { apply(next) }
-                        }
-                    )
-                    .accessibilityAdjustableAction { direction in
-                        let step = max(abs(value) / 200, 0.0001)
-                        switch direction {
-                        case .increment: apply(clamp(value + step))
-                        case .decrement: apply(clamp(value - step))
-                        @unknown default: break
-                        }
-                    }
             }
         }
+    }
+
+    private func numericLabel(_ value: Double) -> some View {
+        Text(LocalizedStringKey(option.label))
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Rectangle())
+            .help("Drag to adjust")
+            .gesture(DragGesture(minimumDistance: 3)
+                .onChanged { gesture in
+                    if dragStart == nil { dragStart = value }
+                    let initial = dragStart ?? value
+                    let step = max(abs(initial) / 200, 0.0001)
+                    let updated = initial + Double(gesture.translation.width) * step
+                    number = String(format: "%.6f", clamp(updated))
+                }
+                .onEnded { _ in
+                    dragStart = nil
+                    if let next = Double(number) { apply(next) }
+                }
+            )
+            .accessibilityAdjustableAction { direction in
+                let step = max(abs(value) / 200, 0.0001)
+                switch direction {
+                case .increment: apply(clamp(value + step))
+                case .decrement: apply(clamp(value - step))
+                @unknown default: break
+                }
+            }
     }
 
     private func clamp(_ number: Double) -> Double {
@@ -93,7 +100,7 @@ struct QuickFitEditor: View {
     let models: [String]
     let summary: String?
     let apply: ([String: Any]) -> Void
-    @State private var trace = ""
+    @Binding var trace: String
     @State private var model = "line"
     @State private var minimum = ""
     @State private var maximum = ""
@@ -133,7 +140,7 @@ struct QuickFitEditor: View {
             }
             .padding(.top, 8)
         }
-        .onAppear { trace = series.first ?? "" }
+        .onAppear { if !series.contains(trace) { trace = series.first ?? "" } }
     }
 
     private var validRange: Bool {
@@ -178,7 +185,6 @@ struct FitResultsGrid: View {
 struct TraceAppearanceEditor: View {
     let traces: [GraphTrace]
     @ObservedObject var model: WorkspaceModel
-    @State private var selected = ""
     @State private var expanded = true
 
     private var multiGraph: Bool { Set(traces.compactMap(\.graph)).count > 1 }
@@ -201,12 +207,12 @@ struct TraceAppearanceEditor: View {
     var body: some View {
         DisclosureGroup("Trace Appearance", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 8) {
-                Picker("Trace", selection: $selected) {
+                Picker("Trace", selection: $model.selectedTrace) {
                     ForEach(traces, id: \.selectionKey) { trace in
                         Text(label(for: trace)).tag(trace.selectionKey)
                     }
                 }
-                if let trace = traces.first(where: { $0.selectionKey == selected }) {
+                if let trace = traces.first(where: { $0.selectionKey == model.selectedTrace }) {
                     let group = traces.filter { $0.graph == trace.graph }
                     HStack {
                         Button {
@@ -218,6 +224,7 @@ struct TraceAppearanceEditor: View {
                         } label: { Label("Move down", systemImage: "arrow.down") }
                         .disabled(trace.selectionKey == group.last?.selectionKey)
                     }
+                    .labelStyle(.iconOnly)
                     TraceAppearanceFields(trace: trace) { property, value in
                         runTrace(trace, field: property, value: value)
                     }
@@ -226,9 +233,8 @@ struct TraceAppearanceEditor: View {
             }
             .padding(.top, 8)
         }
-        .onAppear { selected = traces.first?.selectionKey ?? "" }
         .onChange(of: traces.map(\.selectionKey)) { _, keys in
-            if !keys.contains(selected) { selected = keys.first ?? "" }
+            if !keys.contains(model.selectedTrace) { model.selectedTrace = keys.first ?? "" }
         }
     }
 }
@@ -237,6 +243,7 @@ private struct TraceAppearanceFields: View {
     let trace: GraphTrace
     let apply: (String, Any) -> Void
     @State private var color = Color.accentColor
+    @State private var colorUpdate: Task<Void, Never>?
 
     var body: some View {
         Toggle("Visible", isOn: Binding(get: { trace.visible }, set: { apply("visible", $0) }))
@@ -249,10 +256,15 @@ private struct TraceAppearanceFields: View {
             Text("Steps").tag(6)
             if let mode = trace.mode, ![0, 2, 3, 4, 5, 6].contains(mode) { Text("Custom").tag(mode) }
         }
-        HStack {
-            ColorPicker("Color", selection: $color, supportsOpacity: true)
-            Button("Apply") { applyColor() }
-        }
+        ColorPicker("Color", selection: Binding(get: { color }, set: { next in
+            color = next
+            colorUpdate?.cancel()
+            colorUpdate = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(120))
+                if !Task.isCancelled { applyColor() }
+            }
+        }), supportsOpacity: true)
+        .onDisappear { colorUpdate?.cancel() }
         .onAppear { readColor(trace.color) }
         .onChange(of: trace.color) { _, hex in readColor(hex) }
         dimension("Line width (pt)", key: "line_width", value: trace.lineWidth ?? 1)

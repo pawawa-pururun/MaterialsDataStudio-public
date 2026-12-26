@@ -27,9 +27,9 @@ struct PhaseSearchEditor: View {
                 .padding(16)
                 HSplitView {
                     inspector(phase)
-                        .frame(minWidth: 290, idealWidth: 330, maxWidth: 420, maxHeight: .infinity)
+                        .frame(minWidth: 285, idealWidth: 340, maxWidth: 480, maxHeight: .infinity)
                     results(phase)
-                        .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 455, maxWidth: .infinity, maxHeight: .infinity)
                         .layoutPriority(1)
                 }
                 Divider()
@@ -85,19 +85,18 @@ struct PhaseSearchEditor: View {
 
     private func inspector(_ phase: PhaseState) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            Text("Experimental Dataset").font(.caption).foregroundStyle(.secondary)
             Picker("Experimental Dataset", selection: Binding(
                 get: { phase.selectedDataset }, set: { model.run("phase_dataset", ["value": $0]) }
             )) {
                 ForEach(phase.datasets) { Text($0.name).tag($0.id) }
             }
-            Picker("Phase Search Settings", selection: $tab) {
-                Text("Observed Peaks").tag("observed")
-                Text("Search").tag("search")
-                Text("Library").tag("library")
-                Text("Databases").tag("databases")
-            }
-            .pickerStyle(.segmented)
             .labelsHidden()
+            .frame(maxWidth: .infinity)
+            ViewThatFits(in: .horizontal) {
+                stagePicker.pickerStyle(.segmented).fixedSize()
+                stagePicker.pickerStyle(.menu)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     switch tab {
@@ -115,13 +114,22 @@ struct PhaseSearchEditor: View {
         .disabled(phase.busy || model.busy)
     }
 
+    private var stagePicker: some View {
+        Picker("Phase Search Settings", selection: $tab) {
+            Text("Observed Peaks").tag("observed")
+            Text("Search").tag("search")
+            Text("Library").tag("library")
+            Text("Databases").tag("databases")
+        }.labelsHidden()
+    }
+
     private func observation(_ phase: PhaseState) -> some View {
         Group {
             picker("Radiation", key: "radiation", phase: phase)
             fields(phase.observation)
             Button("Use Measured Range") { submit("range", phase: phase) }
             DisclosureGroup("Advanced Detection") { fields(phase.detection).padding(.top, 8) }
-            HStack {
+            VStack(alignment: .leading) {
                 Button("Detect Peaks") { submit("detect", phase: phase) }
                     .buttonStyle(.borderedProminent)
                 Button("Use Fitted Peaks") { submit("use_fit", phase: phase) }
@@ -160,7 +168,7 @@ struct PhaseSearchEditor: View {
                 }
                 .padding(.top, 8)
             }
-            HStack {
+            VStack(alignment: .leading) {
                 Button("Search Candidates") { submit("search", phase: phase) }
                     .buttonStyle(.borderedProminent)
                     .disabled(!phase.canSearch)
@@ -209,7 +217,7 @@ struct PhaseSearchEditor: View {
                         if let count = entry.count { Text("\(count) records").monospacedDigit() }
                         if let snapshot = entry.snapshot { Text(snapshot).foregroundStyle(.secondary) }
                         if let license = entry.license { Text(license).foregroundStyle(.secondary) }
-                        HStack {
+                        VStack(alignment: .leading) {
                             Button("Verify") { model.run("phase_database", ["source": entry.id, "operation": "verify"]) }
                             Button("Reveal in Finder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -303,10 +311,9 @@ struct PhaseSearchEditor: View {
             }
             .frame(height: 67)
             Divider()
-            HStack {
-                Button("Add Calculated Pattern") { submit("overlay", phase: phase) }
-                Button("Add Matched Markers") { submit("markers", phase: phase) }
-                Button("Add Phase Ticks") { submit("ticks", phase: phase) }
+            ViewThatFits(in: .horizontal) {
+                HStack { adoptActions(phase) }.fixedSize()
+                Menu("Add to XRD") { adoptActions(phase) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
@@ -325,6 +332,12 @@ struct PhaseSearchEditor: View {
         }
     }
 
+    @ViewBuilder private func adoptActions(_ phase: PhaseState) -> some View {
+        Button("Add Calculated Pattern") { submit("overlay", phase: phase) }
+        Button("Add Matched Markers") { submit("markers", phase: phase) }
+        Button("Add Phase Ticks") { submit("ticks", phase: phase) }
+    }
+
     private func picker(_ label: LocalizedStringKey, key: String, phase: PhaseState) -> some View {
         Picker(label, selection: Binding(
             get: { phase.choices[key]?.selected ?? "" },
@@ -337,19 +350,27 @@ struct PhaseSearchEditor: View {
     }
 
     private func fields(_ fields: [WorkspaceField]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(fields) { field in
-                GridRow {
-                    Text(LocalizedStringKey(field.label))
-                    TextField(LocalizedStringKey(field.label), text: Binding(
-                        get: { draft[field.id] ?? display(field) }, set: { draft[field.id] = $0 }
-                    ), prompt: Text("Enter value"))
-                    .labelsHidden()
-                    .frame(minWidth: 65, maxWidth: 115)
-                    .monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text(LocalizedStringKey(field.label)).fixedSize()
+                        Spacer(minLength: 5)
+                        fieldValue(field).frame(width: 105)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(LocalizedStringKey(field.label)).fixedSize(horizontal: false, vertical: true)
+                        fieldValue(field)
+                    }
                 }
             }
         }
+    }
+
+    private func fieldValue(_ field: WorkspaceField) -> some View {
+        TextField(LocalizedStringKey(field.label), text: Binding(
+            get: { draft[field.id] ?? display(field) }, set: { draft[field.id] = $0 }
+        ), prompt: Text("Enter value")).labelsHidden().monospacedDigit()
     }
 
     private func display(_ field: WorkspaceField) -> String {

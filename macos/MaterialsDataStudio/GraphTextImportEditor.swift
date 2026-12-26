@@ -71,8 +71,9 @@ struct GraphTextImportEditor: View {
                     Text(LocalizedStringKey($0)).tag($0)
                 }
             }
+            Text("First Data Row")
             TextField("First Data Row", value: $start, format: .number, prompt: Text("1"))
-                .frame(width: 176).monospacedDigit()
+                .frame(width: 72).monospacedDigit()
             Toggle("Use Header", isOn: $header)
             Spacer()
             Button("Update Preview") { run("preview", ["delimiter": delimiter, "start": start, "header": header]) }

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum UtilityKind: String, CaseIterable, Identifiable {
+enum UtilityKind: String, CaseIterable, Identifiable, Codable, Hashable {
     case molarMass, radii, rasx
 
     var id: String { rawValue }
@@ -156,7 +156,10 @@ struct UtilityEditor: View {
     private var rasxConverter: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Button("Choose RASX Files…") { chooseFiles() }
+                Button("Add RASX Files…") { chooseFiles() }
+                if !conversions.isEmpty {
+                    Button("Edit File List") { conversions = [] }
+                }
                 Spacer()
                 Picker("Format", selection: $outputFormat) {
                     Text("XY").tag("xy")
@@ -166,7 +169,18 @@ struct UtilityEditor: View {
             }
             if conversions.isEmpty {
                 List(paths, id: \.self) { url in
-                    Label(url.lastPathComponent, systemImage: "doc").help(url.path)
+                    HStack {
+                        Label(url.lastPathComponent, systemImage: "doc").help(url.path)
+                        Spacer()
+                        Button(role: .destructive) { paths.removeAll { $0 == url } } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove File")
+                    }
+                }
+                .overlay {
+                    if paths.isEmpty { Text("Drop RASX files here").foregroundStyle(.secondary).allowsHitTesting(false) }
                 }
             } else {
                 Table(conversions) {
@@ -197,6 +211,18 @@ struct UtilityEditor: View {
                 Button("Convert") { convert() }.buttonStyle(.borderedProminent).disabled(paths.isEmpty)
             }
         }
+        .dropDestination(for: URL.self) { urls, _ in addFiles(urls) }
+    }
+
+    @discardableResult
+    private func addFiles(_ urls: [URL]) -> Bool {
+        guard !model.busy, urls.allSatisfy({ $0.isFileURL && $0.pathExtension.lowercased() == "rasx" }) else { return false }
+        var seen = Set(paths.map(\.standardizedFileURL))
+        let added = urls.filter { seen.insert($0.standardizedFileURL).inserted }
+        guard !added.isEmpty else { return false }
+        paths.append(contentsOf: added)
+        conversions = []
+        return true
     }
 
     private func chooseFiles() {
@@ -204,8 +230,7 @@ struct UtilityEditor: View {
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [UTType(filenameExtension: "rasx") ?? .data]
         if panel.runModal() == .OK {
-            paths = panel.urls
-            conversions = []
+            addFiles(panel.urls)
         }
     }
 

@@ -65,7 +65,7 @@ jobs:
       - run: uv run --no-sync pytest -q tests/tools/test_standard_figures.py tests/tools/test_macos_figure_actions.py
         env:
           QT_QPA_PLATFORM: offscreen
-      - run: uv run --no-sync pytest -q tests/gui/test_macos_workspace.py tests/gui/test_analysis_parity.py tests/integrations/test_macos_updates.py
+      - run: uv run --no-sync pytest -q tests/gui/test_macos_workspace.py tests/gui/test_macos_analysis_editors.py tests/gui/test_analysis_parity.py tests/integrations/test_macos_updates.py
         env:
           QT_QPA_PLATFORM: offscreen
       - run: uv run --no-sync python -m scripts.check_macos_workspace

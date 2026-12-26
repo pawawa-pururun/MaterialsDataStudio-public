@@ -259,3 +259,101 @@ def test_map_with_many_scans():
     name, doc.current = build(doc, {"name": "xrd_map", "mapScans": True, "units": {"condition": "K"},
                                     "bindings": {w.name: w.igor_path for w in waves}})
     assert doc.graph(name).images
+
+
+@pytest.mark.parametrize("kind", ["lines", "scatter", "sticks"])
+def test_native_and_qt_select_the_same_shared_x(qtbot, tmp_path, kind):
+    from threading import Event
+
+    from materials_data_studio.macos_standard_figures import column_details, file_columns
+
+    path = tmp_path / "columns.csv"
+    path.write_text("A,Temperature (K),B\n1,100,3\n2,200,4\n3,300,5\n4,400,6\n5,500,7\n6,600,8\n")
+    staged = file_columns([str(path)], Event())
+    details = column_details(staged)
+    assert [item["suggestedRoles"] for item in details] == [["scan_1"], ["x"], ["scan_2"]]
+    assert details[1]["detail"] == "K"
+    assert [float(value) for value in details[1]["sampleValues"]] == [100, 200, 300, 400, 500]
+    dialog = GraphTemplateDialog(empty_document(), None)
+    qtbot.addWidget(dialog)
+    dialog.kind.setCurrentIndex(dialog.kind.findData(kind))
+    dialog.load_files([path])
+    bindings = dialog.request().bindings
+    for item in details:
+        role = item["suggestedRoles"][0]
+        assert bindings[role].column.index == staged[item["id"]].index
+
+
+def test_ambiguous_temperature_columns_require_selection():
+    from materials_data_studio.tools.graph_templates import InputColumn, series_columns
+
+    wave = make_wave("values", [1, 2, 3])
+    assert not series_columns([(1, InputColumn("A", "", wave)), (2, InputColumn("temperature", "K", wave)),
+                               (3, InputColumn("Temperature", "K", wave))])
+
+
+def test_stacked_file_hints_are_paired_past_eight_scans(tmp_path):
+    from threading import Event
+
+    from materials_data_studio.macos_standard_figures import column_details, file_columns
+
+    paths = [tmp_path / f"scan{i}.csv" for i in range(12)]
+    for path in paths:
+        path.write_text("Intensity,angle\n10,20\n30,21\n20,22\n")
+    details = column_details(file_columns([str(path) for path in paths], Event()))
+    assert [item["suggestedRoles"] for item in details[:2]] == [["xrd:scan_1"], ["xrd:angle"]]
+    assert [item["suggestedRoles"] for item in details[-2:]] == [["xrd:scan_12"], ["xrd:angle_12"]]
+
+
+def test_template_preview_leaves_document_and_staged_files_untouched(qtbot, tmp_path, monkeypatch):
+    import base64
+
+    from materials_data_studio.macos_workspace import Workspace
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "graph"})
+    workspace.dispatch({"command": "custom_palette_save", "name": "Pair", "colors": ["#112233", "#445566"]})
+    path = tmp_path / "columns.csv"
+    path.write_text("A,Temperature,B\n1,100,4\n2,200,3\n3,300,2\n")
+    staged = workspace.dispatch({"command": "template_files", "paths": [str(path)]})
+    bindings = {item["suggestedRoles"][0]: item["id"] for item in staged["fileColumns"]}
+    request = dict(name="lines", bindings=bindings, palette="custom:Pair")
+    for unknown in ("missing", "custom:missing"):
+        with pytest.raises(ValueError, match="Unknown figure palette"):
+            workspace.dispatch(dict(request, command="graph_template_standard", palette=unknown))
+    preview = workspace.dispatch(dict(request, command="template_preview"))
+    assert base64.b64decode(preview["templatePreview"]).startswith(b"\x89PNG")
+    assert preview["previewUnchanged"] and not preview["items"] and not preview["canUndo"]
+    result = workspace.dispatch(dict(request, command="graph_template_standard"))
+    assert result["canUndo"] and len(result["traces"]) == 2
+    assert workspace.editor is not None
+    assert [t.color_igor for t in workspace.editor.document.graph(result["selected"]).traces] == [
+        (0x1111, 0x2222, 0x3333), (0x4444, 0x5555, 0x6666),
+    ]
+    name = "Comparison"
+    workspace.dispatch({"command": "graph_template_save", "name": name})
+    saved = workspace.graph_template_list()[0]
+    assert saved["id"] == name
+    preview = workspace.dispatch({"command": "template_preview", "savedFigure": True, "name": name,
+                                  "bindings": {slot["id"]: slot["id"] for slot in saved["inputs"]}})
+    assert base64.b64decode(preview["templatePreview"]).startswith(b"\x89PNG")
+    assert len(preview["items"]) == len(result["items"])
+    assert not workspace.dispatch({"command": "undo"})["items"]
+
+
+def test_stacked_peak_columns_persist_with_input_settings():
+    from materials_data_studio.macos_standard_figures import input_recipe, saved_templates
+
+    doc = empty_document()
+    waves = [make_wave("angle", [10, 20, 30]), make_wave("scan", [1, 4, 2]),
+             make_wave("bragg", [15, 25]), make_wave("relative", [100, 50])]
+    doc.current = put_waves(doc, waves)
+    bindings = {"angle": "root:angle", "scan_1": "root:scan",
+                "phase_1_angle": "root:bragg", "phase_1_intensity": "root:relative"}
+    recipe = input_recipe(doc, {"kind": "xrd_stack", "bindings": bindings}, {}, {})
+    saved = saved_templates({"Stack": recipe})[0]
+    assert {slot["id"] for slot in saved["inputs"]} == set(bindings)
+    name, doc.current = build(doc, {"name": saved["kind"], "bindings": bindings})
+    assert len(doc.graph(name).layout_items) == 2
+    assert doc.current.layout[name]["shareAxes"] == "x"

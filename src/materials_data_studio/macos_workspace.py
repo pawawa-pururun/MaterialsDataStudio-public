@@ -41,6 +41,7 @@ from materials_data_studio.macos_analysis_controls import (
     REPORT_ERRORS,
     describe,
     fit_fields,
+    heat_exclusions,
     option,
     sections,
     set_field,
@@ -97,6 +98,7 @@ class Workspace:
         self.reset_view: str | None = None
         self.analysis: AnalysisSession | None = None
         self.editor: GraphController | None = None
+        self.graph_hit: tuple[str, Any, dict] | None = None
         self.selection = ""
         self.table_name = ""
         self.table_start = 0
@@ -324,6 +326,7 @@ class Workspace:
         self.graph_recovered = False
         self.graph_recovery_path = None
         self.graph_recovery_state = None
+        self.graph_hit = None
         self.editor = GraphController(document, saved=path is not None)
         self.editor.path = path
         self.selection = document.current.graphs[0].name if document.current.graphs else ""
@@ -670,7 +673,7 @@ class Workspace:
         elif action == "analysis_range":
             if self.analysis_view != "main" or self.plots["main"].token != request["token"]:
                 raise ValueError("The active plot has changed.")
-            set_fit_range(widget, request["bounds"])
+            set_fit_range(widget, request["bounds"], exclude=request.get("exclude") is True)
             window.checkpoint()
         elif action == "analysis_setting":
             set_option(widget, request["id"], request["value"])
@@ -826,7 +829,8 @@ class Workspace:
         preview = self.graph_import.preview(request)
         return {**self.snapshot(include_preview=False), "graphImport": preview}
 
-    def transfer_plot(self, note: str = "") -> None:
+    def transfer_plot(self, note: str = "", *, mode: str = "new", target: str = "",
+                      staging: Path | None = None) -> None:
         from materials_data_studio.plotting.igor_export import GraphExportState
         from materials_data_studio.tools.graph_workflows import from_plot_spec
 
@@ -837,10 +841,34 @@ class Workspace:
         state = GraphExportState("MDS", "", "", "", [])
         self.analysis.add_waves(state)
         doc = from_plot_spec(spec, extra_waves=state.waves)
-        if note.strip() and doc.current.graphs:
-            first, *rest = doc.current.graphs
-            doc.current = replace(doc.current, graphs=(figures.annotated(first, note.strip()), *rest))
-        self.open_graph_document(doc)
+        if staging:
+            from materials_data_studio.tools.graph_document import save_graph_document
+
+            save_graph_document(staging, doc)
+            return
+        self.receive_plot(doc, mode, target, note)
+
+    def receive_plot(self, incoming: EditableGraphDocument, mode: str, target: str, note: str) -> None:
+        from materials_data_studio.tools.workspace_transfer import merge_plot
+
+        if mode == "new":
+            if note.strip() and incoming.current.graphs:
+                first, *rest = incoming.current.graphs
+                incoming.current = replace(incoming.current, graphs=(figures.annotated(first, note.strip()), *rest))
+            self.open_graph_document(incoming)
+            return
+        if not self.editor:
+            raise ValueError("Select a graph document.")
+        doc = self.editor.document
+        after = merge_plot(doc, incoming, mode=mode, graph_name=target)
+        selected = after.graphs[-1].name if mode == "graph" else self.selection if mode == "waves" else target
+        if mode != "waves" and note.strip():
+            after.graphs = tuple(figures.annotated(g, note.strip()) if g.name == selected else g for g in after.graphs)
+        self.editor.commit(doc.current, after, "Transfer Analysis Plot")
+        self.kind = "graph"
+        self.selection = selected
+        self.table_name = ""
+        self.graph_fit_summary = None
 
     def workbench_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
         assert self.analysis is not None
@@ -872,13 +900,11 @@ class Workspace:
         return {**self.snapshot(include_preview=False), "workbench": workbench}
 
     def graph_template(self, request: dict[str, Any]) -> None:
-        from materials_data_studio.macos_standard_figures import bind_column
+        from materials_data_studio.macos_standard_figures import build_saved
         from materials_data_studio.tools.graph_figure_templates import (
             PRESETS,
             capture_figure,
-            create_figure,
         )
-        from materials_data_studio.tools.graph_templates import InputColumn
 
         assert self.editor is not None
         doc = self.editor.document
@@ -915,19 +941,7 @@ class Workspace:
         elif action == "graph_template_delete":
             del saved[name]
         else:
-            figure = saved[name]["figure"]
-            source = doc.render_source()
-            bindings = {}
-            for key, spec in figure["inputs"].items():
-                path = request["bindings"].get(key, "")
-                column = self.template_files.get(path)
-                if column is None:
-                    wave = source.wave(path)
-                    if wave is None:
-                        raise ValueError(f"Select a wave for {key}.")
-                    column = InputColumn(wave.name, wave.data_units or "", wave)
-                bindings[key] = bind_column(request, key, column, spec["unit"])
-            selected, state = create_figure(doc, figure, bindings, self.stop)
+            selected, state = build_saved(doc, request, self.template_files, saved[name]["figure"], self.stop)
             self.stop.check()
             self.template_files.clear()
             self.editor.commit(doc.current, state, "Create Graph from Template")
@@ -1186,9 +1200,7 @@ class Workspace:
 
     def graph_axis(self, request: dict[str, Any]) -> None:
         assert self.editor is not None
-        doc = self.editor.document
         target_name = str(request.get("graph") or self.selection)
-        graph = doc.graph(target_name)
         name = str(request["axis"])
         raw_limits = request.get("limits")
         limits: tuple[float, float] | None = None
@@ -1196,52 +1208,8 @@ class Workspace:
             if not isinstance(raw_limits, list) or len(raw_limits) != 2 or not all(math.isfinite(float(v)) for v in raw_limits) or float(raw_limits[0]) == float(raw_limits[1]):
                 raise ValueError("Enter two different, finite axis limits.")
             limits = (float(raw_limits[0]), float(raw_limits[1]))
-        sync_layout_x = request.get("syncLayoutX", True) is not False
-        siblings = set(figures.layout_sibling_names(doc, target_name)) if (name == "bottom" and sync_layout_x) else set()
-        if graph.window_kind == "Layout":
-            if not siblings:
-                raise ValueError("Axis is unavailable.")
-            label_target = next(
-                (g.name for g in doc.current.graphs if g.name in siblings and any(a.name == name and a.label_raw for a in g.axes)),
-                next((g.name for g in doc.current.graphs if g.name in siblings and any(a.name == name for a in g.axes)), ""),
-            )
-            updated_graphs = []
-            for item in doc.current.graphs:
-                if item.name in siblings:
-                    item_axes = tuple(
-                        replace(a, label_raw=str(request["label"]) if item.name == label_target else a.label_raw, limits=limits)
-                        if a.name == name else a
-                        for a in item.axes
-                    )
-                    updated_graphs.append(replace(item, axes=item_axes))
-                else:
-                    updated_graphs.append(item)
-            self.editor.commit(doc.current, replace(doc.current, graphs=tuple(updated_graphs)), "Edit Axis")
-            return
-        if name not in {axis.name for axis in graph.axes}:
-            raise ValueError("Axis is unavailable.")
-        if len(siblings) > 1:
-            updated_graphs = []
-            for item in doc.current.graphs:
-                if item.name == target_name:
-                    item_axes = tuple(
-                        replace(a, label_raw=str(request["label"]), limits=limits) if a.name == name else a
-                        for a in item.axes
-                    )
-                    updated_graphs.append(replace(item, axes=item_axes))
-                elif item.name in siblings:
-                    item_axes = tuple(
-                        replace(a, limits=limits) if a.name == name else a
-                        for a in item.axes
-                    )
-                    updated_graphs.append(replace(item, axes=item_axes))
-                else:
-                    updated_graphs.append(item)
-            self.editor.commit(doc.current, replace(doc.current, graphs=tuple(updated_graphs)), "Edit Axis")
-            return
-        axes = tuple(replace(axis, label_raw=str(request["label"]), limits=limits)
-                     if axis.name == name else axis for axis in graph.axes)
-        self.editor.edit_graph(replace(graph, axes=axes), "Edit Axis")
+        sync = request.get("syncLayoutX" if name == "bottom" else "syncLayoutY")
+        figures.update_axes(self.editor, target_name, {name: limits}, label=str(request["label"]), sync=sync)
 
     def graph_annotation_edit(self, request: dict[str, Any]) -> None:
         assert self.editor is not None
@@ -1279,7 +1247,10 @@ class Workspace:
 
     @property
     def graph_has_changes(self) -> bool:
-        return bool(self.editor and self.editor.dirty and (self.editor.history.count() or self.graph_recovered))
+        return bool(self.editor and self.editor.dirty and (
+            self.editor.history.count() or self.graph_recovered or
+            (self.editor.path is None and self.editor.document.current.graphs)
+        ))
 
     def recovery_action(self, action: str, request: dict[str, Any]) -> dict[str, Any]:
         if action == "close":
@@ -1319,14 +1290,15 @@ class Workspace:
                             "modified": info.st_mtime})
         return {**self.snapshot(include_preview=False), "recovery": entries}
 
-    def save(self, path: Path) -> None:
-        if self.kind == "analysis" and path.suffix.lower() == ".mdss":
+    def save(self, path: Path, kind: str | None = None) -> None:
+        kind = self.kind if kind is None else kind
+        if kind == "analysis" and path.suffix.lower() == ".mdss":
             assert self.analysis is not None
             window = self.analysis
             window.update_state()
             save_session(window.state, path)
             window.mark_clean()
-        elif self.kind == "graph" and path.suffix.lower() == ".mdsg":
+        elif kind == "graph" and path.suffix.lower() == ".mdsg":
             assert self.editor is not None
             self.editor.save(path)
             self.graph_recovered = False
@@ -1342,8 +1314,10 @@ class Workspace:
         elif self.kind == "graph" and (self.selection or path.suffix.lower() == ".h5xp"):
             assert self.editor is not None
             if "panels" in options:
-                doc = figures.panels(self.editor.document, options["panels"], options["columns"])
-                export_graph(path, doc, "Figure", options)
+                doc, page = figures.panel_grid(
+                    self.editor.document, options["panels"], options["columns"], annotate=True,
+                    sharing=options.get("sharing", "none"))
+                export_graph(path, doc, page, options)
             else:
                 export_graph(path, self.editor.document, self.selection, options)
         else:
@@ -1476,17 +1450,27 @@ class Workspace:
             FigureCanvasAgg(figure)
             mapping = IgorMatplotlibRenderer().render(figure, document, self.selection)
             image = render_preview(figure, transparent=True)
+            self.graph_hit = self.selection, figure, mapping
             return {"preview": image, "geometry": figures.info(figure, mapping, self.selection)}
         else:
             return {"preview": None}
 
     def snapshot(self, *, include_preview: bool = True) -> dict[str, Any]:
+        history_items = recent_documents()
         result: dict[str, Any] = {
             "kind": self.kind,
+            "analysisPath": str(self.analysis.state.path) if self.analysis and self.analysis.state.path else None,
+            "graphPath": str(self.editor.path) if self.editor and self.editor.path else None,
+            "analysisDirty": bool(self.analysis and self.analysis.state.modified),
+            "graphDirty": self.graph_has_changes,
+            "graphTargets": [dict(id=g.name, name=g.name, detail=" / ".join(
+                a.label_raw for a in g.axes if a.name in {"bottom", "left"} and a.label_raw))
+                for g in self.editor.document.current.graphs if g.window_kind == "Graph"] if self.editor else [],
+            "pinnedPaths": [item.path for item in history_items if item.pinned],
             "update": self.updates.snapshot(),
             "importPreview": self.import_preview,
             "cifStructure": self.cif_structure.snapshot() if self.cif_structure else None,
-            "recents": [item.path for item in recent_documents()],
+            "recents": [item.path for item in history_items],
             "hasAnalysis": self.analysis is not None,
             "hasGraph": self.editor is not None,
             "hasUnsaved": bool((self.analysis and self.analysis.state.modified)
@@ -1534,12 +1518,15 @@ class Workspace:
                 canUndo=window.history.canUndo(), canRedo=window.history.canRedo(),
                 palettes=list(PALETTE_STOPS), tabs=self.analysis_fields(), options=self.xrd_options(),
                 styleFields=style_fields(selected_dataset) if selected_dataset else [],
+                excludedTemperatures=heat_exclusions(active) if self.analysis_view == "main" else None,
+                provisionalSamples=[item.display_name for item in visible_datasets
+                                    if item.visible and item.plot_warning and item.plot_warning.startswith("Molar mass is provisional")],
                 analysisControls=describe(active), analysisJobBusy=self.analysis_job is not None,
                 analysisFeedback="\n".join(dict.fromkeys(filter(None, (
                     self.analysis_feedback, active.compatibility_warning.text() if isinstance(active, Diffraction) else "",
                     *(selected_dataset.warnings if selected_dataset else []),
                     *(f"{item.display_name}: {item.plot_warning}" for item in visible_datasets
-                      if item.visible and item.plot_warning))))),
+                      if item.visible and item.plot_warning and not item.plot_warning.startswith("Molar mass is provisional")))))),
                 canSetRange=self.analysis_view == "main" and fit_fields(active) is not None,
                 analysisSelected=selected_dataset.dataset_id if selected_dataset else None,
                 analysisView="residual" if residual is not None and self.analysis_view == "residual" else "main",
@@ -1551,6 +1538,7 @@ class Workspace:
                         "detail": str(d.metadata.get("sample_name", ""))}
                        for d in visible_datasets if d.module_type == state.active_module
                        and not d.metadata.get("measurement_container")],
+                transferAxes=" / ".join(filter(None, (spec.x_label, spec.y_label))) if spec else None,
                 series=[curve.label for curve in spec.curves] if spec else [],
                 exportOptions={"width": spec.figure_width_cm, "height": spec.figure_height_cm,
                                "dpi": spec.dpi, "transparent": spec.transparent} if spec and spec.curves else None,
@@ -1571,18 +1559,23 @@ class Workspace:
                 [document.graph(name) for name in figures.layout_sibling_names(document, graph.name)]
                 if graph and graph.window_kind == "Layout" else []
             )
-            in_layout = bool(graph and len(figures.layout_sibling_names(document, graph.name)) > 1)
+            page = figures.parent_layout(document, graph.name) if graph else None
+            sharing = figures.shared_axes(document, page)
+            in_layout = page is not None and len(page.layout_items) > 1
             snap_axes: list[dict[str, Any]] = []
             if graph:
                 if graph.window_kind == "Layout":
-                    shared_bottom = next(
-                        (a for child in layout_children for a in child.axes if a.name == "bottom" and a.label_raw),
-                        next((a for child in layout_children for a in child.axes if a.name == "bottom"), None),
-                    )
-                    if shared_bottom is not None:
-                        snap_axes.append({"id": shared_bottom.name, "label": shared_bottom.label_raw, "limits": shared_bottom.limits})
+                    for key in ("bottom", "left"):
+                        primary = figures.axis_target(layout_children, key)
+                        if primary:
+                            axis = next(a for a in document.graph(primary).axes if a.name == key)
+                            snap_axes.append({"id": key, "label": axis.label_raw, "limits": axis.limits,
+                                              "primary": primary})
                 else:
                     snap_axes = [{"id": axis.name, "label": axis.label_raw, "limits": axis.limits} for axis in graph.axes]
+            for entry in snap_axes:
+                if entry["id"] in ("bottom", "left"):
+                    entry["synchronized"] = ("x" if entry["id"] == "bottom" else "y") in sharing
             trace_sources = layout_children if (graph and graph.window_kind == "Layout") else ([graph] if graph else [])
             snap_traces: list[dict[str, Any]] = []
             for src_graph in trace_sources:
@@ -1612,7 +1605,7 @@ class Workspace:
             result.update(
                 path=str(editor.path) if editor.path else None,
                 title=document.source.basename,
-                dirty=editor.dirty, canUndo=editor.history.canUndo(), canRedo=editor.history.canRedo(),
+                dirty=self.graph_has_changes, canUndo=editor.history.canUndo(), canRedo=editor.history.canRedo(),
                 items=[{"id": item.name, "name": item.name, "canPanel": item.window_kind == "Graph"}
                        for item in document.current.graphs],
                 selected=self.selection, table=self.table_data() if self.table_name else None,
@@ -1632,6 +1625,7 @@ class Workspace:
                 hasCopiedStyle=self.copied_style is not None,
                 preflightIssues=figures.preflight(graph, document) if graph else [],
                 inLayout=in_layout,
+                panelGrid=figures.panel_settings(document, page) if page and page == graph else None,
                 layoutPanels=[{"id": c.name, "name": c.name, "detail": f"{len(c.traces)} traces"} for c in layout_children],
                 annotations=snap_annotations,
                 axes=snap_axes,
@@ -1665,6 +1659,21 @@ class Workspace:
                 "peak_fit_poll": "Peak Fitting", "peak_fit_apply": "Peak Fitting", "measurement": "Edit Measurement",
                 "analysis_range": "Edit Axis", "dataset_edit": "Edit Dataset",
             }.get(action, "Edit Analysis")
+        if action == "graph_pick":
+            from matplotlib.backend_bases import MouseEvent
+
+            picked = None
+            if self.kind == "graph" and self.graph_hit and self.graph_hit[0] == self.selection == request.get("graph"):
+                _, figure, mapping = self.graph_hit
+                event = MouseEvent("button_press_event", figure.canvas, request["u"] * figure.bbox.width,
+                                   request["v"] * figure.bbox.height)
+                # Test on the same artists used for the displayed PNG, including log axes.
+                for artist, (kind, key) in reversed(list(mapping.items())):
+                    if kind in {"trace", "image", "colorbar"} and artist.get_visible() and artist.contains(event)[0]:
+                        picked = {"id": key, "name": kind}
+                        break
+            return {"kind": "plot", "recents": [], "hasAnalysis": False, "hasGraph": False,
+                    "hasUnsaved": False, "previewUnchanged": True, "picked": picked}
         if action in {"plot_redraw", "plot_cursor"}:
             for plot in self.plots.values():
                 if plot.token == request["token"]:
@@ -1704,6 +1713,11 @@ class Workspace:
         system_theme = request.get("systemTheme")
         if system_theme in ("light", "dark"):
             self.system_theme = system_theme
+        if action == "save_document":
+            if self.analysis_job is not None:
+                raise ValueError("Wait for the analysis or stop it before saving.")
+            self.save(Path(request["path"]), request["kind"])
+            return self.snapshot(include_preview=False)
         if self.sequence is not None and not action.startswith("sequence_"):
             raise ValueError("Close Sequential Le Bail first.")
         if action.startswith("update_"):
@@ -1818,20 +1832,26 @@ class Workspace:
                            else reset_preferences())
             self.refresh_preferences()
             return {**self.snapshot(), "preferences": preferences}
-        elif action == "recent_remove":
+        elif action in {"recent_remove", "recent_pin"}:
             from materials_data_studio.core.recent_documents import change_recent
 
             for item in recent_documents():
                 if item.path == request.get("path") or (request.get("missing") and not Path(item.path).exists()):
-                    change_recent(Path(item.path), pinned=None)
+                    change_recent(Path(item.path), pinned=bool(request["pin"]) if action == "recent_pin" else None)
         elif action == "template_files" and self.kind == "graph":
-            from materials_data_studio.macos_standard_figures import file_columns
+            from materials_data_studio.macos_standard_figures import column_details, file_columns
 
             columns = file_columns(request["paths"], self.stop)
             self.stop.check()
             self.template_files = columns
             return {**self.snapshot(include_preview=False),
-                    "fileColumns": [dict(id=key, name=column.display, detail=column.unit, heading=column.title) for key, column in columns.items()]}
+                    "fileColumns": column_details(columns)}
+        elif action == "template_preview" and self.kind == "graph":
+            from materials_data_studio.macos_standard_figures import preview_template
+
+            assert self.editor is not None
+            return {**self.snapshot(include_preview=False),
+                    "templatePreview": preview_template(self.editor.document, request, self.template_files, self.stop)}
         elif action in {"recolor", "graph_zoom", "move_annotation"} and self.kind == "graph":
             assert self.editor is not None
             figures.graph_edit(self.editor, self.selection, request, custom_palettes=self.custom_palettes())
@@ -1864,7 +1884,14 @@ class Workspace:
         elif action == "graph":
             self.start_graph()
         elif action == "transfer" and self.kind == "analysis":
-            self.transfer_plot(request.get("note", ""))
+            self.transfer_plot(request.get("note", ""), mode=request.get("mode", "new"),
+                               target=request.get("target", ""))
+        elif action == "transfer_stage" and self.kind == "analysis":
+            self.transfer_plot(staging=Path(request["path"]))
+            return self.snapshot(include_preview=False)
+        elif action == "transfer_receive":
+            self.receive_plot(load_graph_document(Path(request["path"])), request["mode"],
+                              request.get("target", ""), request.get("note", ""))
         elif action == "resume" and request["value"] in {"analysis", "graph"}:
             if ((request["value"] == "analysis" and self.analysis is None)
                     or (request["value"] == "graph" and self.editor is None)):
@@ -1875,6 +1902,12 @@ class Workspace:
         elif action == "cancel_import":
             self.import_preview = None
             self.cif_structure = None
+        elif action == "cif_edit_preview" and self.kind == "analysis":
+            if self.cif_structure is None or self.analysis is None:
+                raise ValueError("Open a CIF structure first.")
+            preview = self.cif_structure.preview(self.analysis.state.datasets, request, self.stop)
+            self.stop.check()
+            return {**self.snapshot(include_preview=False), "cifPreview": preview}
         elif action.startswith("cif_edit_") and self.kind == "analysis":
             self.cif_action(action.removeprefix("cif_edit_"), request)
             if self.cif_structure is not None:
@@ -1910,6 +1943,35 @@ class Workspace:
             NativeProperties(self.editor, self.selection).apply(request)
         elif action == "graph_trace" and self.kind == "graph":
             self.graph_trace(request)
+        elif action == "fit_all_axes" and self.kind == "graph" and self.editor is not None:
+            figures.fit_all_axes(self.editor, self.selection)
+        elif action == "arrange_panels" and self.kind == "graph" and self.editor is not None:
+            doc, page_name = figures.panel_grid(
+                self.editor.document, request["panels"], request["columns"], title=request["title"],
+                updating=request.get("updating", ""), sharing=request.get("sharing", "none"))
+            self.editor.commit(self.editor.document.current, doc.current, "Arrange Panels")
+            self.selection = page_name
+            self.table_name = ""
+        elif action == "graph_analysis_info" and self.kind == "graph":
+            from materials_data_studio.macos_graph_analysis import catalogue
+
+            return {**self.snapshot(include_preview=False), "graphAnalysisOptions": catalogue()}
+        elif action == "graph_analysis" and self.kind == "graph" and self.editor is not None:
+            from materials_data_studio.macos_graph_analysis import prepare_analysis
+
+            document = self.editor.document
+            change = prepare_analysis(document, self.selection, request, self.stop.is_set)
+            self.stop.check()
+            if request.get("apply") is not True:
+                return {**self.snapshot(include_preview=False), "graphAnalysisPreview": change.preview}
+            self.editor.commit(document.current, change.state, change.title)
+            self.table_name = ""
+            if request["operation"] == "fit":
+                self.graph_fit_summary = change.preview["summary"]
+            else:
+                self.command_output.extend(["> " + change.preview["command"], change.preview["summary"][:12_000]])
+                self.command_output = self.command_output[-60:]
+            self.validate_selection()
         elif action == "fit" and self.kind == "graph":
             self.graph_fit(request)
         elif action == "axis" and self.kind == "graph":

@@ -1,11 +1,15 @@
 """Native Graph Editor adapters for the shared scientific plot definitions."""
 from __future__ import annotations
 
+from dataclasses import replace
+from itertools import cycle
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, TypeGuard
 
 from materials_data_studio.graph_mcp.inputs import MAX_CELLS
+from materials_data_studio.plotting.colors import igor_color
+from materials_data_studio.plotting.palettes import FIGURE_PALETTES, PaletteId
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_templates import (
     SERIES_STYLES,
@@ -23,6 +27,7 @@ from materials_data_studio.tools.graph_templates import (
     heading_parts,
     parse_wavelength,
     read_template_table,
+    series_columns,
     series_slots,
     template_slots,
 )
@@ -60,6 +65,35 @@ def file_columns(paths: list[str], stop: Event) -> dict[str, InputColumn]:
             name, unit = heading_parts(header)
             columns[f"@file:{i}:{j}"] = InputColumn(name or str(j + 1), unit, table, j)
     return columns
+
+
+def column_details(columns: dict[str, InputColumn]) -> list[dict]:
+    """Suggest role IDs and attach only the first five data rows to the sheet."""
+    from materials_data_studio.tools.graph_templates import LoadedTable
+
+    groups: dict[str, list[str]] = {}
+    for key in columns:
+        groups.setdefault(key.rsplit(":", 1)[0], []).append(key)
+    result = []
+    for group, keys in groups.items():
+        source = columns[keys[0]].source
+        assert isinstance(source, LoadedTable)
+        samples = source.table.preview([columns[k].index for k in keys], 0, 5)
+        candidates = [(i, columns[key]) for i, key in enumerate(keys, 1)]
+        roles: dict[int, list[str]] = {i: [] for i, _ in candidates}
+        if len(groups) == 1:
+            for i, index in enumerate(series_columns(candidates)):
+                roles[index].append(f"scan_{i}" if i else "x")
+        if len(keys) == 2:
+            scan = int(group.split(":")[1]) + 1
+            for i, index in enumerate(series_columns(candidates, diffraction=True)):
+                role = f"scan_{scan}" if i else ("angle" if scan == 1 else f"angle_{scan}")
+                roles[index].append("xrd:" + role)
+        for i, column in candidates:
+            result.append(dict(id=keys[i-1], name=column.display, detail=column.unit, heading=column.title,
+                               suggestedRoles=roles[i],
+                               sampleValues=["" if row[i-1] is None else str(row[i-1]) for row in samples]))
+    return result
 
 
 def catalogue() -> list[dict]:
@@ -140,6 +174,10 @@ def bind_column(request: dict[str, Any], key: str, column: InputColumn, default_
     return Binding(column, unit, rows)
 
 
+def _is_standard_palette(name: str) -> TypeGuard[PaletteId]:
+    return name in FIGURE_PALETTES
+
+
 def build(document: EditableGraphDocument, request: dict[str, Any],
           files: dict[str, InputColumn] | None = None, cancelled: Event | None = None) -> tuple[str, GraphState]:
     kind: TemplateKind = request["name"]
@@ -160,6 +198,8 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
         slots = list(bound_series_slots(kind, selected))
     else:
         slots = inputs(kind, max(1, scan_count))
+    if kind == "xrd_stack" and "phase_1_angle" in selected and not cifs:
+        slots.extend(template_slots("xrd_stack", 0, (1,))[1:])
     for slot in slots:
         if cifs and slot.key.startswith("phase_"):
             continue
@@ -200,8 +240,18 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
     if kind in {"mpms_zfc_fc", "ppms_cp"}:
         mass, molar = float(request["mass"]), float(request["molar"])
     normalize = bool(request.get("normalize", False)) if kind in {"xrd_stack", "xrd_parent", "xrd_map"} else False
-    palette = request.get("palette") or "journal_classic"
-    return add_template(
+    palette = str(request.get("palette") or "journal_classic")
+    custom = None
+    if palette.startswith("custom:"):
+        from materials_data_studio.macos_workspace import Workspace
+
+        custom = Workspace.custom_palettes().get(palette.removeprefix("custom:"))
+        if not custom:
+            raise ValueError("Unknown figure palette.")
+        palette = "journal_classic"
+    if not _is_standard_palette(palette):
+        raise ValueError("Unknown figure palette.")
+    selected_graph, result = add_template(
         document,
         TemplateRequest(
             kind,
@@ -215,6 +265,63 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
         ),
         cancelled or Event(),
     )
+    if custom:
+        # Apply local colors only to new traces. Preview and creation share this
+        # path and the real editor commits the finished graph as one undo step.
+        colors = cycle(igor_color(color) for color in custom)
+        start = len(document.current.graphs)
+        result.graphs = result.graphs[:start] + tuple(
+            replace(graph, traces=tuple(replace(t, color_igor=next(colors)) for t in graph.traces))
+            for graph in result.graphs[start:]
+        )
+    return selected_graph, result
+
+
+def build_saved(document: EditableGraphDocument, request: dict[str, Any],
+                files: dict[str, InputColumn], figure: dict, cancelled: Event) -> tuple[str, GraphState]:
+    from materials_data_studio.tools.graph_figure_templates import create_figure
+
+    source = document.render_source()
+    bindings = {}
+    for key, spec in figure["inputs"].items():
+        path = request["bindings"].get(key, "")
+        column = files.get(path)
+        if column is None:
+            wave = source.wave(path)
+            if wave is None:
+                raise ValueError(f"Select a wave for {key}.")
+            column = InputColumn(wave.name, wave.data_units or "", wave)
+        bindings[key] = bind_column(request, key, column, spec["unit"])
+    return create_figure(document, figure, bindings, cancelled)
+
+
+def preview_template(document: EditableGraphDocument, request: dict[str, Any],
+                     files: dict[str, InputColumn], cancelled: Event) -> str:
+    """Render a temporary document without adding undo history or consuming inputs."""
+    import json
+
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    from materials_data_studio.core.settings import create_settings
+    from materials_data_studio.macos_plot import render_preview
+    from materials_data_studio.tools.graph_figure_templates import PRESETS
+    from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
+
+    if request.get("savedFigure"):
+        saved = json.loads(str(create_settings().value(PRESETS, "{}")))
+        figure = saved.get(request["name"], {}).get("figure")
+        if figure is None:
+            raise ValueError("Template no longer available.")
+        selected, state = build_saved(document, request, files, figure, cancelled)
+    else:
+        selected, state = build(document, request, files, cancelled)
+    staged = replace(document, current=state)
+    width, height = IgorMatplotlibRenderer.export_size(staged.graph(selected))
+    canvas = Figure(figsize=(width, height), dpi=min(130, 1400 / max(width, height)))
+    FigureCanvasAgg(canvas)
+    IgorMatplotlibRenderer().render(canvas, staged, selected)
+    return render_preview(canvas)
 
 
 def input_recipe(document: EditableGraphDocument, request: dict[str, Any],
@@ -281,6 +388,8 @@ def saved_templates(saved: dict) -> list[dict]:
                                    for s in figure_slots(recipe["figure"])]}
             else:
                 item = dict(standard[recipe["kind"]], kind=kind)
+                if kind == "xrd_stack" and "phase_1_angle" in recipe.get("fields", {}):
+                    item["inputs"] = standard["xrd_parent"]["inputs"]
             fields = {}
             for key, value in recipe.get("fields", {}).items():
                 index, heading, unit, rows, label = value or (-1, "", "", "", "")
