@@ -1294,3 +1294,5 @@ executable script; imported Igor history and procedures are never run automatica
 - Choose **Restore…** to revisit earlier settings. In a sequence row menu, restore a revision or use the fit as a starting point. Check whether changed settings require recalculation.
 - In the CIF editor, select a visible 2θ measurement to compare. Editing a preset wavelength switches to Custom. The plot menu can fit Y to the visible X interval.
 - In the Workbench, check selected datasets and preview the recipe. Read each sample’s messages before choosing a figure style and opening the result in Graph Editor. Preview leaves the samples unchanged.
+
+When applying a recipe, choose whether to require success for every sample or apply only the successful results.

@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -498,6 +498,7 @@ class Binding:
     def read(self, name: str, *, allow_gaps: bool, cancelled: Event) -> tuple[Array, dict]:
         if cancelled.is_set():
             raise InterruptedError("Stopped reading template data")
+        note: dict[str, Any]
         source = self.column.source
         if isinstance(source, LoadedTable):
             binding = Column(source="input", column=self.column.index, unit=self.unit,

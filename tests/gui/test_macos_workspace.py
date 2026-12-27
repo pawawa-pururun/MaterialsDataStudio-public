@@ -345,6 +345,12 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(tmp_path, monkey
     np.testing.assert_array_equal(fit.calculated, expected.calculated)
     np.testing.assert_array_equal(fit.residual, expected.residual)
 
+    assert snapshot["revisions"] and "Rwp" in snapshot["revisions"][-1]
+    workspace.dispatch({"command": "peak_fit_settings", "numeric": {"le_bail_cycles": 3}})
+    restored = workspace.dispatch({"command": "peak_fit_restore", "index": len(snapshot["revisions"]) - 1})
+    assert restored["fit"]["hasResult"]
+    np.testing.assert_array_equal(adapter.window._result.calculated, expected.calculated)
+
     actual_file, expected_file = tmp_path / "native-fit.png", tmp_path / "shared-fit.png"
     workspace.dispatch({"command": "peak_fit_figure", "path": str(actual_file)})
     export_fit_figure(expected_file, expected)
@@ -1173,3 +1179,41 @@ def test_mac_save_inactive_document_and_fit_axes(tmp_path, monkeypatch):
     result = workspace.dispatch({**save, "kind": "graph", "path": path})
     assert result["graphPath"] == path and not result["hasUnsaved"]
     assert result["kind"] == "analysis" and result["path"] == session
+
+
+
+def test_workbench_atomic_apply_discards_successes_on_later_error(tmp_path, monkeypatch):
+    from copy import deepcopy
+
+    from materials_data_studio import macos_workbench
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    first = workspace.analysis.state.datasets[0]
+    second = deepcopy(first)
+    second.dataset_id = "second"
+    workspace.analysis.state.datasets.append(second)
+    workspace.dispatch({"command": "workbench_open"})
+    ids = [first.dataset_id, second.dataset_id]
+    workspace.dispatch({"command": "workbench_scope", "ids": ids})
+    calls = []
+    original = macos_workbench.run_recipe
+
+    def fail_second(dataset, recipe, stop):
+        calls.append(dataset.dataset_id)
+        if dataset.dataset_id == "second":
+            raise ValueError("Missing test column")
+        return original(dataset, recipe, stop)
+
+    monkeypatch.setattr(macos_workbench, "run_recipe", fail_second)
+    recipe = {"format": "mds-analysis-recipe", "version": 1, "module": "xrd", "name": "Scale",
+              "steps": [{"operation": "settings", "parameters": {"scale": 2.0}}]}
+    previous = first.metadata["scale"]
+    workspace.dispatch({"command": "workbench_apply", "recipe": json.dumps(recipe), "allOrNothing": True})
+    wait_until(lambda: not workspace.dispatch({"command": "workbench_poll"})["workbench"]["busy"], timeout=20_000)
+    assert calls == ids
+    assert first.metadata["scale"] == previous
+    assert any("Missing test column" in line for line in workspace.workbench.messages)

@@ -69,7 +69,8 @@ struct WorkbenchEditor: View {
                 }
             }
             .confirmationDialog("Apply Recipe to Selected Datasets?", isPresented: $confirmApply) {
-                Button("Apply Recipe") { submit("apply") }
+                Button("Apply only if all succeed") { submit("apply", values: ["allOrNothing": true]) }
+                Button("Apply successful results only") { submit("apply", values: ["allOrNothing": false]) }
             } message: {
                 Text("\(workbench.selected.count) datasets selected")
             }

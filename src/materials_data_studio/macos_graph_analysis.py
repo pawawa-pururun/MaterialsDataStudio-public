@@ -193,10 +193,14 @@ def prepare_analysis(doc: EditableGraphDocument, graph: str, request: dict[str, 
     working = replace(doc, current=doc.current.clone())
     engine = CommandEngine(DocumentServices(working))
     axis = None
-    if graph and request["operation"] in {"differentiate", "integrate", "fft"} and not request.get("pointAxis"):
+    x = delta = None
+    if request["operation"] in {"differentiate", "integrate", "fft"} and not request.get("pointAxis"):
         source = doc.render_source()
         y_wave = source.wave(request["inputs"][0])
-        refs = {t.x_wave for t in doc.graph(graph).traces if source.wave(t.y_wave) is y_wave}
+        explicit = request.get("axisWave")
+        refs = {t.x_wave for t in doc.graph(graph).traces if source.wave(t.y_wave) is y_wave} if graph else set()
+        if explicit:
+            refs = {explicit}
         if len(refs) > 1:
             raise ValueError("Multiple X axes for this wave. Choose an unambiguous series.")
         ref = next(iter(refs), None)
@@ -204,6 +208,8 @@ def prepare_analysis(doc: EditableGraphDocument, graph: str, request: dict[str, 
             axis = source.wave(ref)
             if axis is None or y_wave is None or axis.data.shape != y_wave.data.shape or axis.data.ndim != 1:
                 raise ValueError("Check paired X/Y wave lengths.")
+            if axis.data.dtype.kind not in "iuf":
+                raise ValueError("Select a real numeric X wave.")
             x = np.asarray(axis.data, dtype=float)
             delta = np.diff(x)
             if not len(delta) or not np.all(np.isfinite(x)) or not (np.all(delta > 0) or np.all(delta < 0)):
@@ -218,7 +224,7 @@ def prepare_analysis(doc: EditableGraphDocument, graph: str, request: dict[str, 
     history.append({"source": command, "replayable": axis is None, "interpreter": "MDS command subset"})
     working.current.environment["command_recipe"] = history
     details = [result.message, *result.warnings]
-    if axis is not None:
+    if axis is not None and x is not None and delta is not None:
         details.insert(0, f"X = {axis.igor_path} [{axis.data_units}] · ΔX {delta.min():g} … {delta.max():g}")
         if request["operation"] != "fft":
             current = working.render_source()

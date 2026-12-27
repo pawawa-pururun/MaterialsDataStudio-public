@@ -1385,3 +1385,8 @@
 "Not set" = "未設定";
 "Open in Graph Editor" = "グラフエディタで開く";
 "Labels, annotations and plotted data are retained. Check for sensitive information." = "ラベル、注釈と作図データが含まれます。機密情報が残っていないか確認してください。";
+"Apply only if all succeed" = "全件成功時のみ反映";
+"Apply successful results only" = "成功した試料のみ反映";
+"X coordinates" = "X座標";
+"From plotted series" = "作図中の系列から取得";
+"Wave scaling" = "Waveの座標設定";

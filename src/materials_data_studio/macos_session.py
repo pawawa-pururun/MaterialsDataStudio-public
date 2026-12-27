@@ -113,15 +113,16 @@ class AnalysisSession:
         for module in self.modules.values():
             module.refresh()
 
-    def accept_recipe(self, dataset, result) -> None:
+    def accept_recipe(self, dataset, result, *, checkpoint=True) -> None:
         if dataset.module_type == ModuleType.MPMS or dataset.metadata.get("ppms_kind") == "heat_capacity":
             from materials_data_studio.core.measurement_branches import SAMPLE_KEYS, share_sample
             dataset.metadata.update({key: result.metadata[key] for key in SAMPLE_KEYS if key in result.metadata})
             share_sample(self.state, dataset)
         dataset.metadata, dataset.processed_data, dataset.analysis_results = result.metadata, result.processed_data, result.analysis_results
         self.state.modified = True
-        self.refresh_analysis_modules()
-        self.checkpoint()
+        if checkpoint:
+            self.refresh_analysis_modules()
+            self.checkpoint()
 
     def add_waves(self, state) -> None:
         workspace = self.active_analysis()

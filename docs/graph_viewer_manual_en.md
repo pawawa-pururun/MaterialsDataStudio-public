@@ -786,3 +786,5 @@ When restoring input settings, check headings, file and legend pairs, and unit c
 In Graph Analysis, review the X wave before differentiating, integrating or computing an FFT. Resample irregular data before an FFT. For an image region, enter X min, X max, Y min and Y max to extract a profile or integral. Review a processing step and its target before running it.
 
 Choose **Review Sharing Copy…** to inspect graphs and waves and save under a different name. Labels and annotations remain. Igor Text (.itx) exports selected numeric columns. For a panel PDF, choose the number of rows per page or leave it at zero for one page.
+
+For X coordinates, use the plotted series, native wave scaling or an explicit numeric wave.

@@ -44,6 +44,7 @@ private struct AnalysisForm: Equatable {
     var seed = "0"
     var table = true
     var removeDC = false
+    var axisWave = ""
     var destination = "W_ttest"
 
     mutating func choose(_ id: String) {
@@ -63,7 +64,8 @@ private struct AnalysisForm: Equatable {
         if category != "fit" {
             return ["operation": operation, "method": method, "inputs": inputs, "destination": destination,
                     "alpha": alpha, "tail": tail, "dfMethod": dfMethod, "mean": mean, "endpoint": endpoint,
-                    "count": count, "seed": operation == "resample" ? seed : "0", "table": table, "removeDC": removeDC]
+                    "count": count, "seed": operation == "resample" ? seed : "0", "table": table, "removeDC": removeDC,
+                    "axisWave": axisWave, "pointAxis": axisWave == "@native"]
         }
         var values: [String: Any] = ["operation": "fit", "model": function, "trace": trace,
                                      "weighted": weighted, "report": report, "mask": mask]
@@ -326,6 +328,13 @@ struct GraphAnalysisEditor: View {
         }
         Section("Input waves") {
             Text(hint).font(.callout).foregroundStyle(.secondary)
+            if ["differentiate", "integrate", "fft"].contains(form.operation) {
+                Picker("X coordinates", selection: $form.axisWave) {
+                    Text("From plotted series").tag("")
+                    Text("Wave scaling").tag("@native")
+                    ForEach(waves) { Text($0.id).tag($0.id) }
+                }
+            }
             ForEach(form.inputs.indices, id: \.self) { i in
                 HStack {
                     Picker("\(i + 1)", selection: Binding(

@@ -423,6 +423,10 @@ def test_mac_derived_values_follow_explicit_time_column() -> None:
         np.testing.assert_allclose(output.data, expected)
         assert output.dimension_scaling == ((0., 2.),)
         assert doc.render_source().wave("root:derived") is None
+    change = prepare_analysis(doc, "", {"operation": "differentiate", "inputs": ["root:y_data"],
+                                        "axisWave": "root:x_data", "destination": "slope"})
+    slope = next(w for w in change.state.waves if w.igor_path == "root:slope")
+    np.testing.assert_allclose(slope.data, [2., 2., 2.])
     doc.current.waves = (_make_wave("x_data", [0., 2., 5.]), y)
     with pytest.raises(ValueError, match="uniform"):
         prepare_analysis(doc, "Graph0", {"operation": "fft", "inputs": ["root:y_data"], "destination": "freq"})

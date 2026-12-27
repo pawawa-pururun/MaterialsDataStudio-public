@@ -153,6 +153,40 @@ class Workbench:
             self.window.checkpoint()
         elif not datasets:
             raise ValueError("Select datasets first.")
+        elif action == "apply" and request.get("allOrNothing"):
+            self.messages = []
+            self.preview = None
+            self.window.checkpoint()
+            before = self.window.last
+            sources = [clone_dataset(dataset) for dataset in datasets]
+            stop = Event()
+
+            def prepare():
+                results = []
+                for source in sources:
+                    if stop.is_set():
+                        raise InterruptedError("Recipe stopped")
+                    try:
+                        results.append(run_recipe(source, recipe, stop))
+                    except ValueError as error:
+                        raise ValueError(f"{source.display_name}: {error}") from error
+                return results
+
+            def commit(results):
+                try:
+                    for dataset, result in zip(datasets, results, strict=True):
+                        self.window.accept_recipe(dataset, result, checkpoint=False)
+                    self.window.refresh_analysis_modules()
+                    self.window.checkpoint()
+                except Exception:
+                    self.window.restore(before)
+                    raise
+                self.messages.append(f"{len(results)} datasets updated")
+
+            task = run_task(self.window, "Apply analysis recipe", prepare, commit, cancelled=stop,
+                            on_error=lambda error: self.messages.append(f"No changes applied. {error}"))
+            self.jobs.add(task)
+            task.finished.connect(lambda: self.jobs.discard(task))
         elif action == "inspect":
             self.messages = []
             for dataset in datasets:

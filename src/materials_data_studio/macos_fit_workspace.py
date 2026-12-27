@@ -192,11 +192,11 @@ class PeakAnalysis(PeakWorkflow):
             self.status.setText(message)
 
         def accept(result):
-            self.history = [*self.history, previous][-12:]
             self._undo_fit_state = previous
             self._result = result
             self._rebuild_parameters(result.parameters)
             self._describe_result(result)
+            self.history = [*self.history, self.serialize_state()][-12:]
             self._refresh_plots()
             self.progress_bar.setValue(100)
             stats = result.statistics
@@ -435,7 +435,10 @@ class FitWorkspace:
                 adapter = {"FullProf": fullprof, "GSAS-II": gsas}[engine]
                 paths = [request["folder"]]
                 version = adapter.probe(paths)
-                adapter._native_paths = paths
+                if engine == "FullProf":
+                    fullprof._native_paths = paths
+                else:
+                    gsas._native_paths = paths
                 window.status.setText(f"{engine} · {version}")
                 if window.external and window.external.get("backend", "GSAS-II") == engine:
                     return
