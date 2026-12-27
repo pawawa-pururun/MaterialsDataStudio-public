@@ -5,6 +5,7 @@ import json
 import os
 import time
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
@@ -692,7 +693,9 @@ def test_native_custom_figure_template(tmp_path, monkeypatch):
                                        rows={"root:old": "2:3"}, units={"root:old": "K"}))
     assert recorded["previewUnchanged"]
     field = recorded["graphTemplates"][0]["preset"]["fields"]["root:old"]
-    assert field == {"file": 0, "heading": "y", "unit": "K", "rows": "2:3", "legend": ""}
+    expected_key = sha256(path.name.casefold().encode("utf-8")).hexdigest()
+    assert inputs[1]["fileKey"] == expected_key
+    assert field == {"file": 0, "fileKey": expected_key, "heading": "y", "unit": "K", "rows": "2:3", "legend": ""}
     applied = workspace.dispatch(dict(request, command="graph_template_apply", bindings={"root:old": inputs[1]["id"]},
                                       rows={"root:old": "2:3"}, units={"root:old": "K"}))
     trace = doc.graph(applied["selected"]).traces[0]
@@ -1113,7 +1116,7 @@ def test_mac_saved_inputs_survive_new_workspace_without_measurement_paths(tmp_pa
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     workspace = Workspace()
     workspace.dispatch({"command": "graph"})
-    source = tmp_path / "first-measurement.csv"
+    source = tmp_path / "First-Measurement.csv"
     source.write_text("angle,signal\n10,1234567\n20,12\n30,10\n", encoding="utf8")
     columns = workspace.dispatch({"command": "template_files", "paths": [str(source)]})["fileColumns"]
     request = dict(command="graph_template_save_inputs", kind="xrd_stack", name="Stack",
@@ -1132,8 +1135,11 @@ def test_mac_saved_inputs_survive_new_workspace_without_measurement_paths(tmp_pa
     assert preset["referenceCount"] == 2
     assert preset["normalize"] and preset["palette"] == "high_contrast_slide"
     assert preset["fields"]["angle"]["unit"] == "degree"
-    assert preset["fields"]["scan_1"] == dict(file=0, heading="signal", unit="", rows="2:3", legend="Series A")
-    assert not any(value in json.dumps(template) for value in (source.name, "1234567", "987.65", "1.23456", "ignored.cif"))
+    expected_key = sha256(source.name.casefold().encode("utf-8")).hexdigest()
+    assert preset["fields"]["angle"]["fileKey"] == expected_key
+    assert preset["fields"]["scan_1"] == dict(file=0, fileKey=expected_key, heading="signal", unit="",
+                                             rows="2:3", legend="Series A")
+    assert not any(value in json.dumps(template) for value in (source.name, source.name.casefold(), "1234567", "987.65", "1.23456", "ignored.cif"))
     assert not reopened.dispatch({"command": "graph_template_delete", "name": "Stack"})["graphTemplates"]
 
 
