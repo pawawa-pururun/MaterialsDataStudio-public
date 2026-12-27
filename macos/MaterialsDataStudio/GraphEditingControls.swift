@@ -375,10 +375,14 @@ struct FigureInputEditor: View {
 
     private func assignSeriesFiles() {
         guard template.preset == nil, !files.isEmpty else { return }
+        let hasErrors = kind == "scatter" && columns.contains {
+            $0.suggestedRoles?.contains(where: { $0.hasPrefix("scatter:") }) == true
+        }
         if stacked && Dictionary(grouping: columns, by: { fileIndex($0.id) }).values.allSatisfy({ $0.count == 2 }) {
             added = max(added, files.count - 1)
         } else if sharedX && files.count == 1 && columns.count >= 2 {
-            added = max(added, columns.count - 2)
+            let count = columns.filter { $0.suggestedRoles?.contains(where: { $0.hasPrefix("scatter:scan_") }) == true }.count
+            added = max(added, hasErrors ? count - 1 : columns.count - 2)
         } else { return }
         // Drop guesses made from document waves before loading a file, especially when
         // the shared column resolver has declined to choose between ambiguous headers.
@@ -387,7 +391,8 @@ struct FigureInputEditor: View {
         }
         for column in columns {
             for hint in column.suggestedRoles ?? [] where hint.hasPrefix("xrd:") == stacked {
-                let key = stacked ? String(hint.dropFirst(4)) : hint
+                guard hint.hasPrefix("scatter:") == hasErrors else { continue }
+                let key = hasErrors ? String(hint.dropFirst(8)) : (stacked ? String(hint.dropFirst(4)) : hint)
                 if !editedSlots.contains(key) { assignments[key] = column.id }
             }
         }
@@ -501,6 +506,9 @@ struct FigureInputEditor: View {
         for (index, key) in keys.enumerated() {
             let old = index < order.count ? order[index] : nil
             copy(key, from: old)
+            if kind == "scatter" {
+                copy("sigma_y_" + String(key.dropFirst(5)), from: old.map { "sigma_y_" + String($0.dropFirst(5)) })
+            }
             if stacked {
                 let angle = old.map { angleKey($0) }
                 copy(angleKey(key), from: angle.map { selected[$0, default: ""].isEmpty ? "angle" : $0 })
@@ -636,6 +644,13 @@ struct FigureInputEditor: View {
         if kind == "xrd_stack" && referenceMode == .peaks && !result.contains(where: { $0.id == "phase_1_angle" }) {
             if let parent = model.workspace.standardTemplates?.first(where: { $0.id == "xrd_parent" }) {
                 result += parent.inputs.filter { $0.id.hasPrefix("phase_") }
+            }
+        }
+        if kind == "xrd_rietveld" && referenceMode == .peaks {
+            for offset in 0..<added {
+                let i = offset + 2
+                result.append(WorkspaceItem(id: "phase_\(i)_angle", name: "Phase \(i) Bragg positions",
+                                            required: true, detail: "degree"))
             }
         }
         var group = extra
@@ -824,6 +839,9 @@ struct FigureInputEditor: View {
                         }
                     }
                     bindingRows
+                    if kind == "xrd_rietveld" && referenceMode == .peaks {
+                        Stepper("Phases: \(added + 1)", value: $added, in: 0...15)
+                    }
                     if mapScans || (!extra.isEmpty && kind != "xrd_map") {
                         HStack {
                             Button("Add series") { added += 1 }.disabled(model.busy)

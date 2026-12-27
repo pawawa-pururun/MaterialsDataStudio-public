@@ -331,6 +331,13 @@ def template_slots(
 ) -> tuple[Slot, ...]:
     if kind in STANDARD:
         return series_slots(kind, scan_count)
+    if kind == "scatter":
+        return (template_slots("xy")[0],
+                Slot("sigma_x", "X uncertainty", hints=("sigma_x", "x_error"), required=False),
+                *(slot for i in range(1, scan_count + 1) for slot in (
+                    Slot(f"scan_{i}", f"Y {i}"),
+                    Slot(f"sigma_y_{i}", f"Y {i} uncertainty",
+                         hints=(f"sigma_y_{i}", f"y_error_{i}"), required=False))))
     if kind in SERIES_STYLES:
         return (template_slots("xy")[0], *(Slot(f"scan_{i}", f"Y {i}") for i in range(1, scan_count + 1)))
     if kind == "xy":
@@ -466,6 +473,14 @@ def match_column(slot: Slot, candidates: list[tuple[int, InputColumn]]) -> int:
         if matches:
             return matches[0] if len(matches) == 1 else 0
     return 0
+
+
+def scatter_error_key(title: str) -> str:
+    key = heading_key(title)
+    if key in {"sigma_x", "x_error"}:
+        return "sigma_x"
+    match = re.fullmatch(r"(?:sigma_y|y_error)(?:_([1-9][0-9]*))?", key)
+    return f"sigma_y_{match[1] or '1'}" if match else ""
 
 
 def series_columns(candidates: list[tuple[int, InputColumn]], *, diffraction: bool = False) -> list[int]:
@@ -627,7 +642,9 @@ def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifRefere
         ylabel = _axis_label(request, keys[0], "Y") if len(titles) == 1 else ("Y" if unit == "1" else f"Y ({unit})")
         return XYPlot(palette=request.palette, kind="xy", panels=[
             Panel(name="comparison", x=Axis(label=_axis_label(request, "x", "X")), y=Axis(label=ylabel),
-                  traces=[Trace(name=key, label=label if len(keys) > 1 else None, x="x", y=key, style=SERIES_STYLES[request.kind])
+                  traces=[Trace(name=key, label=label if len(keys) > 1 else None, x="x", y=key, style=SERIES_STYLES[request.kind],
+                                error_x="sigma_x" if "sigma_x" in data.waves else None,
+                                error_y=err if (err := key.replace("scan_", "sigma_y_")) in data.waves else None)
                           for key, label in zip(keys, request.scan_labels, strict=True)])
         ])
     if request.kind == "xy":
@@ -687,6 +704,9 @@ def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifRefere
 
 # Keep markup out of input labels, column names and the MCP request schema.
 _SCIENTIFIC_LABELS = {
+    "χₘ (emu Oe⁻¹ mol⁻¹)": r"χ (emu Oe\S-1\M mol\S-1\M)",
+    "Magnetization (μB/f.u.)": r"Magnetization (μ\BB\M/f.u.)",
+    "Molar heat capacity (J mol⁻¹ K⁻¹)": r"\f02C\f00\Bp\M (J mol\S-1\M K\S-1\M)",
     "T^(−1/4) [K^(−1/4)]": r"\f02T\f00\S−1/4\M (K\S−1/4\M)",
     "1000/T (K⁻¹)": r"1000/\f02T\f00 (K\S−1\M)",
     "ln[ρ/(1 Ω cm)]": r"ln[\f02ρ\f00/(1 Ω cm)]",
@@ -695,7 +715,7 @@ _SCIENTIFIC_LABELS = {
     "E − EF (eV)": r"\f02E\f00 − \f02E\f00\BF\M (eV)",
     "Rxy (Ω)": r"\f02R\f00\Bxy\M (Ω)",
     "T² (K²)": r"\f02T\f00\S2\M (K\S2\M)",
-    "Cₚ/T (mJ mol⁻¹ K⁻²)": r"\f02C\Bp\M/T\f00 (mJ mol\S−1\M K\S−2\M)",
+    "Cₚ/T (mJ mol⁻¹ K⁻²)": r"\f02C\f00\Bp\M/\f02T\f00 (mJ mol\S−1\M K\S−2\M)",
 }
 
 
@@ -740,16 +760,24 @@ def add_template(
         except ValueError as error:
             raise ValueError(f"{slot.label}: {error}") from error
     workspace, refs = _references(request)
-    graph_name, generated = build_document(workspace, data, _plot(request, data, refs))
+    graph_name, generated = build_document(workspace, data, _plot(request, data, refs), inline_phases=True)
     if cancelled.is_set():
         raise InterruptedError("Stopped creating the template graph")
     used = {name.casefold() for name in (*projection.tables, *(graph.name for graph in projection.graphs))}
     names = {graph.name: unique_igor_name(graph.name, used, fallback="Graph") for graph in generated.current.graphs}
+    points = request.kind in {"mpms_zfc_fc", "mh", "rho_t", "cp_t", "mr", "mobility", "tauc", "tauc_indirect"}
     graphs = tuple(
-        replace(graph, name=names[graph.name], host=names[graph.host] if graph.host else "",
+        replace(graph,
+                traces=tuple(replace(trace, mode=3, marker=8, marker_size=1.65,
+                                     marker_thickness=0.55, opaque=True,
+                                     marker_fill_igor=(65535, 65535, 65535))
+                             for trace in graph.traces) if points else graph.traces,
+                name=names[graph.name], host=names[graph.host] if graph.host else "",
                 axes=tuple(_scientific_axis(axis, inset=bool(graph.host), stacked=request.kind == "raman" and len(graph.traces) > 1)
                            for axis in graph.axes)
-                if request.kind in {*STANDARD, "ppms_cp", "mpms_zfc_fc"} else graph.axes,
+                if request.kind in {*STANDARD, "ppms_cp", "mpms_zfc_fc"} else
+                tuple(replace(a, style=replace(a.style, tick=0, mirror=1, minor_enabled=True))
+                      for a in graph.axes) if request.kind == "xrd_map" else graph.axes,
                 layout_items=tuple(replace(item, graph=names[item.graph]) for item in graph.layout_items))
         for graph in generated.current.graphs
     )

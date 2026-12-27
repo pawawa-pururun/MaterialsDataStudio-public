@@ -362,7 +362,7 @@ def _same_grid(x: Array, other: Array, tolerance: float, field: str) -> None:
 
 
 def rietveld_graphs(
-    workspace: InputFiles, data: Data, plot: XrdRietveld
+    workspace: InputFiles, data: Data, plot: XrdRietveld, *, inline: bool = False
 ) -> tuple[str, list[PxpGraph]]:
     x, observed = _scan(data, plot.observed)
     xc, calculated = _scan(data, plot.calculated)
@@ -410,6 +410,34 @@ def rietveld_graphs(
         marker_size=0.45 if observed.size > 500 else 1.05,
         marker_thickness=0.65,
     )
+    if inline:
+        refs = _reference_graphs(
+            workspace, data, plot.phases, bounds, width=width, left=left,
+            relative_heights=False, palette=plot.palette,
+        )
+        # Only transform the display. Keep the original phase and difference waves editable.
+        unit = profile_bounds[1] - profile_bounds[0]
+        base = min(0., profile_bounds[0])
+        entries = [(obs, "Observed"), (calc, "Calculated")]
+        for index, (ref, phase) in enumerate(zip(refs, plot.phases, strict=True), 1):
+            row = replace(ref.traces[0], mode=3, marker=10, marker_size=4,
+                          marker_thickness=1.05,
+                          color_igor=rgb(("#245B46", "#743E83", "#935617")[(index-1) % 3]),
+                          multiplier=(0, unit * .01),
+                          offset=(0, base - (.07 * index + .01) * unit))
+            entries.append((row, phase.label))
+        center = base - (.07 * len(refs) + .18) * unit
+        scale = min(1., .12 * unit / maximum) if maximum else 1.
+        delta = replace(_trace("difference", xr, residual_path, "#2366B2", width=1.05),
+                        multiplier=(0, scale), offset=(0, center))
+        entries.append((delta, "Residual" if scale == 1 else f"Residual ×{scale:.3g}"))
+        upper = profile_bounds[1] + .035 * unit * len(refs)
+        return "profile", [PxpGraph(
+            "profile", tuple(trace for trace, _ in entries),
+            _axes(bounds, (center - .17 * unit, upper)),
+            style=geometry(width, height + 18 * len(refs), left=left),
+            annotations=legend(entries),
+        )]
     main = PxpGraph(
         "profile",
         (obs, calc),

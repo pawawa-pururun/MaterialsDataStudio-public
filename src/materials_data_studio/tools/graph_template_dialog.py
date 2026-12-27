@@ -41,6 +41,7 @@ from materials_data_studio.graph_mcp.inputs import MAX_CELLS
 from materials_data_studio.plotting.palettes import FIGURE_PALETTES
 from materials_data_studio.tools.graph_document import EditableGraphDocument, GraphState
 from materials_data_studio.tools.graph_figure_templates import PRESETS, create_figure, figure_slots
+from materials_data_studio.tools.graph_template_gallery import TemplateGallery
 from materials_data_studio.tools.graph_templates import (
     SERIES_STYLES,
     STANDARD,
@@ -60,6 +61,7 @@ from materials_data_studio.tools.graph_templates import (
     match_column,
     parse_wavelength,
     read_template_table,
+    scatter_error_key,
     series_columns,
     template_slots,
 )
@@ -180,7 +182,12 @@ class GraphTemplateDialog(QDialog):
         self.kind = QComboBox()
         for key, title in TEMPLATE_NAMES.items():
             self.kind.addItem(tr(title), key)
-        filters.addRow(tr("Graph template"), self.kind)
+        picker = QHBoxLayout()
+        picker.addWidget(self.kind, 1)
+        self.gallery_button = QPushButton(tr("Template gallery…"))
+        self.gallery_button.clicked.connect(self.open_gallery)
+        picker.addWidget(self.gallery_button)
+        filters.addRow(tr("Graph template"), picker)
         self.palette_combo = QComboBox()
         self.palette_combo.setProperty("mdsLiteralData", True)
         for key, palette in FIGURE_PALETTES.items():
@@ -294,6 +301,22 @@ class GraphTemplateDialog(QDialog):
         self.refresh_sources()
         self.change_template()
         translate_tree(self)
+
+    def open_gallery(self) -> None:
+        current = ("saved/" + self.preset.currentText()
+                   if self.preset.currentIndex() > 0 else self.current_kind())
+        gallery = TemplateGallery(self, self.saved, current)
+        try:
+            if gallery.exec() != QDialog.DialogCode.Accepted:
+                return
+            key = gallery.choice
+            if key.startswith("saved/"):
+                self.preset.setCurrentIndex(self.preset.findData(key[6:]))
+            else:
+                self.preset.setCurrentIndex(0)
+                self.kind.setCurrentIndex(self.kind.findData(key))
+        finally:
+            gallery.deleteLater()
 
     def install_presets(self, layout: QVBoxLayout) -> None:
         row = QHBoxLayout()
@@ -664,7 +687,9 @@ class GraphTemplateDialog(QDialog):
     def set_scan_defaults(self) -> None:
         if self.current_kind() in SERIES_STYLES and not self.custom_scan_count:
             self.scan_count.blockSignals(True)
-            self.scan_count.setValue(max(1, len(self.tables[0].table.headings) - 1) if len(self.tables) == 1 else 1)
+            headings = self.tables[0].table.headings if len(self.tables) == 1 else []
+            count = sum(not scatter_error_key(heading_parts(h)[0]) for h in headings) if self.current_kind() == "scatter" else len(headings)
+            self.scan_count.setValue(max(1, count - 1))
             self.scan_count.blockSignals(False)
             return
         if self.current_kind() not in {"xrd_stack", "xrd_parent"} or self.custom_scan_count:
@@ -728,6 +753,11 @@ class GraphTemplateDialog(QDialog):
         if self.current_kind() in SERIES_STYLES:
             if len(self.tables) > 1 or not candidates:
                 return 0
+            if self.current_kind() == "scatter":
+                if slot.key.startswith("sigma_"):
+                    matches = [i for i, c in candidates if scatter_error_key(c.title) == slot.key]
+                    return matches[0] if len(matches) == 1 else 0
+                candidates = [(i, c) for i, c in candidates if not scatter_error_key(c.title)]
             order = series_columns(candidates)
             index = 0 if slot.key == "x" else int(slot.key.split("_")[1])
             return order[index] if index < len(order) else 0

@@ -274,7 +274,9 @@ New Arrhenius plots use 1000/T instead of 1/T. For identical data the slope is n
 
 **Reading the figure**
 
-- XRD condition maps use Viridis for nonnegative intensity. When a large residual would compress the Rietveld profile, the residual axis shows its vertical magnification relative to the profile as “ΔI ×…”. The stored difference remains observed minus calculated.
+- On Windows and Linux, open **Template gallery…** to search by name or select a favorite or recently used template.
+- Scatter plots show unconnected points. Assign optional symmetric uncertainties using `sigma_x` for the shared X column and `sigma_y_1`, `sigma_y_2`, etc. for each Y series. Use nonnegative values in the corresponding axis units.
+- XRD condition maps use outward major and minor ticks on all four sides and Viridis for nonnegative intensity. Rietveld plots show Bragg positions for each phase and a blue residual below the observed data on the same axes. The legend reports any display scaling. The stored difference remains observed minus calculated.
 - Resistivity, carrier density and mobility use a logarithmic Y axis when every series is positive and the overall maximum is at least 1,000 times the minimum. You can change the scale in the axis settings.
 - Comparison curves use solid lines. Faint dashed lines mark references such as zero. XY curves with more than 80 samples connect every point without markers. Scatter plots and observations overlaid on models keep their markers. The ZFC and FC legends show the field for each series only when it is constant.
 
