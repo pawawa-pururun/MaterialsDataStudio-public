@@ -227,10 +227,10 @@ class TemplateGallery(QDialog):
                 continue
             if group and kind not in list(GROUPS.values())[group - 1].split():
                 continue
-            if (
-                query
-                not in f"{name} {kind} {TEMPLATE_NAMES[kind] if kind in TEMPLATE_NAMES else ''}".casefold()
-            ):
+            terms = [name, kind]
+            if kind in TEMPLATE_NAMES:
+                terms.append(TEMPLATE_NAMES[kind])
+            if query not in " ".join(terms).casefold():
                 continue
             if kind not in self.icons:
                 self.icons[kind] = thumbnail(kind)
