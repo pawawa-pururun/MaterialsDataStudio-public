@@ -494,6 +494,7 @@ class Binding:
     unit: str
     rows: tuple[int, int] | None = None
     factor: float = 1.0
+    offset: float = 0.0
 
     def read(self, name: str, *, allow_gaps: bool, cancelled: Event) -> tuple[Array, dict]:
         if cancelled.is_set():
@@ -516,9 +517,9 @@ class Binding:
                     raise ValueError("Select a nonempty row range inside the wave.")
                 values = values[first:stop]
             note = {"wave": source.igor_path}
-        if self.factor != 1.0:
-            values = values * self.factor
-            note.update(input_unit=self.column.unit, conversion_factor=self.factor)
+        if self.factor != 1.0 or self.offset:
+            values = values * self.factor + self.offset
+            note.update(input_unit=self.column.unit, conversion_factor=self.factor, conversion_offset=self.offset)
         if np.isinf(values).any() or not len(values):
             raise ValueError("Select nonempty measurement data without infinite values.")
         if not allow_gaps:

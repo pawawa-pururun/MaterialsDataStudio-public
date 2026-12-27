@@ -147,6 +147,10 @@ def create_figure(document: EditableGraphDocument, figure: dict, bindings: dict[
                     wave = replace(wave, dimension_scaling=((offset + start * delta, delta), *wave.dimension_scaling[1:]))
                 if source.dimension_labels:
                     wave = replace(wave, dimension_labels=(source.dimension_labels[0][start:end], *wave.dimension_labels[1:]))
+            if binding.factor != 1.0 or binding.offset:
+                if text:
+                    raise ValueError("Cannot convert text waves.")
+                wave = make_wave(path, np.asarray(wave.data, dtype=float) * binding.factor + binding.offset, wave)
         waves.append(replace(wave, data_units=binding.unit if binding.unit != "1" else ""))
         renames[path] = f"root:Templates:Custom_{number}:" + path.removeprefix("root:")
 

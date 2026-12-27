@@ -10,6 +10,7 @@ from threading import Event
 from typing import Any
 
 from materials_data_studio.macos_analysis import Diffraction
+from materials_data_studio.macos_engine_options import controls, parse_options
 from materials_data_studio.macos_fields import (
     Choice,
     Flag,
@@ -339,7 +340,7 @@ class FitWorkspace:
             return
         if self.busy:
             raise ValueError("Wait for peak fitting or stop it before editing.")
-        if action in {"engine", "models", "restore"}:
+        if action in {"engine", "models", "restore", "options"}:
             if window.sequence_apply is not None:
                 raise ValueError("Edit the parent strategy first.")
             self.configure(action, request)
@@ -427,7 +428,9 @@ class FitWorkspace:
             window.restore(revision)
             return
         next_state = dict(saved, last_result=None, parameters={}, intensity_mode="independent")
-        if action == "engine":
+        if action == "options":
+            next_state["gsas"] = parse_options(window.external, request)
+        elif action == "engine":
             engine = request["engine"]
             if engine == "MDS":
                 next_state["gsas"] = {}
@@ -495,7 +498,7 @@ class FitWorkspace:
             "revisions": [f"{i+1} · " + (" + ".join(m["name"] for m in s.get("models", [])) or "CIF")
                           + (" · Rwp {:.3%}".format(s["last_result"]["statistics"]["r_wp"]) if s.get("last_result") else "")
                           for i, s in enumerate(window.history)],
-            "externalEngine": window.external.get("backend", "GSAS-II") if window.external else None,
+            "engineOptions": controls(window.external), "externalEngine": window.external.get("backend", "GSAS-II") if window.external else None,
             "sequenceFit": window.sequence_apply is not None, "busy": self.busy, "canStop": True, "hasResult": window._result is not None,
             "phaseEnabled": window.phase_enabled.isChecked(),
             "backgroundReady": window._background_ready, "canUndo": window._undo_fit_state is not None,

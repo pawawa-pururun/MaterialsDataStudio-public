@@ -214,11 +214,13 @@ private struct WorkspaceHost: View {
         } catch {
             failTestCapture("Reply #\(count + 1) (\(command)): \(error)")
         }
-        let saved = FigureInputPreset.Field(file: 1, heading: "signal", unit: "", rows: "", legend: "")
+        let saved = FigureInputPreset.Field(file: 1, heading: "signal", unit: "", rows: "", legend: "", fileKey: nil)
+        let keyed = FigureInputPreset.Field(file: 0, heading: "signal", unit: "", rows: "", legend: "", fileKey: "b")
         let first = WorkspaceItem(id: "@file:0:1", name: "A", heading: "signal")
-        let moved = WorkspaceItem(id: "@file:1:3", name: "B", heading: "signal")
+        let moved = WorkspaceItem(id: "@file:1:3", name: "B", heading: "signal", fileKey: "b")
         let duplicate = WorkspaceItem(id: "@file:1:4", name: "C", heading: "signal")
-        guard saved.match(in: [first, moved]) == moved.id,
+        guard keyed.match(in: [first, moved]) == moved.id,
+              saved.match(in: [first, moved]) == moved.id,
               saved.match(in: [first]) == nil,
               saved.match(in: [moved, duplicate]) == nil else {
             failTestCapture("Invalid saved column assignment")

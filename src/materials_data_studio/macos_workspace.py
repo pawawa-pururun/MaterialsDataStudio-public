@@ -886,6 +886,15 @@ class Workspace:
             self.workbench = None
             self.workbench_preview = None
             return self.snapshot()
+        if action == "linked":
+            if self.graph_has_changes:
+                raise ValueError("Save the current graph before creating a new one.")
+            document, name = self.workbench.linked_document(request, self.stop)
+            self.open_graph_document(document)
+            self.selection = name
+            self.workbench = None
+            self.workbench_preview = None
+            return self.snapshot()
         plot = self.workbench.act(action, request) if action != "open" else None
         if plot is not None:
             from materials_data_studio.tools.graph_workflows import from_plot_spec

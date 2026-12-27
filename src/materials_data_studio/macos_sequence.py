@@ -7,6 +7,7 @@ from threading import Event
 from typing import Any
 
 from materials_data_studio.macos_analysis import Diffraction
+from materials_data_studio.macos_engine_options import controls, parse_options
 from materials_data_studio.macos_fields import Task
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.sequential import (
@@ -253,6 +254,10 @@ class SequenceWorkspace(SequentialWorkflow):
                     strategy.gsas = dict(seed(source.gsas, fit.parameters), refine=strategy.gsas["refine"])
                 self.mark_stale()
             self.dirty()
+        elif action == "options":
+            seq.strategy.gsas = parse_options(seq.strategy.gsas, request)
+            self.mark_stale()
+            self.dirty()
         elif action == "strategy":
             self.edit_strategy(request)
         elif action == "duplicate":
@@ -429,7 +434,7 @@ class SequenceWorkspace(SequentialWorkflow):
         choices["phase"]["items"] = [item.display_name for item in self.phases.values()]
         choices["sequences_box"]["items"] = [item.name for item in self.sequences]
         return dict(
-            strategy=asdict(seq.strategy), phases={k:v.display_name for k,v in self.phases.items()},
+            engineOptions=controls(seq.strategy.gsas), strategy=asdict(seq.strategy), phases={k:v.display_name for k,v in self.phases.items()},
             parameters=PARAMETERS, policies=POLICIES, backgrounds=BACKGROUNDS, failures=FAILURES,
             segments=list(dict.fromkeys(row.segment for row in seq.patterns if row.segment)),
             name=seq.name,

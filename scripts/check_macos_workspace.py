@@ -83,6 +83,7 @@ def check(work: Path) -> None:
         ("mpms-light", magnetization, False, ""), ("heat-capacity-dark", heat, True, ""),
         ("sequence-light", session, False, "sequence_open"), ("sequence-ja-dark-narrow", session, True, "sequence_open"),
         ("analysis-workbench", session, True, "workbench_open"),
+        ("workbench-ja-light-narrow", session, False, "workbench_open"),
         ("recovery-center", session, False, "recovery_list"),
         ("settings", session, False, "preferences"),
         ("settings-ja-update", session, True, "preferences"),
@@ -139,10 +140,14 @@ def check(work: Path) -> None:
                     # The top band contains the title and toolbar. Ignore changes over the plot.
                     toolbar = (0, 0, image.width, image.height // 7)
                     difference = ImageChops.difference(image.convert("RGB").crop(toolbar), idle.convert("RGB").crop(toolbar))
-                    changed = difference.convert("L").point(lambda value: 255 if value >= 3 else 0).getbbox()
+                    changed = difference.convert("L").point([0] * 3 + [255] * 253).getbbox()
                     if changed is None or min(changed[2] - changed[0], changed[3] - changed[1]) < 24:
                         raise RuntimeError("Hover did not cover the Add control in the graph toolbar")
-        print(f"{name} rendered in {time.monotonic() - start:.2f} seconds", flush=True)
+        duration = time.monotonic() - start
+        print(f"{name} rendered in {duration:.2f} seconds", flush=True)
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with Path(summary).open("a", encoding="utf-8") as report:
+                print(f"- {name} · launch through capture and validation {duration:.2f} s", file=report)
 
 
 if __name__ == "__main__":

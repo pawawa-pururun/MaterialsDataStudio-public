@@ -788,3 +788,9 @@ In Graph Analysis, review the X wave before differentiating, integrating or comp
 Choose **Review Sharing Copy…** to inspect graphs and waves and save under a different name. Labels and annotations remain. Igor Text (.itx) exports selected numeric columns. For a panel PDF, choose the number of rows per page or leave it at zero for one page.
 
 For X coordinates, use the plotted series, native wave scaling or an explicit numeric wave.
+
+## Replace input files on Mac
+
+Input presets use a hash of the file name and a column heading to match reordered files. A renamed file falls back to position and heading. Matching does not verify file contents. Review the first rows and legends when replacing files.
+
+When using saved input settings, values are converted for supported unit pairs such as °C and K, kbar and MPa, or µΩ cm and Ω m. The Oe to T convention represents μ₀H in vacuum. Do not use it for magnetic flux density inside a sample.

@@ -1390,3 +1390,17 @@
 "X coordinates" = "X座標";
 "From plotted series" = "作図中の系列から取得";
 "Wave scaling" = "Waveの座標設定";
+"Preset name" = "プリセット名";
+"Presets" = "プリセット";
+"Overwrite" = "上書き";
+"Engine settings…" = "エンジン設定…";
+"Instrument and broadening" = "装置とピーク幅";
+"Refine" = "精密化";
+"Radius in mm, Size in µm. Separate values with commas and four-value peak rows with semicolons." = "半径は mm、サイズは µm。値はカンマ、ピークは4値ずつセミコロンで区切ります。";
+"Figure template" = "作図テンプレート";
+"Preview to bind recipe outputs." = "プレビュー後に解析結果の列を割り当てます。";
+"Create linked figure" = "解析結果から作図";
+"Replacement file" = "差し替えたファイル";
+"Molar mass" = "モル質量";
+"Remove last series" = "最後の系列を削除";
+"Select…" = "選択…";

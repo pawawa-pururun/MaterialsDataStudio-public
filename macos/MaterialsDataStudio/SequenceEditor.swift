@@ -14,6 +14,7 @@ struct RefinementState: Decodable {
     }
     let editing: RefinementOptions?
     let strategy: RefinementOptions
+    let engineOptions: EngineOptions?
     let phases: [String: String]
     let parameters, policies, backgrounds, failures, segments: [String]
     let choices: [String: Choice]
@@ -173,6 +174,9 @@ struct SequenceEditor: View {
         HStack {
             Text("Patterns").font(.headline)
             sequenceActions(state)
+            if let options = state.engineOptions {
+                EngineControls(options: options) { model.run("sequence_options", $0) }
+            }
             Button("Preflight Check") { model.run("sequence_preflight", ["minimum": minimum, "maximum": maximum]) }
                 .disabled(state.busy || model.busy || !canRun(state))
             Spacer()

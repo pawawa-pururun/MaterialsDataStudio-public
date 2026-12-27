@@ -515,6 +515,24 @@ def test_native_workbench_previews_and_applies_the_same_recipe(tmp_path, monkeyp
 
     wait_until(finished, timeout=20_000)
     assert any(base64.b64decode(reply["preview"]).startswith(b"\x89PNG") for reply in displayed if "preview" in reply)
+    from materials_data_studio.tools.graph_templates import TEMPLATE_NAMES
+
+    template = "★ " + TEMPLATE_NAMES["xy"]
+    linked = workspace.dispatch({"command": "workbench_link", "template": template})["workbench"]
+    assert {slot["id"] for slot in linked["slots"]} == {"x", "y", "sigma"}
+    bindings = {"x": "0/raw/x", "y": "0/raw/intensity"}
+    path = str(tmp_path / "linked.mdsr")
+    workspace.dispatch({"command": "workbench_save", "path": path, "recipe": json.dumps(recipe), "bindings": bindings})
+    workspace.dispatch({"command": "workbench_link", "template": ""})
+    restored = workspace.dispatch({"command": "workbench_load", "path": path})["workbench"]
+    assert restored["linked"] == template
+    assert restored["linkedBindings"] == {**bindings, "sigma": ""}
+    workspace.dispatch({"command": "workbench_preview", "recipe": restored["recipe"]})
+    wait_until(finished, timeout=20_000)
+    assert workspace.workbench is not None
+    doc, graph = workspace.workbench.linked_document(
+        {"recipe": restored["recipe"], "bindings": restored["linkedBindings"]}, workspace.stop)
+    assert doc.graph(graph).traces
     expected = run_recipe(dataset, recipe)
     assert dataset.metadata["scale"] != expected.metadata["scale"]
     workspace.dispatch({"command": "workbench_apply", "recipe": json.dumps(recipe)})

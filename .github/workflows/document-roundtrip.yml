@@ -1,0 +1,66 @@
+name: Document round trip
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: exchange-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  QT_QPA_PLATFORM: offscreen
+  PYTHONUTF8: '1'
+  UV_PYTHON: '3.12'
+jobs:
+  create:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      STAGE: '1'
+      PREVIOUS: '0'
+    steps: &exchange
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          version: '0.12.5'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0
+      - run: uv sync --frozen --extra dev
+      - if: env.STAGE != '1'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: documents-${{ env.PREVIOUS }}
+          path: exchange
+      - run: uv run --no-sync python -m scripts.document_roundtrip ${{ env.STAGE }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: documents-${{ env.STAGE }}
+          path: exchange/*.mds*
+          if-no-files-found: error
+          retention-days: 3
+  linux:
+    needs: create
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      STAGE: '2'
+      PREVIOUS: '1'
+    steps: *exchange
+  mac:
+    needs: linux
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      STAGE: '3'
+      PREVIOUS: '2'
+    steps: *exchange
+  reopen:
+    needs: mac
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      STAGE: '4'
+      PREVIOUS: '3'
+    steps: *exchange

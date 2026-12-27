@@ -96,6 +96,9 @@ struct PeakFitEditor: View {
                             }
                         }
                     }
+                    if let options = fit.engineOptions {
+                        EngineControls(options: options) { submit("options", fit: fit, extra: $0) }
+                    }
                     Menu("Restore…") {
                         ForEach(fit.revisions.indices.reversed(), id: \.self) { i in
                             Button(fit.revisions[i]) { submit("restore", fit: fit, extra: ["index": i]) }
@@ -477,5 +480,107 @@ private struct NumericFitField: View {
 
     private var formatted: String {
         String(value)
+    }
+}
+
+struct EngineOptions: Codable {
+    let backend: String
+    var fields: [String: String]
+    let choices: [String: [String]]
+    let flags: [String]
+    var selected: [String]
+}
+
+struct EngineControls: View {
+    let options: EngineOptions
+    let apply: ([String: Any]) -> Void
+    @State private var editing = false
+
+    var body: some View {
+        Button("Engine settings…") { editing = true }
+            .sheet(isPresented: $editing) {
+                EngineSheet(draft: options, apply: apply)
+            }
+    }
+}
+
+private struct EngineSheet: View {
+    @State var draft: EngineOptions
+    let apply: ([String: Any]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var presets: [String: EngineOptions] = [:]
+    private var key: String { "refinement.presets." + draft.backend }
+
+    private func fieldBinding(_ key: String) -> Binding<String> {
+        Binding(get: { draft.fields[key] ?? "" }, set: { draft.fields[key] = $0 })
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(presets) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    var body: some View {
+        VStack {
+            HStack {
+                Menu("Presets") {
+                    ForEach(presets.keys.sorted(), id: \.self) { title in
+                        Button(title) {
+                            if let value = presets[title] { draft = value; name = title }
+                        }
+                    }
+                }.fixedSize()
+                TextField("Preset name", text: $name)
+                Button(presets[name] == nil ? "Save" : "Overwrite") {
+                    presets[name] = draft
+                    persist()
+                }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Delete", role: .destructive) {
+                    presets.removeValue(forKey: name)
+                    persist()
+                }.disabled(presets[name] == nil)
+            }
+            Form {
+                Section(draft.backend) {
+                    ForEach(draft.choices.keys.sorted(), id: \.self) { field in
+                        Picker(field, selection: fieldBinding(field)) {
+                            ForEach(draft.choices[field] ?? [], id: \.self) { Text($0).tag($0) }
+                        }
+                    }
+                }
+                Section("Instrument and broadening") {
+                    Text("Radius in mm, Size in µm. Separate values with commas and four-value peak rows with semicolons.")
+                        .font(.caption)
+                    ForEach(draft.fields.keys.sorted().filter { draft.choices[$0] == nil }, id: \.self) { field in
+                        TextField(field, text: fieldBinding(field))
+                    }
+                }
+                Section("Refine") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), alignment: .leading)]) {
+                        ForEach(draft.flags, id: \.self) { flag in
+                            Toggle(flag, isOn: Binding(get: { draft.selected.contains(flag) }, set: { on in
+                                draft.selected.removeAll { $0 == flag }
+                                if on { draft.selected.append(flag) }
+                            })).toggleStyle(.checkbox)
+                        }
+                    }
+                }
+            }.formStyle(.grouped)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Apply") {
+                    apply(["fields": draft.fields, "selected": draft.selected])
+                    dismiss()
+                }.keyboardShortcut(.defaultAction)
+            }
+        }.padding().frame(width: 600, height: 590)
+        .onAppear {
+            if let data = UserDefaults.standard.data(forKey: key) {
+                presets = (try? JSONDecoder().decode([String: EngineOptions].self, from: data)) ?? [:]
+            }
+        }
     }
 }

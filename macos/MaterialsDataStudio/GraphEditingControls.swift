@@ -350,6 +350,13 @@ struct FigureInputEditor: View {
                     editedSlots.remove(key)
                 }
             }
+            if let preset = template.preset {
+                for (key, field) in preset.fields where !editedSlots.contains(key) {
+                    if let identity = field.fileKey, staged.contains(where: { $0.fileKey == identity }) {
+                        assignments[key] = nil
+                    }
+                }
+            }
             files = data
             columns = staged
             if !references.isEmpty { cifs += references; referenceMode = .cif }
@@ -720,7 +727,12 @@ struct FigureInputEditor: View {
             if !target.isEmpty && !unit.isEmpty && unit != target {
                 changes.append(unit + " → " + target)
             }
-            if !legend.isEmpty { changes.append("→ " + legend) }
+            if let fileKey = old.fileKey, fileKey != column.fileKey {
+                changes.append(String(localized: "Replacement file"))
+            }
+            if !legend.isEmpty && (old.fileKey == nil || old.fileKey != column.fileKey || old.legend != legend) {
+                changes.append("→ " + legend)
+            }
             if !old.heading.isEmpty && old.heading != column.heading { changes.append(old.heading) }
             return changes.isEmpty ? nil : key + " · " + column.name + "  " + changes.joined(separator: " · ")
         }
@@ -930,13 +942,18 @@ struct FigureInputEditor: View {
     }
 
     private func autoAssignWaves() {
+        let reserved = Set(template.preset?.fields.values.compactMap { $0.fileKey } ?? [])
         let candidatesForRestore = waves
         var used = Set(assignments.values.filter { !$0.isEmpty })
         for input in inputs {
             if let existing = assignments[input.id], !existing.isEmpty { continue }
             if editedSlots.contains(input.id) { continue }
             if let saved = template.preset?.fields[input.id] {
-                if let match = saved.match(in: candidatesForRestore) {
+                let candidates = candidatesForRestore.filter { item in
+                    guard let key = item.fileKey else { return true }
+                    return saved.fileKey == key || !reserved.contains(key)
+                }
+                if let match = saved.match(in: candidates) {
                     assignments[input.id] = match
                     used.insert(match)
                 }

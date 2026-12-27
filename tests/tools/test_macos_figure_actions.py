@@ -419,12 +419,14 @@ def test_mac_derived_values_follow_explicit_time_column() -> None:
         change = prepare_analysis(doc, "Graph0", {
             "operation": operation, "inputs": ["root:y_data"], "destination": "derived",
         })
+        assert change.state.waves is not None
         output = next(w for w in change.state.waves if w.igor_path == "root:derived")
         np.testing.assert_allclose(output.data, expected)
         assert output.dimension_scaling == ((0., 2.),)
         assert doc.render_source().wave("root:derived") is None
     change = prepare_analysis(doc, "", {"operation": "differentiate", "inputs": ["root:y_data"],
                                         "axisWave": "root:x_data", "destination": "slope"})
+    assert change.state.waves is not None
     slope = next(w for w in change.state.waves if w.igor_path == "root:slope")
     np.testing.assert_allclose(slope.data, [2., 2., 2.])
     doc.current.waves = (_make_wave("x_data", [0., 2., 5.]), y)
@@ -459,3 +461,38 @@ def test_mac_multipage_export_keeps_document_unchanged(tmp_path: Path) -> None:
     panel_pdf(path, doc, {"panels": ["Graph0"] * 3, "rowsPerPage": 1, "columns": 2})
     assert path.read_bytes().count(b"/Type /Page ") == 2
     assert doc.current is before
+
+
+def test_native_engine_options_presets_are_numeric_and_path_free():
+    import pytest
+
+    from materials_data_studio.macos_engine_options import controls, parse_options
+    from materials_data_studio.modules.xrd.gsas import defaults
+
+    for engine in ("FullProf", "GSAS-II"):
+        original = dict(defaults(), backend=engine, python="/ignored", phase_seeds=[{}])
+        state = controls(original)
+        assert state is not None
+        assert "python" not in state["fields"] and "phase_seeds" not in state["fields"]
+        parsed = parse_options(original, state)
+        assert parsed.get("backend", "GSAS-II") == engine and "python" not in parsed
+        assert parsed["phase_seeds"] == [{}] and parsed["refine"] == ["Cell"]
+        state["fields"]["Size"] = "12"
+        assert "phase_seeds" not in parse_options(original, state)
+        for key, invalid in [("Radius", "0"), ("W", "nan"), ("peaks", "1 2 3"), ("Size axis", "0 0 0")]:
+            with pytest.raises(ValueError):
+                parse_options(original, dict(state, fields={**state["fields"], key: invalid}))
+
+
+def test_native_template_affine_and_compound_units():
+    import pytest
+
+    from materials_data_studio.macos_standard_figures import conversion
+
+    assert conversion("°C", "K") == (1., 273.15)
+    assert conversion("K", "°C") == (1., -273.15)
+    assert conversion("µΩ cm", "Ω m") == pytest.approx((1e-8, 0.))
+    assert conversion("kbar", "MPa") == (100., 0.)
+    assert conversion("µJ/K", "mJ/K") == pytest.approx((.001, 0.))
+    with pytest.raises(ValueError):
+        conversion("J/K", "J/mol/K")

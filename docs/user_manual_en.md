@@ -1296,3 +1296,11 @@ executable script; imported Igor history and procedures are never run automatica
 - In the Workbench, check selected datasets and preview the recipe. Read each sample’s messages before choosing a figure style and opening the result in Graph Editor. Preview leaves the samples unchanged.
 
 When applying a recipe, choose whether to require success for every sample or apply only the successful results.
+
+## Reuse an analysis and its figure on Mac
+
+In Analysis Workbench → Recipe, select processing steps and a figure template. A star marks standard figures and a diamond marks saved figures or input presets. Preview, add series as needed and assign raw or processed columns. Create linked figure opens an editable graph without applying changes to the measurements.
+
+Save the recipe before opening the figure. The .mdsr includes figure settings and bindings by selected dataset order and column key. After changing measurements, reload and preview again. Check series order and units, re-enter masses if needed and supply reference peaks as columns. Review annotations and legends before sharing.
+
+Connect a trusted GSAS-II or FullProf installation in Peak Fitting. Use Engine settings to edit instrument parameters, broadening, background and refinement flags. The same editor is available for sequences using an external engine. Named presets are local to each engine on this Mac and exclude executable paths.
