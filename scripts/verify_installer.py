@@ -75,7 +75,9 @@ def main() -> None:
         inventory = json.loads(bundle.read(legal_prefix + "inventory.json"))
         records = {re.sub(r"[-_.]+", "-", p["component"].lower()): p for p in inventory["packages"]}
         assert all(records[name]["version"] == version for name, version in security_versions.items())
-        for required in ("pyside6-essentials", "shiboken6", "igor2", "gemmi", "certifi", "orjson", "tqdm", "numpy", "scipy", "pandas", "matplotlib", "pyqtgraph", "pillow", "fonttools", "spglib"):
+        assert "orjson" not in records
+        assert not any(Path(name).name.lower().startswith(("orjson", "_imagingmath")) and name.lower().endswith(".pyd") for name in names)
+        for required in ("pyside6-essentials", "shiboken6", "igor2", "gemmi", "certifi", "tqdm", "numpy", "scipy", "pandas", "matplotlib", "pyqtgraph", "pillow", "fonttools", "spglib"):
             assert required in records and records[required]["notices"], required
             assert all(legal_prefix + p in names for p in records[required]["notices"]), required
         for line in bundle.read(legal_prefix + "SHA256SUMS").decode("utf-8").splitlines():

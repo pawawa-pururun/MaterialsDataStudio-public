@@ -368,6 +368,13 @@ def validate_cif_text(text: str, *, block: Any = None) -> None:
         raise CifValidationError("Unit-cell angles must be between 0 and 180 degrees.")
 
 
+def extract_cell(document: CifDocument, *, block: Any = None) -> UnitCell:
+    """Read cell constants independently of atomic positions and occupancies."""
+    if block is None:
+        _parsed, block = read_cif_structure(document.edited_text)
+    return UnitCell(*(parse_cif_number(block.find_value(tag)) for tag in _CELL_TAGS))
+
+
 def extract_cif_tables(document: CifDocument, *, block: Any = None) -> tuple[UnitCell, list[AtomSite], list[str]]:
     """Extract editable cell/site tables while reporting partial occupancy."""
     try:

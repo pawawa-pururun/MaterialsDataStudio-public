@@ -30,7 +30,7 @@ def mark_entropy_range(panel, residual):
     bounds = (panel.entropy_min.value(), panel.entropy_max.value())
     region = pg.LinearRegionItem(
         values=tuple(t * t for t in bounds) if index == 1 else bounds,
-        movable=False, brush=pg.mkBrush(37, 99, 235, 35), pen=pg.mkPen(None),
+        movable=False, brush=pg.mkBrush(106, 142, 184, 35), pen=pg.mkPen(None),
     )
     residual_item = residual.getPlotItem()
     assert residual_item is not None
@@ -62,15 +62,18 @@ def _mark_fit_range(panel, dataset, main, residual, on_drag):
     within_data = measured[0] - 1e-8 <= values[0] < values[1] <= measured[1] + 1e-8
     movable = on_drag is not None and within_data and not (override or panel.task or panel.queue)
     for plot, can_move in ((main, movable), (residual, False)):
-        region = pg.LinearRegionItem(values, movable=can_move, brush=pg.mkBrush(37, 99, 235, 18), pen=pg.mkPen("#2563EB"))
+        region = pg.LinearRegionItem(values, movable=False, brush=pg.mkBrush(106, 142, 184, 18), pen=pg.mkPen("#7294BC"))
         region.setZValue(-20)
         if can_move and on_drag is not None:
+            # Drag the boundaries to edit the interval; pan inside the band.
+            for edge in region.lines:
+                edge.setMovable(True)
             region.setBounds(measured)
             region.sigRegionChangeFinished.connect(lambda region=region: on_drag(region))
         item = plot.getPlotItem()
         item.addItem(region, ignoreBounds=True)
         for lower, upper in options.excluded:
             excluded = pg.LinearRegionItem((lower, upper), movable=False,
-                                           brush=pg.mkBrush(220, 38, 38, 35), pen=pg.mkPen(None))
+                                           brush=pg.mkBrush(184, 104, 104, 35), pen=pg.mkPen(None))
             excluded.setZValue(-10)
             item.addItem(excluded, ignoreBounds=True)

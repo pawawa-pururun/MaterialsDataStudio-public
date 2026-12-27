@@ -9,7 +9,7 @@ def intersections(cache: dict, key: int, px: np.ndarray, py: np.ndarray,
     entry = cache.get(key)
     if entry is None or entry[0] is not px or entry[1] is not py:
         valid = np.flatnonzero(np.isfinite(px) & np.isfinite(py))
-        valid_x = px[valid]
+        valid_x = px if valid.size == px.size and px.flags.c_contiguous else px[valid]
         descending = bool(np.all(valid_x[:-1] >= valid_x[1:]))
         monotonic = descending or bool(np.all(valid_x[:-1] <= valid_x[1:]))
         if descending:

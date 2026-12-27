@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import pyqtgraph as pg
+from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.ui.fit_results import FitResultTable
-from materials_data_studio.ui.icons import disclosure_icon, interface_icon
+from materials_data_studio.ui.icons import disclosure_icon, interface_icon, section_icon
 
 
 def action_button(action: QAction | None = None, *, icon_only: bool = False) -> QToolButton:
@@ -45,10 +46,13 @@ def _disclosure_button(text: str) -> QToolButton:
     button.setProperty("historyObserved", True)
     button.setText(text)
     button.setCheckable(True)
-    button.setIcon(disclosure_icon(False))
+    def icon(expanded):
+        return disclosure_icon(expanded) if text in ("Results", "結果") else section_icon(text, expanded)
+
+    button.setIcon(icon(False))
     button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-    button.setIconSize(QSize(14, 14))
-    button.toggled.connect(lambda checked: button.setIcon(disclosure_icon(checked)))
+    button.setIconSize(QSize(14 if text in ("Results", "結果") else 34, 16))
+    button.toggled.connect(lambda checked: button.setIcon(icon(checked)))
     return button
 
 
@@ -73,6 +77,64 @@ class PlotRadioChoices(QWidget):
             button.setChecked(True)
 
 
+class PlotNavigation:
+    """Shared navigation; follow the active plot and its native mouse menu."""
+    def __init__(self, parent: QWidget) -> None:
+        self.view: Any = None
+        self.zoom = QAction(interface_icon("zoom_rect"), "Rectangle zoom", parent)
+        self.zoom.setCheckable(True)
+        self.zoom.triggered.connect(self.set_zoom)
+        self.auto = QAction(interface_icon("range_xy"), "Auto range", parent)
+        self.auto.triggered.connect(self.reset)
+        self.vertical = QAction(interface_icon("range_y"), "Autoscale Y", parent)
+        self.vertical.triggered.connect(self.scale_y)
+
+    def bind(self, plot):
+        view = plot.getViewBox()
+        if self.view is not view:
+            if self.view is not None:
+                self.view.sigStateChanged.disconnect(self.sync)
+            self.view = view
+            view.sigStateChanged.connect(self.sync)
+        self.sync()
+
+    def sync(self, *_):
+        if self.view is not None:
+            self.zoom.setChecked(self.view.state["mouseMode"] == ViewBox.RectMode)
+
+    def set_zoom(self, checked):
+        if self.view is not None:
+            self.view.setMouseMode(ViewBox.RectMode if checked else ViewBox.PanMode)
+
+    def reset(self):
+        if self.view is not None:
+            self.view.enableAutoRange()
+
+    def scale_y(self):
+        if self.view is None:
+            return
+        x_range = self.view.viewRange()[0]
+        bounds = self.view.childrenBounds(orthoRange=(None, x_range))[1]
+        if bounds is not None:
+            self.view.setYRange(*bounds, padding=0.05)
+
+
+class PlotNavigationBar(QWidget):
+    """Compact version for plots without a full diffraction header."""
+
+    def __init__(self, plot: pg.PlotWidget):
+        super().__init__()
+        self.navigation = PlotNavigation(self)
+        self.navigation.bind(plot)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch()
+        for action in (self.navigation.zoom, self.navigation.auto, self.navigation.vertical):
+            button = action_button(action, icon_only=True)
+            button.setProperty("plotToolbar", True)
+            row.addWidget(button)
+
+
 class AnalysisCanvas(QWidget):
     def __init__(self, previous: QWidget, focus: QAction) -> None:
         super().__init__()
@@ -95,10 +157,14 @@ class AnalysisCanvas(QWidget):
         heading.setProperty("inspectorHeader", True)
         self.controls.addWidget(heading)
         self.controls.addStretch()
-        self.auto_range = QAction(interface_icon("graph"), "Auto range", self)
-        self.auto_range.triggered.connect(self._auto_range)
+        self.navigation = PlotNavigation(self)
+        self.zoom_button = action_button(self.navigation.zoom, icon_only=True)
+        self.controls.addWidget(self.zoom_button)
+        self.auto_range = self.navigation.auto
         self.range_button = action_button(self.auto_range, icon_only=True)
         self.controls.addWidget(self.range_button)
+        self.y_button = action_button(self.navigation.vertical, icon_only=True)
+        self.controls.addWidget(self.y_button)
         self.legend_button = action_button(icon_only=True)
         self.legend_button.setProperty("historyObserved", False)
         self.legend_button.hide()
@@ -113,7 +179,7 @@ class AnalysisCanvas(QWidget):
         focus.setIcon(interface_icon("focus"))
         self.focus_button = action_button(focus, icon_only=True)
         self.controls.addWidget(self.focus_button)
-        for button in (self.range_button, self.legend_button, self.cursor_button, *self.export_buttons, self.focus_button):
+        for button in (self.zoom_button, self.range_button, self.y_button, self.legend_button, self.cursor_button, *self.export_buttons, self.focus_button):
             button.setProperty("plotToolbar", True)
         self.header.addLayout(self.controls)
         layout.addWidget(self.plot_header)
@@ -237,6 +303,7 @@ class AnalysisCanvas(QWidget):
 
     def bind_plot(self, plot, exports: tuple[QAction, QAction]) -> None:
         self.plot = plot
+        self.navigation.bind(plot)
         action = getattr(getattr(plot, "_materials_cursor", None), "action", None)
         if action is not None:
             action.setIcon(interface_icon("cursor"))
@@ -246,10 +313,6 @@ class AnalysisCanvas(QWidget):
             if button.defaultAction() != export:
                 button.setDefaultAction(export)
             button.show()
-
-    def _auto_range(self) -> None:
-        if self.plot is not None:
-            self.plot.getViewBox().enableAutoRange()
 
 
 class DiffractionPlotHeader(QWidget):
@@ -272,8 +335,8 @@ class DiffractionPlotHeader(QWidget):
         heading.setProperty("inspectorHeader", True)
         row.addWidget(heading)
         row.addStretch()
-        auto = QAction(interface_icon("graph"), "Auto range", self)
-        auto.triggered.connect(lambda: plot.getViewBox().enableAutoRange())
+        self.navigation = PlotNavigation(self)
+        self.navigation.bind(plot)
         legend = install_legend_toggle(plot, lambda shown: set_plot_legend_visible(plot, shown))
         self.legend_action = legend
         legend.setText("Show legend")
@@ -287,7 +350,7 @@ class DiffractionPlotHeader(QWidget):
         figure.triggered.connect(lambda: export_interactive_plot(plot, default_kind="vector"))
         focus.setIcon(interface_icon("focus"))
         self.focus_action = focus
-        for action in (auto, legend, cursor, data, figure, focus):
+        for action in (self.navigation.zoom, self.navigation.auto, self.navigation.vertical, legend, cursor, data, figure, focus):
             button = action_button(action, icon_only=True)
             button.setProperty("plotToolbar", True)
             row.addWidget(button)

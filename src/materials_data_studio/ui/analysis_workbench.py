@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -47,7 +47,7 @@ from materials_data_studio.core.analysis_workflows import (
 from materials_data_studio.core.sample_registry import SAMPLE_FIELDS, apply_registry, parse_registry
 from materials_data_studio.ui.action_layout import button_role, set_result_table_density
 from materials_data_studio.ui.file_dialogs import QFileDialog
-from materials_data_studio.ui.icons import disclosure_icon
+from materials_data_studio.ui.icons import section_icon
 from materials_data_studio.ui.localization import tr
 from materials_data_studio.ui.tasks import blocking_task, run_task
 
@@ -81,10 +81,11 @@ class AnalysisWorkbench(QDialog):
         scope.setCheckable(True)
         scope.setChecked(True)
         scope.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        scope.setIcon(disclosure_icon(True))
+        scope.setIconSize(QSize(34, 16))
+        scope.setIcon(section_icon("Datasets", True))
         scope.setAccessibleName(tr("Checked datasets"))
         scope.toggled.connect(self.datasets.setVisible)
-        scope.toggled.connect(lambda shown: scope.setIcon(disclosure_icon(shown)))
+        scope.toggled.connect(lambda shown: scope.setIcon(section_icon("Datasets", shown)))
         def refresh_scope() -> None:
             scope.setText(tr("{checked} of {total} datasets checked").format(checked=len(self.selected()), total=self.datasets.count()))
         refresh_scope()
@@ -244,7 +245,7 @@ class AnalysisWorkbench(QDialog):
         self.button(row, "Save…", self.save_recipe)
         self.button(row, "Preview batch", self.preview_recipe)
         self.button(row, "Preview result (no changes)", self.preview_result)
-        button_role(self.button(row, "Run checked datasets", self.run_batch), "primary")
+        button_role(self.button(row, "Run checked datasets", self.run_batch), "primary", action="run")
         layout.addLayout(row)
         self.batch_status = QLabel()
         self.batch_status.setWordWrap(True)
@@ -484,7 +485,10 @@ class AnalysisWorkbench(QDialog):
                 dialog.setWindowTitle("Recipe preview — original session unchanged")
                 dialog.resize(950, 650)
                 layout = QVBoxLayout(dialog)
+                from materials_data_studio.ui.analysis_canvas import PlotNavigationBar
+
                 plot = create_plot_widget()
+                layout.addWidget(PlotNavigationBar(plot))
                 layout.addWidget(plot)
                 render_plot(plot, recipe_plot(result))
                 buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)

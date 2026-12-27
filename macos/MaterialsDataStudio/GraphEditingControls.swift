@@ -229,6 +229,7 @@ struct FigureInputEditor: View {
     @State private var assignments: [String: String] = [:]
     @State private var error: String?
     @State private var files: [URL] = []
+    @State private var confirmedMapping = false
     @State private var columns: [WorkspaceItem] = []
     @State private var units: [String: String] = [:]
     @State private var rows: [String: String] = [:]
@@ -349,6 +350,13 @@ struct FigureInputEditor: View {
                     editedSlots.remove(key)
                 }
             }
+            if let preset = template.preset {
+                for (key, field) in preset.fields where !editedSlots.contains(key) {
+                    if let identity = field.fileKey, staged.contains(where: { $0.fileKey == identity }) {
+                        assignments[key] = nil
+                    }
+                }
+            }
             files = data
             columns = staged
             if !references.isEmpty { cifs += references; referenceMode = .cif }
@@ -367,10 +375,14 @@ struct FigureInputEditor: View {
 
     private func assignSeriesFiles() {
         guard template.preset == nil, !files.isEmpty else { return }
+        let hasErrors = kind == "scatter" && columns.contains {
+            $0.suggestedRoles?.contains(where: { $0.hasPrefix("scatter:") }) == true
+        }
         if stacked && Dictionary(grouping: columns, by: { fileIndex($0.id) }).values.allSatisfy({ $0.count == 2 }) {
             added = max(added, files.count - 1)
         } else if sharedX && files.count == 1 && columns.count >= 2 {
-            added = max(added, columns.count - 2)
+            let count = columns.filter { $0.suggestedRoles?.contains(where: { $0.hasPrefix("scatter:scan_") }) == true }.count
+            added = max(added, hasErrors ? count - 1 : columns.count - 2)
         } else { return }
         // Drop guesses made from document waves before loading a file, especially when
         // the shared column resolver has declined to choose between ambiguous headers.
@@ -379,7 +391,8 @@ struct FigureInputEditor: View {
         }
         for column in columns {
             for hint in column.suggestedRoles ?? [] where hint.hasPrefix("xrd:") == stacked {
-                let key = stacked ? String(hint.dropFirst(4)) : hint
+                guard hint.hasPrefix("scatter:") == hasErrors else { continue }
+                let key = hasErrors ? String(hint.dropFirst(8)) : (stacked ? String(hint.dropFirst(4)) : hint)
                 if !editedSlots.contains(key) { assignments[key] = column.id }
             }
         }
@@ -493,6 +506,9 @@ struct FigureInputEditor: View {
         for (index, key) in keys.enumerated() {
             let old = index < order.count ? order[index] : nil
             copy(key, from: old)
+            if kind == "scatter" {
+                copy("sigma_y_" + String(key.dropFirst(5)), from: old.map { "sigma_y_" + String($0.dropFirst(5)) })
+            }
             if stacked {
                 let angle = old.map { angleKey($0) }
                 copy(angleKey(key), from: angle.map { selected[$0, default: ""].isEmpty ? "angle" : $0 })
@@ -630,6 +646,13 @@ struct FigureInputEditor: View {
                 result += parent.inputs.filter { $0.id.hasPrefix("phase_") }
             }
         }
+        if kind == "xrd_rietveld" && referenceMode == .peaks {
+            for offset in 0..<added {
+                let i = offset + 2
+                result.append(WorkspaceItem(id: "phase_\(i)_angle", name: "Phase \(i) Bragg positions",
+                                            required: true, detail: "degree"))
+            }
+        }
         var group = extra
         if mapScans {
             result = Array(template.inputs.prefix(2)) + extra
@@ -642,7 +665,8 @@ struct FigureInputEditor: View {
                 let prefix = String(slot.id.prefix { !$0.isNumber })
                 guard let start = Int(slot.id.dropFirst(prefix.count)) else { continue }
                 let index = start + offset + (mapScans ? 1 : 0)
-                result.append(WorkspaceItem(id: prefix + String(index), name: slot.name,
+                let label = prefix == "sigma_y_" ? String(localized: "Y \(index) uncertainty") : slot.name
+                result.append(WorkspaceItem(id: prefix + String(index), name: label,
                                             required: slot.required, detail: slot.detail))
             }
         }
@@ -706,12 +730,36 @@ struct FigureInputEditor: View {
         }
     }
 
+    private var inputChanges: [String] {
+        guard let preset = template.preset else { return [] }
+        let lookup = Dictionary(grouping: columns, by: \.id)
+        return activeBindings.keys.sorted().compactMap { key in
+            guard let old = preset.fields[key], let id = assignments[key],
+                  let column = lookup[id]?.first else { return nil }
+            let unit = column.detail ?? ""
+            let target = units[key] ?? ""
+            let legend = legends[key] ?? ""
+            var changes: [String] = []
+            if !target.isEmpty && !unit.isEmpty && unit != target {
+                changes.append(unit + " → " + target)
+            }
+            if let fileKey = old.fileKey, fileKey != column.fileKey {
+                changes.append(String(localized: "Replacement file"))
+            }
+            if !legend.isEmpty && (old.fileKey == nil || old.fileKey != column.fileKey || old.legend != legend) {
+                changes.append("→ " + legend)
+            }
+            if !old.heading.isEmpty && old.heading != column.heading { changes.append(old.heading) }
+            return changes.isEmpty ? nil : key + " · " + column.name + "  " + changes.joined(separator: " · ")
+        }
+    }
+
     private var templateRequest: [String: Any] {
         let entries: [[String: String]] = activeCifs.map { url in
             let label = (cifLabels[url] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return label.isEmpty ? ["path": url.path] : ["path": url.path, "label": label]
         }
-        return ["name": kind, "bindings": activeBindings, "savedFigure": template.title == nil,
+        return ["name": kind, "bindings": activeBindings, "convertUnits": template.preset != nil, "savedFigure": template.title == nil,
                 "units": units, "rows": rows, "legends": legends, "mapScans": mapScans,
                 "mass": mass, "palette": palette, "molar": molar, "cifs": entries,
                 "wavelength": wavelength, "normalize": normalize]
@@ -742,6 +790,7 @@ struct FigureInputEditor: View {
             Button("Preview") { submit(preview: true) }.disabled(model.busy || missing != nil)
             Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.busy)
             Button("Create Graph") { submit(preview: false) }
+                .disabled(!inputChanges.isEmpty && !confirmedMapping)
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
                 .disabled(model.busy || missing != nil)
@@ -759,6 +808,18 @@ struct FigureInputEditor: View {
             ScrollViewReader { proxy in
             Form {
                 fileControls
+                if !inputChanges.isEmpty {
+                    Section("Check units and legends") {
+                        ForEach(inputChanges, id: \.self) { Text($0).font(.caption) }
+                        Button("Use input units and file labels") {
+                            for (key, id) in activeBindings where id.hasPrefix("@file:") {
+                                units[key] = ""
+                                legends[key] = ""
+                            }
+                        }
+                        Toggle("Confirm conversion and labels", isOn: $confirmedMapping)
+                    }
+                }
                 Section {
                     if template.title != nil && kind != "xrd_map" {
                         Picker("Color palette", selection: $palette) {
@@ -779,6 +840,12 @@ struct FigureInputEditor: View {
                         }
                     }
                     bindingRows
+                    if kind == "xrd_rietveld" && referenceMode == .peaks {
+                        HStack {
+                            Button("Add Phase") { added += 1 }
+                            Button("Remove last phase") { added -= 1 }.disabled(added == 0)
+                        }
+                    }
                     if mapScans || (!extra.isEmpty && kind != "xrd_map") {
                         HStack {
                             Button("Add series") { added += 1 }.disabled(model.busy)
@@ -815,6 +882,7 @@ struct FigureInputEditor: View {
             Divider()
             actions
         }
+        .onChange(of: inputChanges) { _, _ in confirmedMapping = false }
         .frame(minWidth: 760, idealWidth: 850, minHeight: 540, idealHeight: 660)
         .sheet(isPresented: showingPreview) {
             VStack {
@@ -896,13 +964,18 @@ struct FigureInputEditor: View {
     }
 
     private func autoAssignWaves() {
+        let reserved = Set(template.preset?.fields.values.compactMap { $0.fileKey } ?? [])
         let candidatesForRestore = waves
         var used = Set(assignments.values.filter { !$0.isEmpty })
         for input in inputs {
             if let existing = assignments[input.id], !existing.isEmpty { continue }
             if editedSlots.contains(input.id) { continue }
             if let saved = template.preset?.fields[input.id] {
-                if let match = saved.match(in: candidatesForRestore) {
+                let candidates = candidatesForRestore.filter { item in
+                    guard let key = item.fileKey else { return true }
+                    return saved.fileKey == key || !reserved.contains(key)
+                }
+                if let match = saved.match(in: candidates) {
                     assignments[input.id] = match
                     used.insert(match)
                 }
@@ -1137,7 +1210,7 @@ struct TemplateGallerySheet: View {
                         Text(LocalizedStringKey(scope.rawValue)).tag(scope)
                     }
                 }
-                .labelsHidden().pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .onChange(of: collection) { _, _ in selectedCategory = nil }
                 if collection != .custom {
                     ScrollView(.horizontal) {

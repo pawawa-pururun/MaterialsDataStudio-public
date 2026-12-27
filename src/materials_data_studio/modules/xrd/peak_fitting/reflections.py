@@ -141,6 +141,7 @@ def group_reflections(
     for reflection in selected:
         if (
             not clustered
+            or reflection.phase_id != clustered[-1][0].phase_id
             or reflection.calculated_two_theta_deg
             - clustered[-1][-1].calculated_two_theta_deg
             >= threshold

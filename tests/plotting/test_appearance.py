@@ -17,6 +17,8 @@ def test_plot_appearance_round_trips_and_resets(tmp_path: Path) -> None:
     settings = QSettings(str(tmp_path / "preferences.ini"), QSettings.Format.IniFormat)
     custom = replace(
         DEFAULT_PLOT_APPEARANCE,
+        axis_label_font="Verdana",
+        tick_label_font="Tahoma",
         axis_label_font_size=15,
         title_font_size=17,
         tick_label_font_size=10,

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "materials-data-studio"
-version = "0.18.4"
+version = "0.18.7"
 description = "Desktop tools for plotting and analyzing solid-state experimental data"
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
@@ -33,7 +33,7 @@ dependencies = [
 mcp = [
   "anyio>=4.5,<5",
   "mcp>=1.26,<2",
-  "pypdf>=6,<8",
+  "pypdf>=7.2.0,<8",
 ]
 mp-builder = [
   "pyarrow>=19,<27",
@@ -60,6 +60,10 @@ materials-data-studio = "materials_data_studio.bootstrap:main"
 
 [project.scripts]
 materials-data-studio-mcp = "materials_data_studio.graph_mcp.server:main"
+
+[tool.uv]
+# pymatgen-core imports the stdlib bridge in src/orjson.py in the locked app.
+exclude-dependencies = ["orjson"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/materials_data_studio"]

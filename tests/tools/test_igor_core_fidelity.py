@@ -498,3 +498,18 @@ def test_converted_igor_scope_results(engine):
     assert scope.evaluate("V_avg") == 4
     scope.command("FindLevel/Q y,3")
     assert scope.evaluate("V_LevelX") == 1.5
+
+@pytest.mark.parametrize("dimension", [0, 1, 2])
+def test_resample_matrix_preserves_input_and_exact_knots(dimension):
+    from materials_data_studio.tools.graph_waves import make_wave
+    from materials_data_studio.tools.igor_wave_ops import resample_wave
+
+    original = np.random.default_rng(19).normal(size=(11, 7, 9))
+    wave = make_wave("root:synthetic", original)
+    actual = resample_wave(wave, dimension=dimension, up=3, samples=3, window="none")
+    knots = np.arange(original.shape[dimension])
+    coords = np.arange(3*(len(knots)-1)+1) / 3
+    expected = np.apply_along_axis(lambda v: np.interp(coords, knots, v), dimension, original)
+    np.testing.assert_allclose(actual.data, expected, atol=2e-15)
+    np.testing.assert_array_equal(wave.data, original)
+    assert not np.shares_memory(actual.data, wave.data)

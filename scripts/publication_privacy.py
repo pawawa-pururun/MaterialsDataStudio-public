@@ -10,8 +10,9 @@ import subprocess
 import tarfile
 import tempfile
 import unicodedata
+import warnings
 import zipfile
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 TEXT = {
@@ -22,6 +23,40 @@ TEXT = {
 ZIP = {".nupkg", ".rasx", ".whl", ".zip"}
 ARCHIVE_DEPTH = 8
 UPSTREAM_TEST_DIRECTORIES = {"test", "tests", "test cases", "testdata", "testing"}
+
+
+# Pillow's own tests expect these decoder warnings. Keep changed fixtures audible.
+_PILLOW_FIXTURES = {
+    "apng/chunk_multi_actl.png": "59068aa0bfc605418e01847be21a9014ee5fc54102f4e9d85719b2a0a7e38407",
+    "apng/syntax_num_frames_invalid.png": "da82a37bd07f9d215d0e4afa201b62c8c91d6900b5ded2faae77a5584c6ff7f0",
+    "apng/syntax_num_frames_zero.png": "d8ee2d43e7f1c50bc0685bbe9cfab24637562f6bf22730c982e68bd35fa08fa2",
+    "apng/syntax_num_frames_zero_default.png": "508d4aef37919636dd094392564824e493f5e39b1f0fbe7e3776005820506997",
+    "hopper_unexpected.ico": "af4ff01b1672afc6d76506c1dc7eb0132c477157d1cac653c37075e437864a9b",
+}
+
+
+@contextmanager
+def _image_warnings(name: str, stream, pinned_fixture: bool):
+    match = re.fullmatch(
+        r".+-CorrespondingSources\.zip/sources/(pillow-[\d.]+)\.tar\.gz/\1/Tests/images/(.+)",
+        name,
+    ) if pinned_fixture else None
+    expected = _PILLOW_FIXTURES.get(match[2]) if match else None
+    if not expected:
+        yield
+        return
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    stream.seek(0)
+    if digest != expected:
+        yield
+        return
+    if name.endswith(".ico"):
+        plugin, message = "IcoImagePlugin", "Image was not the expected size"
+    else:
+        plugin, message = "PngImagePlugin", "Invalid APNG, will use default PNG image if possible"
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", re.escape(message) + r"\Z", UserWarning, rf"PIL\.{plugin}\Z")
+        yield
 
 
 def normalize(text: str) -> str:
@@ -128,7 +163,7 @@ class PrivacyAudit:
             stream.seek(0)
             metadata = []
             try:
-                with Image.open(stream) as image:
+                with _image_warnings(name, stream, upstream_test_fixture and not source), Image.open(stream) as image:
                     metadata.append(repr(image.info))
                     metadata.append(repr(dict(image.getexif())))
             except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):

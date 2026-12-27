@@ -5,7 +5,7 @@ reference datasets retain their original licenses. / MDS自作部分はMITです
 
 The Windows distribution includes Qt/PySide6/shiboken6 under the LGPLv3 option
 for its shipped modules, igor2 under LGPL-3.0-or-later, MPL-covered Gemmi,
-certifi, orjson and tqdm components, as well as BSD/MIT/PSF and other components.
+certifi and tqdm components, as well as BSD/MIT/PSF and other components.
 Complete collected notices and version metadata are under `_internal/licenses/`.
 This includes NumPy/SciPy bundled numerical-library notices and upstream Qt
 third-party notices. Build-tool licenses may be included for completeness.
@@ -19,7 +19,7 @@ MCP tools use dependencies under their own licenses, including the MIT-licensed
 MCP Python SDK and BSD-3-Clause-licensed pypdf.
 
 Windows版にはQt/PySide6/shiboken6（配布モジュールはLGPLv3を選択）、igor2（LGPL-3.0-or-later）、
-MPL対象のGemmi・certifi・orjson・tqdmの部品などを含みます。版と収集した告知本文は
+MPL対象のGemmi・certifi・tqdmの部品などを含みます。版と収集した告知本文は
 `_internal/licenses/` に収録します。NumPy/SciPyの数値ライブラリ、Qtの第三者部品も対象です。
 
 Linux・macOSのパッケージでも対応ソースと告知を確認します。macOS版の画面外描画にはQt/PySide6/shiboken6（LGPLv3を選択）とpyqtgraph（MIT）を使用します。作図テンプレートで使用する

@@ -205,6 +205,9 @@ def install_workspace(
             canvas.setMinimumWidth(560)
             if results:
                 canvas.add_results(results)
+                drawer = canvas.results_drawer
+                if drawer is not None:
+                    focus.toggled.connect(lambda checked: drawer.toggle.setChecked(False) if checked else None)
             splitter.insertWidget(1, canvas)
             splitter.setStretchFactor(1, 1)
     layout.addWidget(splitter, 1)

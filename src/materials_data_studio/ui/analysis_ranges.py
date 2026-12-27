@@ -12,7 +12,8 @@ from materials_data_studio.core.analysis_ranges import (
 
 
 def install_fit_range(plot, lower, upper, *, to_plot=lambda v: v, to_physical=lambda v: v, exclusions=None):
-    region = pg.LinearRegionItem(values=(to_plot(lower.value()), to_plot(upper.value())), movable=True)
+    region = pg.LinearRegionItem(values=(to_plot(lower.value()), to_plot(upper.value())), movable=True,
+                                 brush=pg.mkBrush(106, 142, 184, 35), pen=pg.mkPen("#7294BC"))
     region.setVisible(False)
     persistent = getattr(plot, "_materials_persistent_overlays", [])
     persistent.append(region)

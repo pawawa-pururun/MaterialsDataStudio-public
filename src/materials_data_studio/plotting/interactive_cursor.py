@@ -107,10 +107,10 @@ class PlotCursor(QObject):
             header = header.replace(" · ", "\n")
         positions = [mouse.x(), *(math.log10(x) if x_log else x for _, x in guides)]
         colors = ("#3b82f6", "#e38b21", "#aa63db")
-        styles = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine, Qt.PenStyle.DashDotLine)
+        styles = (Qt.PenStyle.DashLine, Qt.PenStyle.DotLine, Qt.PenStyle.DashDotLine)
         for index, position in enumerate(positions):
             if index == len(self.lines):
-                line = pg.InfiniteLine(pen=pg.mkPen(colors[index], width=1.5, style=styles[index]))
+                line = pg.InfiniteLine(pen=pg.mkPen(colors[index], width=1.0, style=styles[index]))
                 line.setZValue(1100)
                 self.view.addItem(line, ignoreBounds=True)
                 self.lines.append(line)

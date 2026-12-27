@@ -286,7 +286,8 @@ def test_close_releases_large_preview_arrays_and_reopen_restores_results(phase_w
     assert window._preview_cache is not None
     assert len(window.selected_results()) == 2
     assert any(curve.label == "Observed" for curve in window.plot._materials_plot_spec.curves)
-    assert not window._step1_ready
+    assert window._step1_ready and window.tabs.currentIndex() == 1
+    assert window.add_button.isEnabled()
     assert window.plot.getViewBox().viewRange()[0] == pytest.approx((25, 65))
 
 
@@ -511,3 +512,47 @@ def test_ticks_with_no_positive_log_parent_have_no_unpaired_sizes(phase_window):
     widget.log_y_axis.setChecked(True)
     curve = widget.build_plot_spec().curves[-1]
     assert len(curve.x) == len(curve.y) == len(curve.marker_sizes) == 0
+
+
+def test_sorting_preserves_candidate_identity(phase_window):
+    from PySide6.QtCore import Qt
+
+    window, _, _ = phase_window
+    table = window.candidate_table
+    table.sortItems(0, Qt.SortOrder.DescendingOrder)
+    table.setCurrentCell(0, 0)
+    table.selectRow(0)
+    assert window.selected_result() is window.results[1]
+    assert window.selected_results() == [window.results[1]]
+    window.refilter()
+    assert window.selected_result() is window.results[1]
+
+
+def test_search_inspector_modes_and_counts(phase_window, qtbot):
+    window, widget, _ = phase_window
+    before = len(widget.state.datasets)
+    window.pages[0].click()
+    assert window.tabs.currentIndex() == 0 and window.detect_row.isVisible()
+    window.pages[1].click()
+    assert window.tabs.currentIndex() == 1 and window.search_row.isVisible()
+    window.candidate_table.setCurrentCell(1, 0)
+    window.preview()
+    assert window.formula.text() == window.selected_candidate().formula
+    assert window.match_bar.maximum() == 4 and window.match_bar.value() == 2
+    assert window.candidate_table.isColumnHidden(3)
+    assert len(widget.state.datasets) == before
+    window.resize(920, 600)
+    qtbot.waitUntil(lambda: window.splitter.narrow)
+    window.splitter.panel_actions[1].trigger()
+    assert window.splitter.widget(2).isVisible() and not window.splitter.widget(0).isVisible()
+    window.splitter.focus_action.trigger()
+    assert window.splitter.widget(2).isHidden()
+    window.splitter.focus_action.trigger()
+    window.manage.click()
+    assert window.tabs.currentIndex() == 2
+
+
+def test_result_tables_fill_viewport(phase_window):
+    window, _, _ = phase_window
+    for table in (window.candidate_table, window.library_table, window.peak_table):
+        assert table.horizontalHeader().stretchLastSection()

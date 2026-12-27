@@ -222,8 +222,10 @@ def test_mp_window_supplement_fallback_stop_and_local_structure(qtbot, monkeypat
     assert not refreshes
     window.form.source.setCurrentIndex(2)
     window.search()
+    assert not window.cancel_button.icon().isNull()
     assert window.cancel_button.property("buttonRole") == "stop" and window.cancel_button.isEnabled()
     qtbot.waitUntil(lambda: not window._busy, timeout=15000)
+    assert window.cancel_button.icon().isNull()
     assert window.cancel_button.property("buttonRole") == "secondary" and not window.cancel_button.isEnabled()
     assert window.results and window.results[0]["candidate"]["source"] == "Materials Project"
     assert not refreshes

@@ -105,6 +105,10 @@ def smooth(
             values = convolve1d(values, kernel, mode=mode)
         else:
             valid = ~np.isnan(values)
+            if valid.all():
+                values = convolve1d(values, kernel, mode=mode)
+                values /= n
+                continue
             weights = convolve1d(
                 valid.astype(float), kernel, mode=mode, cval=1 if mode == "constant" else 0
             )

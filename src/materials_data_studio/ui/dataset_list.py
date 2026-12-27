@@ -69,6 +69,7 @@ class DatasetList(QWidget):
         self.details.setWordWrap(True)
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.list_widget = QListWidget()
+        self.list_widget.setProperty("datasetVisibility", True)
         self.list_widget.setProperty("sidebarNavigation", True)
         self.list_widget.setItemDelegate(DatasetRowDelegate(self.list_widget))
         self.list_widget.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)

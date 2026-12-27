@@ -118,3 +118,9 @@ def test_entropy_integrates_delta_cp_over_temperature() -> None:
         temperature, residual, minimum_k=2, maximum_k=10
     )
     assert entropy == pytest.approx(24.0, rel=1e-5)
+
+def test_entropy_nonuniform_multiplicities_and_missing_points():
+    t = np.array([10., 3., 7., 3., 3., 10., np.nan, 7.])
+    residual = np.array([2., 1., 3., 2., 3., -1., 12., np.nan])
+    expected = np.trapezoid([2/3, 3/7, .5/10], [3., 7., 10.])
+    assert integrate_residual_entropy(t, residual, minimum_k=3., maximum_k=10.) == pytest.approx(expected)

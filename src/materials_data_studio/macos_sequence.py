@@ -7,6 +7,7 @@ from threading import Event
 from typing import Any
 
 from materials_data_studio.macos_analysis import Diffraction
+from materials_data_studio.macos_engine_options import controls, parse_options
 from materials_data_studio.macos_fields import Task
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.sequential import (
@@ -136,6 +137,8 @@ class SequenceWorkspace(SequentialWorkflow):
             if key == "preset":
                 self.sequence.strategy = apply_preset(strategy, value)
             elif key == "phase":
+                if strategy.models:
+                    raise ValueError("Edit the phase list in Peak Fitting first.")
                 strategy.phase_id = value
             elif key == "radiation":
                 strategy.radiation = value
@@ -145,7 +148,18 @@ class SequenceWorkspace(SequentialWorkflow):
             self.mark_stale()
         self.dirty()
 
+    def run_scope(self, scope):
+        self.require_native_engine()
+        super().run_scope(scope)
+
+    def require_native_engine(self):
+        from materials_data_studio.macos_fit_workspace import require_connected
+        for row in self.sequence.patterns:
+            if row.enabled and (options := self.sequence.effective(row)).gsas:
+                require_connected(options.gsas)
+
     def start_preflight(self):
+        self.require_native_engine()
         requests = [(row, *self.inputs(row)) for row in execution_order(self.sequence)]
         if not requests:
             raise ValueError("Enable at least one pattern.")
@@ -166,7 +180,14 @@ class SequenceWorkspace(SequentialWorkflow):
     def edit_strategy(self, request):
         seq = self.sequence
         target = request["target"]
-        options = validated_strategy(request["strategy"])
+        base = asdict(seq.strategy)
+        if target == "pattern":
+            base = asdict(seq.effective(next(row for row in seq.patterns if row.dataset_id == request["id"])))
+        elif target == "segment":
+            base.update(seq.segments.get(request["id"], {}))
+        options = validated_strategy({**base, **request["strategy"]})
+        if options.models and options.phase_id != options.models[0]["id"]:
+            raise ValueError("Create a new phase list in Peak Fitting first.")
         if options.phase_id not in self.phases:
             raise ValueError("Choose a CIF phase.")
         if target == "sequence":
@@ -190,6 +211,8 @@ class SequenceWorkspace(SequentialWorkflow):
 
     def act(self, action: str, request: dict[str, Any]):
         seq = self.sequence
+        if action in {"from", "run", "preflight", "phase", "preset", "mode", "radiation", "inherit"}:
+            self.require_native_engine()
         if action == "poll":
             if self.task:
                 self.task.poll()
@@ -204,6 +227,37 @@ class SequenceWorkspace(SequentialWorkflow):
             self.pause()
         elif self.task or self.queue:
             raise ValueError("Stop refinement first.")
+        elif action in {"restore", "seed"}:
+            from uuid import uuid4
+
+            from materials_data_studio.modules.xrd.gsas import seed
+            from materials_data_studio.modules.xrd.sequential import read_fit
+
+            key = request["id"]
+            if action == "restore":
+                record = seq.history[key][request["index"]]
+                seq.commit(key, dict(record, status="Review required", revision=uuid4().hex))
+                self.validate_saved()
+            else:
+                record = seq.results[key]
+                fit = read_fit(record)
+                source = validated_strategy(record["strategy"])
+                strategy = seq.strategy
+                if (not fit or source.phase_id != strategy.phase_id or source.models != strategy.models
+                        or source.gsas.get("backend", bool(source.gsas)) != strategy.gsas.get("backend", bool(strategy.gsas))):
+                    raise ValueError("Select a compatible fit, phase list and engine.")
+                for name, parameter in fit.parameters.items():
+                    if name in PARAMETERS or (name.startswith("P") and "." in name):
+                        strategy.values[name] = parameter.value
+                        strategy.policies[name] = "Reference"
+                if strategy.gsas:
+                    strategy.gsas = dict(seed(source.gsas, fit.parameters), refine=strategy.gsas["refine"])
+                self.mark_stale()
+            self.dirty()
+        elif action == "options":
+            seq.strategy.gsas = parse_options(seq.strategy.gsas, request)
+            self.mark_stale()
+            self.dirty()
         elif action == "strategy":
             self.edit_strategy(request)
         elif action == "duplicate":
@@ -367,6 +421,7 @@ class SequenceWorkspace(SequentialWorkflow):
                     rwp="" if rwp is None else f"{rwp:.3%}",
                     warnings="\n".join(result.get("warnings", [])),
                     fitted=bool(result.get("fit")),
+                    revisions=[f"{i+1} · Rwp {r['values']['Rwp']:.3%}" for i, r in enumerate(seq.history.get(key, []))],
                     reference=key == seq.reference_id,
                     branch=row.branch, segment=row.segment, member=key in patterns,
                     log="\n".join(result.get("log", [])),
@@ -379,7 +434,7 @@ class SequenceWorkspace(SequentialWorkflow):
         choices["phase"]["items"] = [item.display_name for item in self.phases.values()]
         choices["sequences_box"]["items"] = [item.name for item in self.sequences]
         return dict(
-            strategy=asdict(seq.strategy), phases={k:v.display_name for k,v in self.phases.items()},
+            engineOptions=controls(seq.strategy.gsas), strategy=asdict(seq.strategy), phases={k:v.display_name for k,v in self.phases.items()},
             parameters=PARAMETERS, policies=POLICIES, backgrounds=BACKGROUNDS, failures=FAILURES,
             segments=list(dict.fromkeys(row.segment for row in seq.patterns if row.segment)),
             name=seq.name,

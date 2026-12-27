@@ -8,6 +8,10 @@ struct WorkbenchEditor: View {
     @State private var parameter = ""
     @State private var condition = "temperature_k"
     @State private var recipe = ""
+    @State private var mapping: [String: String] = [:]
+    @State private var mass = ""
+    @State private var molar = ""
+    @AppStorage("recipeFigureStyle") private var figureStyle = ""
     @State private var selectedRow: Int?
     @State private var confirmApply = false
     @State private var samples: [SampleDraft] = []
@@ -39,7 +43,7 @@ struct WorkbenchEditor: View {
                         }
                         .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 380)
                         switch tab {
-                        case "recipe": recipeEditor(workbench)
+                        case "recipe": ScrollView { recipeEditor(workbench) }
                         case "samples": sampleRegistry(workbench)
                         case "history": processingHistory(workbench)
                         default: results(workbench)
@@ -68,7 +72,8 @@ struct WorkbenchEditor: View {
                 }
             }
             .confirmationDialog("Apply Recipe to Selected Datasets?", isPresented: $confirmApply) {
-                Button("Apply Recipe") { submit("apply") }
+                Button("Apply only if all succeed") { submit("apply", values: ["allOrNothing": true]) }
+                Button("Apply successful results only") { submit("apply", values: ["allOrNothing": false]) }
             } message: {
                 Text("\(workbench.selected.count) datasets selected")
             }
@@ -183,6 +188,7 @@ struct WorkbenchEditor: View {
                 .disabled(!hasRecipeSteps)
             }
             RecipeStepsEditor(workbench: workbench, recipe: $recipe)
+            linkedFigure(workbench)
             HStack {
                 Button("Check Selected Datasets") { submit("inspect") }
                 Button("Preview Result") { submit("preview") }
@@ -199,6 +205,13 @@ struct WorkbenchEditor: View {
                 .frame(maxHeight: 75)
             }
             if recipe == workbench.recipe, let preview = model.workbenchPreview {
+                HStack {
+                    Picker("Figure style", selection: $figureStyle) {
+                        Text("Default").tag("")
+                        ForEach(model.workspace.styleKits ?? []) { Text($0.name).tag($0.id) }
+                    }
+                    Button("Open in Graph Editor") { submit("figure", values: ["style": figureStyle]) }
+                }
                 AnalysisPreview(model: model, image: preview, info: model.workbenchPlotInfo)
                     .frame(maxWidth: .infinity, maxHeight: 175)
                     .accessibilityLabel("Recipe Figure Preview")
@@ -208,6 +221,9 @@ struct WorkbenchEditor: View {
 
     private func load(_ state: WorkbenchState) {
         recipe = state.recipe
+        mapping = state.linkedBindings
+        mass = ""
+        molar = ""
         parameter = state.parameters.first ?? ""
         samples = state.samples.map { SampleDraft(value: $0) }
         selectedSample = samples.first?.id
@@ -283,14 +299,74 @@ struct WorkbenchEditor: View {
         .background(Color(nsColor: .textBackgroundColor))
     }
 
+    private func linkedFigure(_ state: WorkbenchState) -> some View {
+        VStack(alignment: .leading) {
+            Picker("Figure template", selection: Binding(get: { state.linked }, set: { value in
+                model.run("workbench_link", ["template": value]) { ok in
+                    if ok { mapping = [:]; mass = ""; molar = "" }
+                }
+            })) {
+                Text("None").tag("")
+                ForEach(Array(Set(state.templates + [state.linked])).filter { !$0.isEmpty }.sorted(), id: \.self) {
+                    Text($0).tag($0)
+                }
+            }
+            if !state.linked.isEmpty {
+                if state.phaseRows {
+                    HStack {
+                        Button("Add Phase") { model.run("workbench_series", ["add": true]) }
+                        Button("Remove last phase") { model.run("workbench_series", ["add": false]) }
+                            .disabled(!state.slots.contains { $0.id == "phase_2_angle" })
+                    }
+                } else if state.repeatable {
+                    HStack {
+                        Button("Add series") { model.run("workbench_series", ["add": true]) }
+                        Button("Remove last series") { model.run("workbench_series", ["add": false]) }
+                    }
+                }
+                if state.available.isEmpty || recipe != state.recipe {
+                    Text("Preview to bind recipe outputs.").font(.caption)
+                } else {
+                    ScrollView {
+                        VStack {
+                            ForEach(state.slots) { slot in
+                                Picker(slot.name, selection: Binding(get: { mapping[slot.id] ?? "" },
+                                    set: { mapping[slot.id] = $0 })) {
+                                    Text("Select…").tag("")
+                                    ForEach(state.available) { Text($0.name).tag($0.id) }
+                                }
+                            }
+                        }
+                    }.frame(maxHeight: 132)
+                    HStack {
+                        if state.requiresMass {
+                            TextField("Mass (mg)", text: $mass)
+                            TextField("Molar mass", text: $molar)
+                        }
+                        Button("Create linked figure") { submit("linked") }
+                            .disabled(state.busy || state.slots.contains { $0.required == true && mapping[$0.id, default: ""].isEmpty })
+                    }
+                }
+            }
+        }
+    }
+
     private func submit(_ action: String, values: [String: Any] = [:]) {
         var request = values
         request["recipe"] = recipe
+        request["bindings"] = mapping
+        request["mass"] = mass
+        request["molar"] = molar
         model.run("workbench_\(action)", request)
     }
 
     private func replaceRecipe(_ success: Bool) {
-        if success, let value = model.workspace.workbench?.recipe { recipe = value }
+        if success, let state = model.workspace.workbench {
+            recipe = state.recipe
+            mapping = state.linkedBindings
+            mass = ""
+            molar = ""
+        }
     }
 
     private func loadRecipe() {

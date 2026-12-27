@@ -28,7 +28,7 @@ def save_fit_curve(
     dataset = Dataset(
         unique_name, source.module_type, arrays, source_hash=source.source_hash,
         metadata={**metadata, "fit_model": model, "fit_source": source.dataset_id},
-        plot_style=replace(source.plot_style, line_style="--", marker="none", legend_text=""),
+        plot_style=replace(source.plot_style, line_width=1.5, line_style="--", marker="none", legend_text=""),
     )
     state.add_dataset(dataset)
     source.metadata.setdefault("saved_fit_models", {})[model] = dataset.dataset_id

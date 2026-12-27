@@ -5,7 +5,7 @@ import os
 import re
 import runpy
 import sys
-from importlib.metadata import distribution
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, copy_metadata
@@ -13,6 +13,12 @@ from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 project_root = os.path.abspath(os.path.join(SPECPATH, ".."))
 source_root = os.path.join(project_root, "src")
 sys.path.insert(0, source_root)
+try:
+    distribution("orjson")
+except PackageNotFoundError:
+    pass
+else:
+    raise RuntimeError("Unsafe orjson distribution present. Use the locked MDS uv environment.")
 runpy.run_path(os.path.join(project_root, "scripts", "render_graph_previews.py"))["ensure_assets"](Path(project_root))
 datas = [
     (os.path.join(project_root, "resources"), "resources"),
@@ -51,6 +57,12 @@ rust_notices = os.path.join(project_root, ".test-tmp", "native-xrd-notices")
 if not os.path.isfile(xrd_library) or not os.path.isfile(os.path.join(rust_notices, "COPYRIGHT-library.html")):
     raise ValueError("Run scripts/build_native_xrd.py before PyInstaller")
 binaries = [(xrd_library, "materials_data_studio/modules/xrd")]
+if sys.platform == "win32":
+    rhi_dir = Path(project_root) / ".test-tmp/rhi"
+    destination = "materials_data_studio/plotting"
+    binaries.append((str(rhi_dir / "plot_core.dll"), destination))
+    for shader in ("plot.vert.qsb", "plot.frag.qsb"):
+        datas.append((str(rhi_dir / shader), destination))
 datas.append((rust_notices, "licenses/rust-xrd"))
 datas += copy_metadata("pymatgen")
 # Figure.savefig selects vector backends dynamically. Include them explicitly
@@ -121,6 +133,11 @@ a = Analysis(
     # the desktop application. Explicit exclusions prevent transitive imports
     # in pymatgen/pyqtgraph from restoring hundreds of MiB removed above.
     excludes=mac_exclusions + [
+        # GHSA-rr9w-vmjp-9cg9: MDS uses Pillow codecs but not ImageMath.
+        "PIL.ImageMath",
+        "PIL._imagingmath",
+        # PDF review belongs to the optional source-only MCP server.
+        "pypdf",
         "tkinter",
         "pytest",
         "_pytest",
@@ -148,6 +165,10 @@ if native_mac:
                     continue
                 if set(roots).intersection(mac_exclusions):
                     raise ValueError("Unexpected UI dependency in " + name)
+if any(name == "PIL.ImageMath" or name.split(".")[0] == "pypdf" for name, _, _ in a.pure) or any(
+    Path(name).name.lower().startswith(("_imagingmath.", "orjson.")) for name, _, _ in a.binaries
+):
+    raise RuntimeError("Unexpected native JSON, pypdf or Pillow ImageMath code in the desktop build")
 pyz = PYZ(a.pure)
 platform_options = {}
 if sys.platform == "win32":

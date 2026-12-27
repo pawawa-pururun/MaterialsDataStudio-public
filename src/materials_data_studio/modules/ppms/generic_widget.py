@@ -45,6 +45,7 @@ from materials_data_studio.plotting.matplotlib_backend import (
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
+    interactive_surface,
     render_plot,
 )
 from materials_data_studio.ui.action_layout import ActionBar, button_role, install_dataset_import
@@ -175,7 +176,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         self.fit_min = self._spin(-1e15, 1e15, 0)
         self.fit_max = self._spin(-1e15, 1e15, 300)
         self.run_fit = QPushButton("Run curve fit")
-        button_role(self.run_fit, "primary")
+        button_role(self.run_fit, "primary", action="run")
         self.run_fit.clicked.connect(self._run_fit)
         self.clear_fit = QPushButton("Clear fit result")
         self.clear_fit.clicked.connect(self._clear_fit)
@@ -271,7 +272,7 @@ class GenericPpmsWidget(QWidget, GenericWorkflow):
         })
         splitter = WorkspaceSplitter()
         splitter.addWidget(left)
-        splitter.addWidget(self.plot_widget)
+        splitter.addWidget(interactive_surface(self.plot_widget))
         splitter.addWidget(scroll)
         splitter.setSizes([280, 850, 380])
         self.splitter = splitter

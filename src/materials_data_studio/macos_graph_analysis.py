@@ -191,13 +191,51 @@ def prepare_analysis(doc: EditableGraphDocument, graph: str, request: dict[str, 
         return _fit(doc, graph, request, cancel)
     command, destination = _command(doc, request)
     working = replace(doc, current=doc.current.clone())
-    result = CommandEngine(DocumentServices(working)).execute(command)
+    engine = CommandEngine(DocumentServices(working))
+    axis = None
+    x = delta = None
+    if request["operation"] in {"differentiate", "integrate", "fft"} and not request.get("pointAxis"):
+        source = doc.render_source()
+        y_wave = source.wave(request["inputs"][0])
+        explicit = request.get("axisWave")
+        refs = {t.x_wave for t in doc.graph(graph).traces if source.wave(t.y_wave) is y_wave} if graph else set()
+        if explicit:
+            refs = {explicit}
+        if len(refs) > 1:
+            raise ValueError("Multiple X axes for this wave. Choose an unambiguous series.")
+        ref = next(iter(refs), None)
+        if ref:
+            axis = source.wave(ref)
+            if axis is None or y_wave is None or axis.data.shape != y_wave.data.shape or axis.data.ndim != 1:
+                raise ValueError("Check paired X/Y wave lengths.")
+            if axis.data.dtype.kind not in "iuf":
+                raise ValueError("Select a real numeric X wave.")
+            x = np.asarray(axis.data, dtype=float)
+            delta = np.diff(x)
+            if not len(delta) or not np.all(np.isfinite(x)) or not (np.all(delta > 0) or np.all(delta < 0)):
+                raise ValueError("X must be finite and strictly monotonic.")
+            if request["operation"] == "fft" and (delta[0] <= 0 or not np.allclose(delta, delta[0], atol=0, rtol=1e-6)):
+                raise ValueError("FFT requires uniform increasing X. Resample onto a regular grid first.")
+            engine.analysis_x = x
+    result = engine.execute(command)
     if not result.success:
         raise ValueError(result.message)
     history = list(doc.current.environment.get("command_recipe", []))
-    history.append({"source": command, "replayable": True, "interpreter": "MDS command subset"})
+    history.append({"source": command, "replayable": axis is None, "interpreter": "MDS command subset"})
     working.current.environment["command_recipe"] = history
     details = [result.message, *result.warnings]
+    if axis is not None and x is not None and delta is not None:
+        details.insert(0, f"X = {axis.igor_path} [{axis.data_units}] · ΔX {delta.min():g} … {delta.max():g}")
+        if request["operation"] != "fft":
+            current = working.render_source()
+            uniform = np.allclose(delta, delta[0], atol=0, rtol=1e-6)
+            if not uniform:
+                details.append("Nonuniform X: plot the output against the original X wave.")
+            working.current.waves = tuple(
+                replace(w, wave_note=f"X: {axis.igor_path}",
+                        dimension_scaling=((float(x[0]), float(delta[0])),) if uniform else ((0., 1.),),
+                        dimension_units=(axis.data_units if uniform else "",))
+                if w.igor_path == destination else w for w in current.waves)
     output = working.render_source().wave(destination)
     if output is not None:
         sample = np.array2string(output.data.ravel()[:16], precision=6, threshold=16)

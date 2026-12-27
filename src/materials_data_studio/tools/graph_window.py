@@ -296,7 +296,7 @@ class GraphEditorWindow(GraphProperties, PxpViewerWindow):
         self.quick_toolbar.addAction(self.export_data_action)
         self.quick_toolbar.addAction(self.export_figure_action)
         self.quick_toolbar.addSeparator()
-        fit_page = QAction(interface_icon("graph"), "Fit page", self)
+        fit_page = QAction(interface_icon("fit_page"), "Fit page", self)
         self.page_zoom = QComboBox()
         self.page_zoom.setAccessibleName("Page zoom")
         self.page_zoom.setProperty("mdsTranslateItems", True)

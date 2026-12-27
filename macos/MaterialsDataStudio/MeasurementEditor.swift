@@ -8,10 +8,12 @@ struct MeasurementBranch: Decodable, Identifiable, Equatable {
     var average: Bool
     var mode: String
     var bridge: Int
+    var protocolSource: String? = nil
+    var protocolName: String? = nil
 
     var payload: [String: Any] {
         ["id": id, "name": name, "start": start, "stop": stop,
-         "average": average, "mode": mode, "bridge": bridge]
+         "average": average, "mode": mode, "bridge": bridge, "manual": protocolSource == "manual", "protocol": protocolName ?? ""]
     }
 }
 
@@ -195,6 +197,17 @@ struct MeasurementEditor: View {
                                     Text("M–T").tag("mt")
                                     Text("M–H").tag("mh")
                                 }.frame(width: 125)
+                                if row.mode == "mt" {
+                                    Picker("M–T", selection: $row.protocolName) {
+                                        Text("—").tag(Optional<String>.none)
+                                        Text("Unknown").tag(Optional("unknown"))
+                                        ForEach(["ZFCW", "FCC", "FCW", "ZFCC"], id: \.self) {
+                                            Text($0).tag(Optional($0))
+                                        }
+                                    }.frame(width: 130)
+                                    .onChange(of: row.protocolName) { _, _ in row.protocolSource = "manual" }
+                                    Text(row.protocolSource ?? "inferred").font(.caption)
+                                }
                             }
                             Button("Preview") {
                                 model.run("measurement", [

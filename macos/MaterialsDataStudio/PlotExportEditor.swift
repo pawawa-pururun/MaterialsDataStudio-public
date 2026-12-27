@@ -53,14 +53,14 @@ struct PlotExportEditor: View {
         _selectedSeries = State(initialValue: Set(series.filter { $0.visible != false }.map(\.id)))
     }
 
-    private var isData: Bool { ["csv", "tsv"].contains(format) }
+    private var isData: Bool { ["csv", "tsv", "itx"].contains(format) }
     private var isVector: Bool { ["pdf", "svg", "eps"].contains(format) }
     private var isImage: Bool { !isData && format != "h5xp" }
     private var canBeTransparent: Bool { !["jpg", "bmp", "eps"].contains(format) }
     private var title: LocalizedStringKey { isGraph ? "Export Graph" : "Export Analysis Plot" }
     private var formats: [String] {
         let basic = ["pdf", "svg", "png", "tiff", "jpg", "csv", "tsv", "h5xp"]
-        return isGraph ? basic + ["eps", "bmp"] : basic
+        return isGraph ? basic + ["eps", "bmp", "itx"] : basic + ["itx"]
     }
 
     private var dimensionsAreValid: Bool {

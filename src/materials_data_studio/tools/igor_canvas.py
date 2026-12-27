@@ -92,7 +92,7 @@ def render_contours(ax: Any, document: Any, graph: Any) -> None:
         artist.set_gid("contour:" + contour.wave)
 
 
-def render_layout(figure: Any, document: Any, layout: Any) -> None:
+def render_layout(figure: Any, document: Any, layout: Any, children: dict | None = None) -> None:
     from matplotlib.gridspec import GridSpec
 
     from materials_data_studio.tools.pxp_render import render_graph
@@ -110,7 +110,9 @@ def render_layout(figure: Any, document: Any, layout: Any) -> None:
         # Matplotlib SubFigure exposes its physical bbox, but lacks the Figure
         # size accessor used by the shared point geometry resolver.
         sub.get_size_inches = lambda sub=sub: np.array((sub.bbox.width, sub.bbox.height))/sub.dpi
-        render_graph(sub, document, child)
+        settings = (children or {}).get(child.name, {})
+        visible = tuple(a for a in child.annotations if settings.get("annotations", {}).get(a.name, {}).get("visible", True))
+        render_graph(sub, document, replace(child, annotations=visible), settings.get("view"))
 
 
 def render_subwindows(figure: Any, document: Any, host: Any) -> None:

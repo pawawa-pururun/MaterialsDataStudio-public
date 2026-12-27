@@ -17,7 +17,10 @@
 - Apple Silicon Macs now use a SwiftUI workspace for analysis, graph editing and document recovery. Install this version from the DMG. Finder can open XY, RAS and RASX directly in XRD. Choose the official stable channel or the fork in Software Update.
 - Windows and Linux use MDS blue for primary actions and gray for hover and selection. Windows Explorer uses distinct icons for .mdss, .mdsg, .xy, .ras and .rasx when MDS is selected as the default app.
 
-**Session compatibility.** Sessions saved with v0.15.2 or newer require a version that supports this format. Keep original copies when working with versions before v0.15.2.
+
+On Windows and Linux, click a section title to expand or collapse its settings. On Windows, this release fixes missing RAS and RASX icons when MDS is the default app.
+
+The dataset display button now matches the adjacent icons. In Graph Editor, click the Command Window caption to toggle the panel.
 
 ### In-app updates and installation
 
@@ -60,7 +63,10 @@ MDS application code is MIT; dependencies and data retain their own licenses. MD
 - Apple Silicon Macでは解析、作図、文書復元にSwiftUI版の画面を採用しました。今回はDMGから導入してください。FinderからXY・RAS・RASXを直接XRDに追加できます。更新元は公式安定版とforkから選べます。
 - Windows・Linuxの主要な操作にはMDSロゴの青、選択やホバーにはグレーを採用しました。WindowsでMDSを既定のアプリにすると、.mdss、.mdsg、.xy、.ras、.rasxを専用アイコンで区別できます。
 
-**セッションの互換性。** v0.15.2以降で保存したセッションは、この形式に対応する版で開いてください。v0.15.2より前の版を併用する場合は、元ファイルを保管してください。
+
+Windows・Linux版では、見出しの文字をクリックして設定欄を開閉できます。Windows版では、MDSを既定のアプリにしたRAS・RASXファイルの専用アイコンが表示されない問題を修正しました。
+
+データセット表示ボタンを他のアイコンと揃えました。Graph EditorではCommand Windowの文字からも開閉できます。
 
 ### ソフト内更新と導入
 

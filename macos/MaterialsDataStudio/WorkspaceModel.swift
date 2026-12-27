@@ -319,9 +319,9 @@ final class WorkspaceModel: ObservableObject {
         return result.cursor
     }
 
-    func redraw(token: String, ranges: [[Double]], grid: [Bool], legend: Bool) async throws -> WorkspaceState {
+    func redraw(token: String, ranges: [[Double]], grid: [Bool], legend: Bool, fitY: Bool = false) async throws -> WorkspaceState {
         try await engine.send("plot_redraw", values: [
-            "token": token, "ranges": ranges, "grid": grid, "legend": legend
+            "token": token, "ranges": ranges, "grid": grid, "legend": legend, "fitY": fitY
         ])
     }
 

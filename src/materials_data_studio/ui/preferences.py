@@ -110,6 +110,7 @@ class PreferencesDialog(QDialog):
         page_layout.addLayout(previews)
         options = QFormLayout()
         self.density = QComboBox()
+        self.render_engine = QComboBox()
         self.plot_theme = QComboBox()
         for control, key, choices in (
             (self.density, DENSITY_SETTING, (("Standard", "standard"), ("Compact", "compact"), ("Comfortable", "comfortable"))),
@@ -121,6 +122,16 @@ class PreferencesDialog(QDialog):
             control.setCurrentIndex(max(0, control.findData(settings.value(key, choices[0][1]))))
         options.addRow("Interface density", self.density)
         options.addRow("Interactive plot theme", self.plot_theme)
+        import sys
+        if sys.platform == "win32":
+            self.render_engine.setProperty("mdsTranslateItems", True)
+            self.render_engine.addItem("Automatic", "auto")
+            self.render_engine.addItem("Hardware Accelerated (Direct3D 11)", "d3d11")
+            self.render_engine.addItem("Compatibility (PyQtGraph)", "compat")
+            index = self.render_engine.findData(settings.value("plot/renderEngine", "d3d11"))
+            self.render_engine.setCurrentIndex(index if index >= 0 else 1)
+            options.addRow("Rendering Engine", self.render_engine)
+            options.addRow(QLabel("Experimental preview · Restart to apply"))
         page_layout.addLayout(options)
         page_layout.addStretch()
         self._add_page("Appearance", appearance_page)
@@ -344,6 +355,18 @@ class PreferencesDialog(QDialog):
     def _add_text_lines_tab(self, appearance: PlotAppearance) -> None:
         page = QWidget()
         form = QFormLayout(page)
+        from PySide6.QtGui import QFontDatabase
+
+        families = QFontDatabase.families()
+        self.axis_label_font = QComboBox()
+        self.tick_label_font = QComboBox()
+        for box, family in ((self.axis_label_font, appearance.axis_label_font),
+                            (self.tick_label_font, appearance.tick_label_font)):
+            box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            box.setMinimumContentsLength(10)
+            box.setProperty("mdsLiteralData", True)
+            box.addItems(sorted(set(families) | {family, "Arial"}, key=str.casefold))
+            box.setCurrentText(family)
         self.axis_label_font_size = self._integer_control(6, 32, appearance.axis_label_font_size)
         self.title_font_size = self._integer_control(6, 32, appearance.title_font_size)
         self.tick_label_font_size = self._integer_control(6, 32, appearance.tick_label_font_size)
@@ -357,7 +380,9 @@ class PreferencesDialog(QDialog):
         self.grid_width = self._decimal_control(0.1, 6.0, appearance.grid_width, " pt")
         self.grid_opacity = self._decimal_control(0.0, 1.0, appearance.grid_opacity, "")
         form.addRow("Title size", self.title_font_size)
+        form.addRow("Axis-label font", self.axis_label_font)
         form.addRow("Axis-label size", self.axis_label_font_size)
+        form.addRow("Tick-label font", self.tick_label_font)
         form.addRow("Tick-label size", self.tick_label_font_size)
         form.addRow("Legend size", self.legend_font_size)
         form.addRow("Frame width", self.frame_width)
@@ -526,6 +551,8 @@ class PreferencesDialog(QDialog):
 
     def plot_appearance(self) -> PlotAppearance:
         return PlotAppearance(
+            axis_label_font=self.axis_label_font.currentText(),
+            tick_label_font=self.tick_label_font.currentText(),
             axis_label_font_size=self.axis_label_font_size.value(),
             title_font_size=self.title_font_size.value(),
             tick_label_font_size=self.tick_label_font_size.value(),
@@ -591,6 +618,8 @@ class PreferencesDialog(QDialog):
             "y_minor_tick_interval",
         ):
             getattr(self, field_name).setValue(getattr(appearance, field_name))
+        self.axis_label_font.setCurrentText(appearance.axis_label_font)
+        self.tick_label_font.setCurrentText(appearance.tick_label_font)
         for theme, colors in (("light", appearance.light), ("dark", appearance.dark)):
             for field_name, button in self._color_buttons[theme].items():
                 button.set_color(getattr(colors, field_name))
@@ -601,6 +630,7 @@ class PreferencesDialog(QDialog):
         self.theme.setCurrentIndex(self.theme.findData("light"))
         self.language.setCurrentIndex(self.language.findData("en"))
         self.density.setCurrentIndex(self.density.findData("standard"))
+        self.render_engine.setCurrentIndex(self.render_engine.findData("d3d11"))
         self.plot_theme.setCurrentIndex(self.plot_theme.findData("application"))
         self._set_controls(DEFAULT_PLOT_APPEARANCE)
         self.igor_executable.clear()

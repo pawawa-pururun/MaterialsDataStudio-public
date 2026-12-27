@@ -21,6 +21,7 @@ struct WorkspaceItem: Decodable, Identifiable {
     let id: String
     let name: String
     var heading: String?
+    var fileKey: String?
     var suggestedRoles: [String]?
     var sampleValues: [String]?
     var required: Bool?
@@ -44,9 +45,17 @@ struct FigureInputPreset: Decodable {
     struct Field: Decodable {
         let file: Int
         let heading, unit, rows, legend: String
+        let fileKey: String?
 
         func match(in candidates: [WorkspaceItem]) -> String? {
             guard !heading.isEmpty else { return nil }
+            if let key = fileKey, !key.isEmpty {
+                let sameFile = candidates.filter { $0.fileKey == key }
+                if !sameFile.isEmpty {
+                    let exact = sameFile.filter { $0.heading == heading }
+                    return exact.count == 1 ? exact[0].id : nil
+                }
+            }
             let matches = candidates.filter { wave in
                 if file == -1 { return wave.id == heading }
                 return wave.id.hasPrefix("@file:\(file):") && wave.heading == heading
@@ -207,6 +216,7 @@ struct CifPreview: Decodable {
 }
 
 struct CifStructure: Decodable {
+    let measurements: [String: String]
     let name: String
     let cell: [String: Double]
     let sites: [CifSite]
@@ -309,6 +319,10 @@ struct FitState: Decodable {
     let busy: Bool
     let canStop: Bool
     let hasResult: Bool
+    let externalEngine: String?
+    let engineOptions: EngineOptions?
+    let phaseNames, phaseGroups, phaseCells, revisions: [String]
+    let availablePhases: [String: String]
     let backgroundReady: Bool
     let phaseEnabled: Bool
     let canUndo: Bool
@@ -377,6 +391,12 @@ struct WorkbenchRow: Decodable, Identifiable {
 }
 
 struct WorkbenchState: Decodable {
+    let repeatable, phaseRows: Bool
+    let templates: [String]
+    let linked: String
+    let requiresMass: Bool
+    let linkedBindings: [String: String]
+    let slots, available: [WorkspaceItem]
     let stepDefaults: String?
     let numericKeys: [String]?
     let plotInfo: PlotInfo?
@@ -426,6 +446,7 @@ struct PlotReading: Decodable {
 }
 
 struct WorkspaceState: Decodable {
+    var scripts, compatibilityNotes, sharingNames: [String]?
     var graphAnalysisOptions: GraphAnalysisOptions?
     var graphAnalysisPreview: GraphAnalysisPreview?
     var geometry: GraphGeometry?

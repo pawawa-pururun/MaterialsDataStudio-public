@@ -96,7 +96,7 @@ class QuickFitDialog(QDialog):
         form.addRow(self.full_range)
         layout.addLayout(form)
         self.run_button = QPushButton("Run Quick Fit")
-        button_role(self.run_button, "primary")
+        button_role(self.run_button, "primary", action="run")
         self.run_button.clicked.connect(self.run)
         layout.addWidget(self.run_button)
         self.canvas = FigureCanvasQTAgg(Figure(figsize=(7, 3), dpi=90))
@@ -189,7 +189,7 @@ class QuickFitDialog(QDialog):
 
     def stopped(self) -> None:
         self.run_button.setText("Run Quick Fit")
-        button_role(self.run_button, "primary")
+        button_role(self.run_button, "primary", action="run")
         for widget in (self.trace, self.model, self.minimum, self.maximum, self.weight, self.mask_wave, self.initial_values, self.held, self.full_range):
             widget.setEnabled(True)
 

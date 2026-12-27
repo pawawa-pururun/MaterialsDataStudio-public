@@ -145,6 +145,7 @@ FLAGS = {
 class CommandEngine:
     def __init__(self, services: DocumentServices) -> None:
         self.services = services
+        self.analysis_x: Any = None
         self.outputs: list[str] = []
         self.annotation = ""
         self.colorbar = ""
@@ -1017,9 +1018,6 @@ class CommandEngine:
         if command.name in {"smooth", "findlevel", "wavestats"}:
             self.native_analysis(command)
             return
-        from scipy.integrate import cumulative_trapezoid
-        from scipy.ndimage import uniform_filter1d
-        from scipy.signal import savgol_filter
         s, name, args = self.services, command.name.removesuffix("derived") if command.name != "smoothderived" else command.name, command.arguments
         wave_arg = args[1] if name in {"smoothderived", "curvefit"} else args[0]
         wave = s.wave(self.text(wave_arg))
@@ -1028,13 +1026,21 @@ class CommandEngine:
         if wave.data.size > 10_000_000:
             raise ValueError("Interactive derived analysis is limited to 10 million points")
         data = np.asarray(wave.data, dtype=float)
-        x = wave.coordinate(0)
         destination = flag("D", wave.name + "_" + ("smooth" if name == "smoothderived" else name))
         if name == "differentiate":
-            values = np.gradient(data, x)
+            values = np.gradient(data, wave.coordinate(0) if self.analysis_x is None else self.analysis_x)
         elif name == "integrate":
-            values = cumulative_trapezoid(data, x, initial=0)
+            # Same trapezoids as SciPy, using the destination for partial sums.
+            values = np.empty_like(data)
+            values[0] = 0.
+            np.add(data[1:], data[:-1], out=values[1:])
+            values[1:] *= np.diff(wave.coordinate(0) if self.analysis_x is None else self.analysis_x)
+            values[1:] /= 2.
+            np.cumsum(values[1:], out=values[1:])
         elif name == "smoothderived":
+            from scipy.ndimage import uniform_filter1d
+            from scipy.signal import savgol_filter
+
             window = int(self.number(args[0]))
             if window < 1 or window > len(data):
                 raise ValueError("Invalid smoothing window")
@@ -1054,14 +1060,14 @@ class CommandEngine:
             s.warnings.append("FFT is unnormalized complex DFT; the frequency wave is in reciprocal X units.")
         elif name == "findpeak":
             index = int(np.nanargmax(data))
-            self.outputs.append(str(dict(point=index, x=float(x[index]), y=float(data[index]))))
+            self.outputs.append(str(dict(point=index, x=float(wave.coordinate(0)[index]), y=float(data[index]))))
             return
         elif name == "curvefit":
             from materials_data_studio.tools.graph_fit import quick_fit
             model = self.text(args[0])
             if model.startswith("poly") and model[4:].isdigit():
                 model = "poly:" + model[4:]
-            result = quick_fit(s.wave(self.text(args[2])).data if len(args) > 2 else x, data, model)
+            result = quick_fit(s.wave(self.text(args[2])).data if len(args) > 2 else wave.coordinate(0), data, model)
             s.create_wave(destination + "_x", result.x)
             s.create_wave(destination, result.calculated)
             self.outputs.append(result.summary())
@@ -1096,7 +1102,8 @@ class CommandEngine:
                 raise ValueError("FFT requires one source wave")
             wave = s.wave(self.text(args[0]))
             output = value("OUT", 2 if "REAL" in flags else 3 if "MAG" in flags else 4 if "MAGS" in flags else 1)
-            values, start, delta = forward_fft(wave.data, wave.dimension_scaling[0][1], rotate="Z" not in flags, output=output)
+            spacing = wave.dimension_scaling[0][1] if self.analysis_x is None else float(self.analysis_x[1] - self.analysis_x[0])
+            values, start, delta = forward_fft(wave.data, spacing, rotate="Z" not in flags, output=output)
             destination = target("DEST", "W_FFT" if set(flags) - {"Z"} else wave.igor_path)
             if "DEST" in flags and s.path(destination) == wave.igor_path:
                 raise ValueError("/DEST must differ from FFT source")

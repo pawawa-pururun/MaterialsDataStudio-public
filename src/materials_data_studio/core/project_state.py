@@ -34,6 +34,10 @@ class ProjectState:
             object.__setattr__(self, "change_token", getattr(self, "change_token", 0) + 1)
         object.__setattr__(self, name, value)
 
+    def sync_history_status(self, modified: bool) -> None:
+        """An Undo stack notification is not another workspace edit."""
+        object.__setattr__(self, "modified", modified)
+
     def invalidate_jobs(self) -> None:
         """Invalidate asynchronous results belonging to a replaced workspace."""
         self.generation += 1

@@ -10,6 +10,7 @@ from threading import Event
 from typing import Any
 
 from materials_data_studio.macos_analysis import Diffraction
+from materials_data_studio.macos_engine_options import controls, parse_options
 from materials_data_studio.macos_fields import (
     Choice,
     Flag,
@@ -34,6 +35,15 @@ from materials_data_studio.modules.xrd.peak_fitting.peak_workflow import (
     PeakWorkflow,
 )
 from materials_data_studio.modules.xrd.peak_fitting.reflections import group_reflections
+
+
+def require_connected(options):
+    from materials_data_studio.modules.xrd import fullprof, gsas
+
+    adapter = fullprof if options.get("backend") == "FullProf" else gsas
+    if adapter._native_paths is None:
+        raise ValueError("Connect the engine in Peak Fitting first.")
+    gsas.check_installation(options)
 
 
 class PeakAnalysis(PeakWorkflow):
@@ -73,11 +83,20 @@ class PeakAnalysis(PeakWorkflow):
         self.weighting = Choice([('Uniform', 'uniform'), ('Poisson-like', 'poisson'), ('Custom uncertainty', 'custom')])
         for dataset in self.compatible_datasets(self.state):
             self.dataset_combo.addItem(dataset.display_name, dataset.dataset_id)
-        for phase in self.phase_datasets(self.state):
-            self.phase_combo.addItem(phase.display_name, phase.dataset_id)
+        self.history: list[dict] = []
         self.restore(xrd.peak_settings)
 
+    def _engine_options(self):
+        return self.external
+
     def restore(self, saved):
+        self.external = saved.get("gsas") or {}
+        self.models = saved.get("models") or []
+        self.phase_combo.clear()
+        if self.models:
+            self.phase_combo.addItem(" + ".join(m["name"] for m in self.models), self.models[0]["id"])
+        for phase in self.phase_datasets(self.state):
+            self.phase_combo.addItem(phase.display_name, phase.dataset_id)
         self.log.clear()
         self.progress_bar.setValue(0)
         self.progress_label.setText("Not fitted")
@@ -151,13 +170,14 @@ class PeakAnalysis(PeakWorkflow):
                         accept, cancelled=stop, on_error=self.background_status.setText)
 
     def _run_fit(self, confirm):
-        if not self._background_ready:
-            raise ValueError("Apply the background before fitting.")
+        if self.external:
+            require_connected(self.external)
         config = self._configuration()
         groups = group_reflections(config.reflections, fwhm_deg=config.parameters["fwhm"].value,
                                    grouping_factor=config.grouping_factor, fit_range=config.fit_range,
                                    excluded_ranges=config.excluded_ranges)
-        warnings = correlation_safeguards(config, len(groups))
+        warnings = [] if self.external else correlation_safeguards(config, len(groups))
+        config.external_progress = lambda percent, message: self.cycles.put((percent, message))
         if warnings and not confirm(warnings):
             return
         previous = self.serialize_state()
@@ -177,6 +197,7 @@ class PeakAnalysis(PeakWorkflow):
             self._result = result
             self._rebuild_parameters(result.parameters)
             self._describe_result(result)
+            self.history = [*self.history, self.serialize_state()][-12:]
             self._refresh_plots()
             self.progress_bar.setValue(100)
             stats = result.statistics
@@ -319,6 +340,16 @@ class FitWorkspace:
             return
         if self.busy:
             raise ValueError("Wait for peak fitting or stop it before editing.")
+        if action in {"engine", "models", "restore", "options"}:
+            if window.sequence_apply is not None:
+                raise ValueError("Edit the parent strategy first.")
+            self.configure(action, request)
+            self.pending_checkpoint = True
+            return
+        if window.external and action == "apply":
+            raise ValueError("External engine parameters cannot be applied to an MDS simulation.")
+        if window.models and (action == "apply" or (action == "choose" and request["key"] in {"phase", "intensity_mode"})):
+            raise ValueError("Use the phase list to change a multi-phase model.")
         self.warnings = []
         if action == "choose":
             if window.sequence_apply is not None and request["key"] in ("phase", "dataset"):
@@ -385,6 +416,74 @@ class FitWorkspace:
                 handlers[action]()
         self.pending_checkpoint = True
 
+    def configure(self, action, request):
+        from materials_data_studio.modules.xrd import fullprof, gsas
+        from materials_data_studio.modules.xrd.le_bail_phases import from_dataset, geometry
+
+        window = self.window
+        saved = window.serialize_state()
+        if action == "restore":
+            revision = window.history[request["index"]]
+            window.history = [*window.history, saved][-12:]
+            window.restore(revision)
+            return
+        next_state = dict(saved, last_result=None, parameters={}, intensity_mode="independent")
+        if action == "options":
+            next_state["gsas"] = parse_options(window.external, request)
+        elif action == "engine":
+            engine = request["engine"]
+            if engine == "MDS":
+                next_state["gsas"] = {}
+            else:
+                adapter = {"FullProf": fullprof, "GSAS-II": gsas}[engine]
+                paths = [request["folder"]]
+                version = adapter.probe(paths)
+                if engine == "FullProf":
+                    fullprof._native_paths = paths
+                else:
+                    gsas._native_paths = paths
+                window.status.setText(f"{engine} · {version}")
+                if window.external and window.external.get("backend", "GSAS-II") == engine:
+                    return
+                next_state["gsas"] = gsas.defaults()
+                if engine == "FullProf":
+                    next_state["gsas"]["backend"] = engine
+        else:
+            models = list(window.models)
+            if "replace" in request:
+                index = int(request["replace"])
+                original = models[index]
+                values = [float(v) for v in request["cell"].replace(",", " ").split()]
+                if len(values) != 6:
+                    raise ValueError("Enter a b c α β γ.")
+                models[index] = geometry(request["name"], request["group"], values, original["id"])
+            elif "remove" in request:
+                models.pop(request["remove"])
+            else:
+                if not models and window._phase() is not None and request.get("append", True):
+                    models.append(from_dataset(window._phase()))
+                if "cif" in request:
+                    phase = next(p for p in window.phase_datasets(window.state) if p.dataset_id == request["cif"])
+                    item = from_dataset(phase)
+                else:
+                    cell = [float(v) for v in request["cell"].replace(",", " ").split()]
+                    if len(cell) != 6:
+                        raise ValueError("Enter a b c α β γ.")
+                    item = geometry(request["name"], request["group"], cell)
+                if any(m["id"] == item["id"] for m in models):
+                    raise ValueError("Phase already included.")
+                models.append(item)
+            next_state["gsas"] = {k: v for k, v in window.external.items() if k != "phase_seeds"}
+            next_state.update(models=models, phase_enabled=True, selected_phase_id=models[0]["id"] if models else None)
+        window.history = [*window.history, saved][-12:]
+        try:
+            window.restore(next_state)
+            window._rebuild_parameters()
+            window._refresh_plots()
+        except Exception:
+            window.restore(saved)
+            raise
+
     def snapshot(self) -> dict[str, Any]:
         window = self.window
         groups = window._result.groups if window._result is not None else window._preview_groups
@@ -392,6 +491,14 @@ class FitWorkspace:
         for key, value in window._current_table_parameters().items():
             parameters.append({**asdict(value), "label": _PARAMETER_LABELS.get(key, key)})
         return {
+            "phaseNames": [m["name"] for m in window.models],
+            "phaseGroups": [m["group"] for m in window.models],
+            "phaseCells": [" ".join(map(str, m["cell"])) for m in window.models],
+            "availablePhases": {p.dataset_id: p.display_name for p in window.phase_datasets(window.state)},
+            "revisions": [f"{i+1} · " + (" + ".join(m["name"] for m in s.get("models", [])) or "CIF")
+                          + (" · Rwp {:.3%}".format(s["last_result"]["statistics"]["r_wp"]) if s.get("last_result") else "")
+                          for i, s in enumerate(window.history)],
+            "engineOptions": controls(window.external), "externalEngine": window.external.get("backend", "GSAS-II") if window.external else None,
             "sequenceFit": window.sequence_apply is not None, "busy": self.busy, "canStop": True, "hasResult": window._result is not None,
             "phaseEnabled": window.phase_enabled.isChecked(),
             "backgroundReady": window._background_ready, "canUndo": window._undo_fit_state is not None,

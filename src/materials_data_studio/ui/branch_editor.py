@@ -25,9 +25,11 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.measurement_branches import (
+    MT_PROTOCOLS,
     apply_branches,
     automatic_branches,
     measurement_row_count,
+    set_protocol,
 )
 from materials_data_studio.core.models import Dataset
 from materials_data_studio.core.project_state import ProjectState
@@ -97,13 +99,14 @@ class BranchEditor(QDialog):
                 break
         layout.addWidget(self.signal)
         self.plot = create_plot_widget()
-        self.region = pg.LinearRegionItem((0, max(0, self.model.rowCount() - 1)))
+        self.region = pg.LinearRegionItem((0, max(0, self.model.rowCount() - 1)),
+                                         brush=pg.mkBrush(106, 142, 184, 35), pen=pg.mkPen("#7294BC"))
         self.region.setBounds((0, max(0, self.model.rowCount() - 1)))
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(self.raw_table)
         split.addWidget(self.plot)
         layout.addWidget(split, 2)
-        self.table = QTableWidget(0, 6)
+        self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(
             [
                 "Branch name",
@@ -112,6 +115,7 @@ class BranchEditor(QDialog):
                 "Bridge",
                 "Mode",
                 "Average adjacent pairs",
+                "M–T protocol",
             ]
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -145,8 +149,15 @@ class BranchEditor(QDialog):
         self.signal.currentTextChanged.connect(self.preview)
         self.table.itemSelectionChanged.connect(self.select_branch)
         self.table.itemChanged.connect(self.preview)
+        self.table.itemChanged.connect(self._mode_changed)
         self._populate()
         self.preview()
+
+    def _mode_changed(self, item):
+        if item.column() == 4:
+            control = self.table.cellWidget(item.row(), 6)
+            if isinstance(control, QComboBox):
+                control.setEnabled(item.text().strip() == "mt")
 
     def _populate(self) -> None:
         self.table.blockSignals(True)
@@ -156,6 +167,8 @@ class BranchEditor(QDialog):
         self.table.setColumnHidden(3, not transport)
         self.table.setColumnHidden(4, heat or self.root.metadata.get("ppms_kind") == "generic")
         self.table.setColumnHidden(5, not heat)
+        mpms = self.root.module_type.value == "mpms"
+        self.table.setColumnHidden(6, not mpms)
         for row, definition in enumerate(self._definitions):
             for column, key in enumerate(("name", "start", "stop", "bridge", "mode")):
                 self.table.setItem(row, column, QTableWidgetItem(str(definition.get(key, ""))))
@@ -167,6 +180,12 @@ class BranchEditor(QDialog):
                 else Qt.CheckState.Unchecked
             )
             self.table.setItem(row, 5, item)
+            if mpms:
+                protocol = QComboBox()
+                protocol.addItems(["", *MT_PROTOCOLS])
+                protocol.setCurrentText(definition.get("branch", ""))
+                protocol.setEnabled(definition.get("mode") == "mt")
+                self.table.setCellWidget(row, 6, protocol)
         self.table.resizeColumnsToContents()
         self.table.blockSignals(False)
         if self._definitions:
@@ -196,6 +215,10 @@ class BranchEditor(QDialog):
                 if mode not in {"mt", "mh", "rho_t", "rho_h"}:
                     raise ValueError("Mode must be mt, mh, rho_t or rho_h.")
                 definition["mode"] = mode
+                control = self.table.cellWidget(row, 6)
+                if isinstance(control, QComboBox):
+                    control.setEnabled(mode == "mt")
+                    set_protocol(definition, control.currentText())
         return definitions
 
     def _selection(self) -> tuple[int, int]:

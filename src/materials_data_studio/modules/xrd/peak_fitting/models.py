@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -89,6 +90,10 @@ class FitConfiguration:
     alpha2_ratio: float = 0.5
     max_evaluations: int | None = None
     group_intensity_seeds: dict[tuple[tuple[int, int, int], ...], float] = field(default_factory=dict)
+    gsas: dict = field(default_factory=dict)
+    space_group: str = ""
+    models: list[dict] = field(default_factory=list)
+    external_progress: Callable[[int, str], None] | None = None
 
 
 @dataclass(slots=True)

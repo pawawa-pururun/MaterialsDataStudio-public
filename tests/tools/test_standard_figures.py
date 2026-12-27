@@ -357,3 +357,32 @@ def test_stacked_peak_columns_persist_with_input_settings():
     name, doc.current = build(doc, {"name": saved["kind"], "bindings": bindings})
     assert len(doc.graph(name).layout_items) == 2
     assert doc.current.layout[name]["shareAxes"] == "x"
+
+
+def test_scatter_error_columns(qtbot, tmp_path):
+    path = tmp_path / "scatter.csv"
+    path.write_text("x,sigma_x,A,sigma_y_1,B,sigma_y_2\n1,.1,2,.2,3,.3\n2,.1,4,.2,5,.3\n")
+    dialog = GraphTemplateDialog(empty_document(), None)
+    qtbot.addWidget(dialog)
+    dialog.kind.setCurrentIndex(dialog.kind.findData("scatter"))
+    dialog.load_files([path])
+    assert dialog.scan_count.value() == 2
+    dialog.make_graph()
+    assert dialog.result_edit, dialog.status.text()
+    traces = dialog.result_edit[1].graphs[0].traces
+    assert all(t.x_error_low and t.error_low and t.mode == 3 for t in traces)
+    assert traces[0].error_low != traces[1].error_low
+
+
+@pytest.mark.parametrize("count", [2, 17])
+def test_native_multiple_bragg_tables(count):
+    doc = empty_document()
+    values = dict(angle=[10, 20, 30], observed=[1, 5, 2], calculated=[2, 4, 2])
+    values.update({f"phase_{i}_angle": [11 + i / 3, 20 + i / 3] for i in range(1, count + 1)})
+    waves = [make_wave(k, v) for k, v in values.items()]
+    doc.current = put_waves(doc, waves)
+    _, state = build(doc, {"name": "xrd_rietveld", "bindings": {w.name: w.igor_path for w in waves}})
+    graph, = state.graphs
+    assert len(graph.traces) == count + 3
+    assert np.all(np.diff([trace.offset[1] for trace in graph.traces[2:]]) < 0)
+    assert "Residual" in graph.annotations[0].raw

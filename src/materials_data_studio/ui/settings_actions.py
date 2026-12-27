@@ -20,6 +20,7 @@ from materials_data_studio.ui.action_layout import (
     show_details,
 )
 from materials_data_studio.ui.localization import tr
+from materials_data_studio.ui.panels import section_title
 
 
 class ExecutionFooter(QWidget):
@@ -33,9 +34,8 @@ class ExecutionFooter(QWidget):
         for card in cards:
             for button in card.findChildren(QPushButton):
                 source = str(button.property("mdsCaptionSource") or button.text() or button.accessibleName())
-                if source.startswith(("Run ", "Integrate ")):
+                if button.property("actionKind") == "run":
                     self.entries.append((card, button))
-                    button_role(button, "primary")
                     button.hide()
                 elif source == "Clear fit result":
                     self.clear_actions[card] = button
@@ -61,13 +61,13 @@ class ExecutionFooter(QWidget):
         self.selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.selector.setMinimumContentsLength(10)
         self.selector.setProperty("mdsLiteralData", True)
-        self.selector.addItems([card.title() for card, _ in self.entries])
+        self.selector.addItems([section_title(card) for card, _ in self.entries])
         self.selector.currentIndexChanged.connect(self.select)
         self.selector.setVisible(len(self.entries) > 1)
         layout.addWidget(self.selector)
         self.execute = QPushButton()
         self.execute.setProperty("mdsLiteralData", True)
-        button_role(self.execute, "primary")
+        button_role(self.execute, "primary", action="run")
         self.execute.clicked.connect(self.run)
         self.details = QPushButton("Result details…")
         compact_action(self.details, "info")
@@ -114,10 +114,10 @@ class ExecutionFooter(QWidget):
         card, button = self.entries[self.current]
         blocked = self.selector.blockSignals(True)
         for index, (entry_card, _button) in enumerate(self.entries):
-            self.selector.setItemText(index, entry_card.title())
+            self.selector.setItemText(index, section_title(entry_card))
         self.selector.setCurrentIndex(self.current)
         self.selector.blockSignals(blocked)
-        self.context.setText(tr("Active analysis") + ": " + card.title())
+        self.context.setText(tr("Active analysis") + ": " + section_title(card))
         self.execute.setText(button.text())
         self.execute.setEnabled(card.isEnabled() and button.isEnabled())
         for section, clear in self.clear_actions.items():

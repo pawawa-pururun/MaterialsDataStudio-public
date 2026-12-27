@@ -9,7 +9,7 @@ reference datasets retain their own licenses. This notice does not relicense the
 
 The Windows installer includes Qt / PySide6 Essentials / shiboken6 (LGPLv3
 option for the shipped modules), igor2 (LGPL-3.0-or-later), Gemmi and certifi
-(MPL-2.0), orjson (MPL-2.0 AND (Apache-2.0 OR MIT)), and tqdm (MPL-2.0 AND MIT),
+(MPL-2.0), and tqdm (MPL-2.0 AND MIT),
 alongside other BSD, MIT, PSF and compatible components. The distribution includes
 `_internal/licenses/inventory.json`, component copyright/license texts, CPython's
 license, Qt's upstream third-party notices and source identities. The inventory
@@ -54,6 +54,8 @@ rustup toolchain install 1.95.0-x86_64-pc-windows-gnu --profile minimal
 uv sync --frozen --extra dev
 powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -Package
 ```
+
+Use the isolated locked uv checkout for source runs and packaging. It excludes the native orjson distribution required by pymatgen-core and supplies the subset used here through Python’s standard json library in `src/orjson.py`. A plain pip install ignores this exclusion and is unsupported.
 
 The script creates `.build-envs/v<digits>`, downloads and checks the pinned source
 archives, collects notices from that environment, builds the app, and validates

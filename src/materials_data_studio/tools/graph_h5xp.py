@@ -20,6 +20,7 @@ from typing import Any
 import h5py
 import numpy as np
 
+from materials_data_studio.core.array_digest import array_digest
 from materials_data_studio.plotting.colors import igor_color
 from materials_data_studio.plotting.igor_h5xp import (
     _IGOR_NUMERIC_TYPES,
@@ -232,7 +233,7 @@ def load_h5xp(path: Path) -> EditableGraphDocument:
             if (
                 wave is None
                 or list(wave.shape) != record["shape"]
-                or hashlib.sha256(wave.data.astype(record["dtype"]).tobytes()).hexdigest()
+                or array_digest(wave.data.astype(record["dtype"], copy=False)).hex()
                 != metadata["wave_hashes"][i]
                 or ("wave_metadata_hashes" in metadata and wave_metadata_hash(wave) != metadata["wave_metadata_hashes"][i])
             ):
@@ -752,7 +753,7 @@ def save_h5xp(path: Path, document: EditableGraphDocument) -> None:
                             values = wave.dimension_labels[dim]
                             labels[1:len(values) + 1, dim] = values
                     dataset.attrs.create("IGORWaveDimensionLabels", labels, dtype=h5py.string_dtype("utf-8"))
-                hashes.append(hashlib.sha256(wave.data.tobytes()).hexdigest())
+                hashes.append(array_digest(wave.data).hex())
             from matplotlib import colormaps
 
             from materials_data_studio.tools.pxp_style import COLORMAPS, has_palette

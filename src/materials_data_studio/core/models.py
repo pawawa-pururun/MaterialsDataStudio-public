@@ -29,6 +29,7 @@ class AxisType(StrEnum):
     TWO_THETA = "two_theta"
     D_SPACING = "d_spacing"
     INV_D = "inverse_d"
+    Q = "q"
     TOF = "tof"
 
 
@@ -118,7 +119,7 @@ class Dataset:
     dataset_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     processed_data: dict[str, NDArray[np.generic]] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
-    plot_style: PlotStyle = field(default_factory=PlotStyle)
+    plot_style: PlotStyle = field(default_factory=lambda: PlotStyle(line_width=1.2))
     visible: bool = True
     plot_order: int = 0
     analysis_results: dict[str, Any] = field(default_factory=dict)

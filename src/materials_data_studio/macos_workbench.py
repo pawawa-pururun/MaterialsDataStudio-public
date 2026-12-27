@@ -75,6 +75,9 @@ class Workbench:
         self.messages: list[str] = []
         self.jobs: set[Task] = set()
         self.preview: PlotSpec | None = None
+        self.previews: dict[str, PlotSpec] = {}
+        self.results: dict[str, Dataset] = {}
+        self.link: dict[str, Any] = {}
 
     def datasets(self) -> list[Dataset]:
         return [d for d in self.window.state.datasets if not d.metadata.get("measurement_container")]
@@ -101,7 +104,12 @@ class Workbench:
             raise ValueError("Wait for the recipe or stop the current operations.")
         self.set_scope(request)
         datasets = self.selection()
+        if action == "figure":
+            if self.preview is None or request["recipe"] != self.recipe:
+                raise ValueError("Preview the current recipe first.")
+            return self.preview
         if action == "scope":
+            self.results.clear()
             self.preview = None
             self.messages = []
             return None
@@ -120,6 +128,8 @@ class Workbench:
             method, parameter = request["parameter"].split(" / ", 1)
             return comparison_plot(datasets, method, parameter, request["condition"])
         if action in {"capture", "load"}:
+            self.link = {}
+            self.results.clear()
             self.preview = None
             self.messages = []
         if action == "capture":
@@ -128,11 +138,41 @@ class Workbench:
             self.recipe = json.dumps(capture_recipe(datasets[0]), ensure_ascii=False, indent=2)
             return None
         if action == "load":
-            self.recipe = json.dumps(read_recipe(Path(request["path"])), ensure_ascii=False, indent=2)
+            loaded = read_recipe(Path(request["path"]))
+            link = loaded.pop("figure_link", {})
+            if link:
+                preset = link["preset"]
+                bindings = link["bindings"]
+                if (not isinstance(link["name"], str) or not isinstance(bindings, dict)
+                        or not all(isinstance(v, str) for v in bindings.values())
+                        or int(preset.get("count", 1)) > len(bindings) + len(preset.get("fields", {})) + 2):
+                    raise ValueError("Invalid figure assignments.")
+                self.slots(preset)
+                self.link = link
+            self.recipe = json.dumps(loaded, ensure_ascii=False, indent=2)
+            return None
+        if action == "series":
+            preset = self.link["preset"]
+            minimum = self.minimum_series(preset)
+            preset["count"] = max(minimum, preset.get("count", minimum) + (1 if request["add"] else -1))
+            return None
+        if action == "link":
+            template = request["template"]
+            if template:
+                preset = self.presets()[template]
+                if preset.get("kind") == "xrd_rietveld":
+                    # Graph Editor presets count scans separately from Bragg rows.
+                    preset["count"] = max(1, len(preset.get("phases", [])),
+                                          sum(k.startswith("phase_") and k.endswith("_angle")
+                                              for k in preset.get("fields", {})))
+                self.link = {"name": template, "preset": preset, "bindings": {}}
+            else:
+                self.link = {}
             return None
         if action not in {"save", "inspect", "preview", "apply"}:
             raise ValueError("Unknown Workbench action.")
         if self.recipe != request["recipe"]:
+            self.results.clear()
             self.preview = None
             self.messages = []
         self.recipe = request["recipe"]
@@ -141,6 +181,10 @@ class Workbench:
         recipe = validate_recipe(json.loads(self.recipe))
         if action == "save":
             path = Path(request["path"])
+            recipe.pop("figure_link", None)
+            if self.link:
+                self.link["bindings"] = {s.key: request["bindings"].get(s.key, "") for s in self.slots()}
+                recipe["figure_link"] = self.link
             write_json_atomic(path, recipe)
             state = self.window.state
             state.axis_settings.setdefault("analysis_recipes", {})[recipe.get("name", path.stem)] = recipe
@@ -148,26 +192,80 @@ class Workbench:
             self.window.checkpoint()
         elif not datasets:
             raise ValueError("Select datasets first.")
+        elif action == "apply" and request.get("allOrNothing"):
+            self.messages = []
+            self.preview = None
+            self.window.checkpoint()
+            self.results.clear()
+            before = self.window.last
+            sources = [clone_dataset(dataset) for dataset in datasets]
+            stop = Event()
+
+            def prepare():
+                results = []
+                for source in sources:
+                    if stop.is_set():
+                        raise InterruptedError("Recipe stopped")
+                    try:
+                        results.append(run_recipe(source, recipe, stop))
+                    except ValueError as error:
+                        raise ValueError(f"{source.display_name}: {error}") from error
+                return results
+
+            def commit(results):
+                try:
+                    for dataset, result in zip(datasets, results, strict=True):
+                        self.window.accept_recipe(dataset, result, checkpoint=False)
+                    self.window.refresh_analysis_modules()
+                    self.window.checkpoint()
+                except Exception:
+                    self.window.restore(before)
+                    raise
+                self.messages.append(f"{len(results)} datasets updated")
+
+            task = run_task(self.window, "Apply analysis recipe", prepare, commit, cancelled=stop,
+                            on_error=lambda error: self.messages.append(f"No changes applied. {error}"))
+            self.jobs.add(task)
+            task.finished.connect(lambda: self.jobs.discard(task))
         elif action == "inspect":
-            self.messages = [f"{d.display_name}: {len(recipe['steps'])} operations · "
-                             f"{'Compatible' if recipe.get('module') == d.module_type.value else 'Module mismatch'}" for d in datasets]
+            self.messages = []
+            for dataset in datasets:
+                self.start_job(dataset, recipe, preview=True, inspect=True)
         else:
             self.messages = []
             self.preview = None
+            self.previews.clear()
+            self.results.clear()
             preview = action == "preview"
             if not preview:
                 self.window.checkpoint(force=True)
-            for dataset in datasets[:1] if preview else datasets:
+            for dataset in datasets:
                 self.start_job(dataset, recipe, preview=preview)
         return None
 
-    def start_job(self, dataset: Dataset, recipe: dict[str, Any], *, preview: bool) -> None:
+    def start_job(self, dataset: Dataset, recipe: dict[str, Any], *, preview: bool, inspect: bool = False) -> None:
         stop = Event()
         source = clone_dataset(dataset)
 
         def accept(result: Dataset) -> None:
+            if inspect:
+                self.messages.append(f"{dataset.display_name}: Compatible")
+                return
             if preview:
-                self.preview = recipe_plot(result)
+                from dataclasses import replace
+
+                self.results[dataset.dataset_id] = result
+                try:
+                    spec = recipe_plot(result)
+                except ValueError:
+                    self.messages.append(f"{dataset.display_name}: Columns ready for template")
+                    return
+                if self.preview and (spec.x_label, spec.y_label) != (self.preview.x_label, self.preview.y_label):
+                    raise ValueError("Cannot combine results with different axes.")
+                self.previews[dataset.dataset_id] = spec
+                curves = [replace(c, label=f"{d.display_name} · {c.label}") for d in self.selection()
+                          if d.dataset_id in self.previews for c in self.previews[d.dataset_id].curves]
+                self.preview = replace(spec, curves=curves)
             else:
                 self.window.accept_recipe(dataset, result)
             self.messages.append(f"{dataset.display_name}: Completed")
@@ -186,12 +284,100 @@ class Workbench:
 
         task.finished.connect(finished)
 
+    @staticmethod
+    def presets() -> dict[str, Any]:
+        from materials_data_studio.core.settings import create_settings
+        from materials_data_studio.macos_standard_figures import TEMPLATE_NAMES
+        from materials_data_studio.tools.graph_figure_templates import PRESETS
+
+        saved = json.loads(str(create_settings().value(PRESETS, "{}")))
+        return {**{f"★ {name}": {"kind": key} for key, name in TEMPLATE_NAMES.items()},
+                **{f"◇ {name}": value for name, value in saved.items()}}
+
+    @staticmethod
+    def minimum_series(preset):
+        from materials_data_studio.tools.graph_templates import VARIABLE_SERIES
+
+        kind = preset.get("kind")
+        return 2 if (kind in VARIABLE_SERIES and kind != "xps") or preset.get("mapScans") else 1
+
+    def slots(self, preset=None):
+        from materials_data_studio.macos_standard_figures import inputs
+        from materials_data_studio.tools.graph_figure_templates import figure_slots
+
+        if preset is None:
+            if not self.link:
+                return []
+            preset = self.link["preset"]
+        if "figure" in preset:
+            return list(figure_slots(preset["figure"]))
+        from materials_data_studio.macos_standard_figures import TEMPLATE_NAMES
+
+        kind = preset["kind"]
+        if kind not in TEMPLATE_NAMES:
+            raise ValueError("Unknown standard template.")
+        count = max(self.minimum_series(preset), int(preset.get("count", 1)))
+        if kind == "xrd_map" and preset.get("mapScans"):
+            return inputs(kind)[:2] + inputs("xrd_stack", count)[1:]
+        if kind == "xrd_stack" and "phase_1_angle" in preset.get("fields", {}):
+            kind = "xrd_parent"
+        return inputs(kind, count)
+
+    def available_columns(self):
+        for index, item in enumerate(self.selection()):
+            dataset = self.results.get(item.dataset_id)
+            if dataset is None:
+                continue
+            for origin, data in (("raw", dataset.raw_data), ("result", dataset.processed_data)):
+                for key, values in data.items():
+                    if 1 <= values.ndim <= 4 and values.size and values.dtype.kind in "biufSU":
+                        yield f"{index}/{origin}/{key}", f"{index+1} · {item.display_name} · {origin}/{key}", values
+
+    def linked_document(self, request, stop):
+        from materials_data_studio.macos_standard_figures import build, build_saved
+        from materials_data_studio.tools.graph_templates import InputColumn
+        from materials_data_studio.tools.graph_waves import empty_document, make_wave
+
+        if self.jobs or not self.link or request["recipe"] != self.recipe or not self.results:
+            raise ValueError("Preview this recipe first.")
+        bindings = {s.key: request["bindings"].get(s.key, "") for s in self.slots()}
+        needed = set(bindings.values()) - {""}
+        columns = {key: InputColumn(title, "", make_wave(f"Input{i}", data))
+                   for i, (key, title, data) in enumerate(self.available_columns()) if key in needed}
+        if needed - columns.keys():
+            raise ValueError("Update missing column assignments before plotting.")
+        preset = self.link["preset"]
+        doc = empty_document()
+        options = {"name": preset.get("kind"), "bindings": bindings, "mass": request.get("mass"),
+                   "molar": request.get("molar"), "mapScans": preset.get("mapScans"),
+                   "normalize": preset.get("normalize"), "palette": preset.get("palette"),
+                   "legends": {k: (preset.get("fields", {}).get(k) or [""] * 5)[4] or columns[v].title
+                               for k, v in bindings.items() if v and k.startswith("scan_")},
+                   "units": {k: v[2] for k, v in preset.get("fields", {}).items() if v},
+                   "rows": {k: v[3] for k, v in preset.get("fields", {}).items() if v}}
+        if "figure" in preset:
+            name, state = build_saved(doc, options, columns, preset["figure"], stop)
+        else:
+            name, state = build(doc, options, columns, stop)
+        doc.current = state
+        return doc, name
+
     def snapshot(self) -> dict[str, Any]:
         datasets = self.selection()
         defaults, columns = recipe_step_defaults(datasets[0] if datasets else None)
         rows = result_rows(datasets, include_stale=self.include_stale)
         samples = self.window.state.axis_settings.get("sample_registry", {})
-        return {"datasets": [{"id": d.dataset_id, "name": d.display_name, "detail": d.module_type.value.upper()}
+        from materials_data_studio.macos_standard_figures import extra_slots
+
+        preset = self.link.get("preset", {})
+        kind = preset.get("kind")
+        repeatable = bool(kind and extra_slots(kind) and (kind != "xrd_map" or preset.get("mapScans")))
+        return {"repeatable": repeatable, "phaseRows": kind == "xrd_rietveld", "templates": sorted(self.presets()), "linked": self.link.get("name", ""),
+                "linkedBindings": self.link.get("bindings", {}),
+                "requiresMass": kind in {"mpms_zfc_fc", "ppms_cp"},
+                "slots": [{"id": s.key, "name": s.label, "required": s.required} for s in self.slots()],
+                "available": [{"id": key, "name": title} for key, title, _ in self.available_columns()],
+                "datasets": [{"id": d.dataset_id, "name": d.display_name, "detail": d.module_type.value.upper()}
                              for d in self.datasets()], "selected": sorted(self.selected), "includeStale": self.include_stale,
                 "rows": [{"id": index, **{key: str(row[key]) if row[key] is not None else "" for key in RESULT_FIELDS}}
                          for index, row in enumerate(rows)],

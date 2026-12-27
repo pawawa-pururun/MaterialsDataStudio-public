@@ -56,10 +56,26 @@ def measurement_row_count(dataset: Dataset) -> int:
     return len(dataset.raw_data[key])
 
 
+MT_PROTOCOLS = ("ZFCW", "FCC", "FCW", "ZFCC")
+
+
+def set_protocol(entry, protocol):
+    if entry.get("mode") != "mt":
+        entry.pop("branch", None)
+        return
+    if not protocol:
+        return
+    if protocol not in MT_PROTOCOLS:
+        raise ValueError("Invalid M–T protocol.")
+    prefix, sep, suffix = entry["name"].partition(" · ")
+    if prefix == entry.get("branch"):
+        entry["name"] = protocol + sep + suffix
+    entry["branch"] = protocol
+
+
 def automatic_branches(dataset: Dataset) -> list[dict[str, Any]]:
     """Describe inclusive raw-row intervals in original measurement order."""
     from materials_data_studio.modules.mpms.mh_analysis import detect_sweep_segments
-    from materials_data_studio.modules.mpms.mt_analysis import automatic_split
     from materials_data_studio.modules.ppms.heat_capacity import segment_heat_capacity
     from materials_data_studio.modules.ppms.resistivity import segment_transport
 
@@ -91,12 +107,40 @@ def automatic_branches(dataset: Dataset) -> list[dict[str, Any]]:
                     mode="mh",
                 )
         else:
-            starts = [0, *(np.flatnonzero(np.abs(np.diff(h)) > 50) + 1).tolist(), len(t)]
+            # A field change at the turnaround belongs to the next sweep.
+            zero = np.abs(h) <= 2.0
+            jumps = np.abs(np.diff(h)) > np.maximum(4., .02 * np.maximum(np.abs(h[:-1]), np.abs(h[1:])))
+            starts = [0, *(np.flatnonzero(jumps | (zero[:-1] != zero[1:])) + 1).tolist(), len(t)]
+            cooled_at = 0.0  # Assume zero-field cooling before acquisition.
             for start, end in pairwise(starts):
-                split = automatic_split(t[start:end]).automatic_index + start
-                label = f"{float(np.median(h[start:end])):g} Oe"
-                add(start, split, f"ZFC · {label}", mode="mt", branch="ZFC")
-                add(split + 1, end - 1, f"FC · {label}", mode="mt", branch="FC")
+                field = float(np.median(h[start:end]))
+                delta = np.diff(t[start:end])
+                valid = np.flatnonzero(np.isfinite(delta) & (np.abs(delta) >= .01))
+                runs = []
+                if valid.size:
+                    warming = delta[valid] > 0
+                    turns = np.flatnonzero(warming[1:] != warming[:-1]) + 1
+                    boundaries = [start, *(start + valid[turns] + 1).tolist(), end]
+                    direction = 1 if warming[0] else -1
+                    for first, stop in pairwise(boundaries):
+                        runs.append((first, stop - 1, direction))
+                        direction = -direction
+                else:
+                    runs.append((start, end - 1, 0))
+                for first, last, direction in runs:
+                    if direction < 0:
+                        cooled_at = field
+                        protocol = "ZFCC" if abs(field) <= 2 else "FCC"
+                    elif direction > 0 and abs(field) > 2:
+                        if abs(cooled_at) <= 2:
+                            protocol = "ZFCW"
+                        elif np.isclose(cooled_at, field, rtol=.02, atol=2):
+                            protocol = "FCW"
+                        else:
+                            protocol = "Warming (field changed)"
+                    else:
+                        protocol = "Warming (unknown history)" if direction else "M–T"
+                    add(first, last, f"{protocol} · {field:g} Oe", mode="mt", branch=protocol)
     elif dataset.metadata.get("ppms_kind") == "heat_capacity":
         for segment in segment_heat_capacity(t, h):
             add(
@@ -193,11 +237,13 @@ def apply_branches(state: ProjectState, root: Dataset, definitions: list[dict[st
             if isinstance(legacy_style, dict):
                 child.plot_style = PlotStyle.from_dict(legacy_style)
             elif root.module_type == ModuleType.MPMS and definition.get("mode") == "mt":
-                child.plot_style.marker = "s" if branch == "fc" else "o"
-                child.plot_style.line_style = "--" if branch == "fc" else "-"
+                child.plot_style.marker = "s" if branch.startswith("fc") else "o"
+                child.plot_style.line_style = "--" if branch.startswith("fc") else "-"
                 child.plot_style.marker_fill_color = "#FFFFFF"
             child.plot_style.legend_text = f"{root.display_name} · {definition['name']}"
             changed = True
+        if child.plot_style.legend_text == f"{root.display_name} · {child.display_name}":
+            child.plot_style.legend_text = f"{root.display_name} · {definition['name']}"
         child.display_name = str(definition["name"]).strip()
         child.metadata["measurement_parent"] = root.dataset_id
         child.metadata["measurement_branch"] = copy.deepcopy(definition)

@@ -251,3 +251,37 @@ def test_saved_mass_and_legacy_defaults(qtbot, tmp_path, monkeypatch):
         dialog.saved["Heat"].pop(key)
     dialog.load_preset(1)
     assert not dialog.mass.text() and not dialog.molar.text()
+
+
+def test_gallery_selects_template(qtbot, tmp_path, monkeypatch):
+    from materials_data_studio.tools.graph_template_gallery import TemplateGallery
+    from materials_data_studio.tools.graph_templates import TEMPLATE_NAMES
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path))
+    dialog = GraphTemplateDialog(empty_document(), None)
+    qtbot.addWidget(dialog)
+
+    def choose():
+        gallery = QApplication.activeModalWidget()
+        assert isinstance(gallery, TemplateGallery)
+        try:
+            assert gallery.grid.count() == len(TEMPLATE_NAMES)
+            gallery.search.setText("xrd_map")
+            assert gallery.grid.count() == 1
+            gallery.star.click()
+            gallery.search.clear()
+            gallery.collection.setCurrentIndex(2)
+            assert gallery.grid.count() == 1
+            gallery.ok.click()
+        finally:
+            if gallery.isVisible():
+                gallery.reject()
+
+    QTimer.singleShot(50, choose)
+    dialog.gallery_button.click()
+    assert dialog.current_kind() == "xrd_map"
+    assert not dialog.palette_combo.isEnabled()
+    again = TemplateGallery(dialog, {}, "xy")
+    again.collection.setCurrentIndex(1)
+    assert again.choice == "xrd_map"
+    assert "xrd_map" in again.favorites

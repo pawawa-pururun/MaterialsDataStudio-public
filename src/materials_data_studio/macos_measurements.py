@@ -4,10 +4,12 @@ from typing import Any
 
 from materials_data_studio.core.array_edits import convert_value, edited_array
 from materials_data_studio.core.measurement_branches import (
+    MT_PROTOCOLS,
     apply_branches,
     automatic_branches,
     measurement_row_count,
     root_dataset,
+    set_protocol,
 )
 from materials_data_studio.macos_analysis import CustomPlot
 
@@ -52,6 +54,16 @@ def measurement(window, request: dict[str, Any], theme: str) -> dict[str, Any]:
                 if row["mode"] not in (("rho_t", "rho_h") if transport else ("mt", "mh")):
                     raise ValueError("Invalid measurement mode.")
                 entry["mode"] = row["mode"]
+                if view.kind == "mpms":
+                    if row.get("protocol") == "unknown":
+                        prefix, separator, suffix = entry["name"].partition(" · ")
+                        if prefix == entry.pop("branch", None) and separator:
+                            entry["name"] = suffix
+                        entry["protocol_source"] = "unknown"
+                    else:
+                        if row.get("protocol") and (row["protocol"] != entry.get("branch") or row.get("manual")):
+                            entry["protocol_source"] = "manual"
+                        set_protocol(entry, row.get("protocol"))
                 if transport:
                     entry["bridge"] = int(row["bridge"])
             definitions.append(entry)
@@ -92,7 +104,7 @@ def measurement(window, request: dict[str, Any], theme: str) -> dict[str, Any]:
                    and len(v) == measurement_row_count(root)]
         result.update(signals=signals, count=measurement_row_count(root), bridges=bridges, branches=[
             dict(id=b["id"], name=b["name"], start=int(b["start"]), stop=int(b["stop"]),
-                 average=b.get("average_pairs", True), mode=b.get("mode", ""), bridge=int(b.get("bridge", 1)))
+                 protocolSource=b.get("protocol_source", "inferred"), protocolName=b.get("branch") if b.get("branch") in MT_PROTOCOLS else None, average=b.get("average_pairs", True), mode=b.get("mode", ""), bridge=int(b.get("bridge", 1)))
             for b in branches])
     if operation == "preview":
         from materials_data_studio.macos_plot import InteractivePlot

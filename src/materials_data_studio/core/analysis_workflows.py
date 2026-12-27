@@ -84,10 +84,15 @@ def run_recipe(dataset: Dataset, recipe: dict[str, Any], cancel: Any = None) -> 
         if len(candidates) != 1:
             raise ValueError(f"Cannot unambiguously bind input column: {name}")
         column_map[source_key] = candidates[0]["key"]
+    occurrences: dict[str, int] = {}
     for step in recipe["steps"]:
         if cancel is not None and cancel.is_set():
             raise InterruptedError("Recipe stopped; original dataset unchanged")
         operation, parameters = step["operation"], copy.deepcopy(step.get("parameters", {}))
+        occurrences[operation] = occurrences.get(operation, 0) + 1
+        result_key = f"recipe_{operation}"
+        if occurrences[operation] > 1:
+            result_key += f"_{occurrences[operation]}"
         if operation == "settings":
             if set(parameters) - SETTINGS:
                 raise ValueError("Recipe settings contain unsupported fields")
@@ -242,9 +247,9 @@ def run_recipe(dataset: Dataset, recipe: dict[str, Any], cancel: Any = None) -> 
             stored = dataclasses.asdict(fitted)
             for key, value in list(stored.items()):
                 if isinstance(value, np.ndarray):
-                    result.processed_data[f"recipe_{operation}_{key}"] = value
+                    result.processed_data[f"{result_key}_{key}"] = value
                     del stored[key]
-            result.analysis_results[f"recipe_{operation}"] = stored
+            result.analysis_results[result_key] = stored
             display_x, display_y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
             if operation == "expression_fit":
                 config = step["parameters"]
@@ -279,7 +284,7 @@ def recipe_plot(dataset: Dataset):
     if "recipe_preview_x" in dataset.processed_data:
         context = dataset.metadata["recipe_plot"]
         x = np.asarray(dataset.processed_data["recipe_preview_x"], dtype=float)
-        return PlotSpec(context["x_label"], context["y_label"], [CurveSpec(x, np.asarray(dataset.processed_data["recipe_preview_observed"], dtype=float), "Observed"), CurveSpec(x, np.asarray(dataset.processed_data["recipe_preview_calculated"], dtype=float), context["method"], PlotStyle(color="#dc2626", line_style="--"))])
+        return PlotSpec(context["x_label"], context["y_label"], [CurveSpec(x, np.asarray(dataset.processed_data["recipe_preview_observed"], dtype=float), "Observed"), CurveSpec(x, np.asarray(dataset.processed_data["recipe_preview_calculated"], dtype=float), context["method"], PlotStyle(color="#bc4343", line_width=1.5))])
     if dataset.module_type == ModuleType.XRD:
         from materials_data_studio.modules.xrd.transforms import process_intensity
         x, y = np.asarray(dataset.raw_data["x"], dtype=float), np.asarray(dataset.raw_data["intensity"], dtype=float)

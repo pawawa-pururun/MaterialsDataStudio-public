@@ -20,6 +20,7 @@ struct FormattingInspector: View {
     @ObservedObject var model: WorkspaceModel
     let targets: [FormattingTarget]
     @State private var changes: [String: String] = [:]
+    @State private var drafts: [String: ([String: String], Set<String>)] = [:]
     @State private var axes = Set<String>()
     @State private var search = ""
 
@@ -35,10 +36,10 @@ struct FormattingInspector: View {
                     ForEach(targets) { item in
                         HStack {
                             Text(LocalizedStringKey(item.kind.capitalized))
-                            Text(item.name).lineLimit(1)
+                            Text(item.name + (drafts[item.id] == nil ? "" : " •")).lineLimit(1)
                         }.tag(item.id)
                     }
-                }.labelsHidden().disabled(!changes.isEmpty)
+                }.labelsHidden()
                 if target.kind == "axis" {
                     DisclosureGroup("Also apply to axes") {
                         ForEach(targets.filter { $0.kind == "axis" && $0.id != target.id }) { other in
@@ -78,11 +79,12 @@ struct FormattingInspector: View {
                 }
                 Divider()
             }
-            .onChange(of: target.id) { _, _ in
-                changes.removeAll()
-                axes.removeAll()
+            .onChange(of: target.id) { old, new in
+                drafts[old] = changes.isEmpty ? nil : (changes, axes)
+                let draft = drafts.removeValue(forKey: new)
+                changes = draft?.0 ?? [:]
+                axes = draft?.1 ?? []
             }
-            .onChange(of: target.id) { _, _ in changes.removeAll(); axes.removeAll() }
         }
     }
 }

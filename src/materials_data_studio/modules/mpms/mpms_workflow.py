@@ -220,7 +220,7 @@ class MpmsWorkflow:
                 fit_style = PlotStyle(
                     color="#DC2626",
                     line_style="--",
-                    line_width=2.0,
+                    line_width=1.5,
                     legend_text=f"{dataset.display_name} fit",
                 )
                 curves.append(

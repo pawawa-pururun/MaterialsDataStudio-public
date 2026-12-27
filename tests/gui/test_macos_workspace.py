@@ -5,6 +5,7 @@ import json
 import os
 import time
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
@@ -345,6 +346,12 @@ def test_native_peak_fitting_preserves_shared_result_and_figure(tmp_path, monkey
     np.testing.assert_array_equal(fit.calculated, expected.calculated)
     np.testing.assert_array_equal(fit.residual, expected.residual)
 
+    assert snapshot["revisions"] and "Rwp" in snapshot["revisions"][-1]
+    workspace.dispatch({"command": "peak_fit_settings", "numeric": {"le_bail_cycles": 3}})
+    restored = workspace.dispatch({"command": "peak_fit_restore", "index": len(snapshot["revisions"]) - 1})
+    assert restored["fit"]["hasResult"]
+    np.testing.assert_array_equal(adapter.window._result.calculated, expected.calculated)
+
     actual_file, expected_file = tmp_path / "native-fit.png", tmp_path / "shared-fit.png"
     workspace.dispatch({"command": "peak_fit_figure", "path": str(actual_file)})
     export_fit_figure(expected_file, expected)
@@ -509,6 +516,42 @@ def test_native_workbench_previews_and_applies_the_same_recipe(tmp_path, monkeyp
 
     wait_until(finished, timeout=20_000)
     assert any(base64.b64decode(reply["preview"]).startswith(b"\x89PNG") for reply in displayed if "preview" in reply)
+    from materials_data_studio.tools.graph_templates import TEMPLATE_NAMES
+
+    template = "★ " + TEMPLATE_NAMES["xy"]
+    linked = workspace.dispatch({"command": "workbench_link", "template": template})["workbench"]
+    assert {slot["id"] for slot in linked["slots"]} == {"x", "y", "sigma"}
+    bindings = {"x": "0/raw/x", "y": "0/raw/intensity"}
+    path = str(tmp_path / "linked.mdsr")
+    workspace.dispatch({"command": "workbench_save", "path": path, "recipe": json.dumps(recipe), "bindings": bindings})
+    workspace.dispatch({"command": "workbench_link", "template": ""})
+    restored = workspace.dispatch({"command": "workbench_load", "path": path})["workbench"]
+    assert restored["linked"] == template
+    assert restored["linkedBindings"] == {**bindings, "sigma": ""}
+    workspace.dispatch({"command": "workbench_preview", "recipe": restored["recipe"]})
+    wait_until(finished, timeout=20_000)
+    assert workspace.workbench is not None
+    doc, graph = workspace.workbench.linked_document(
+        {"recipe": restored["recipe"], "bindings": restored["linkedBindings"]}, workspace.stop)
+    assert doc.graph(graph).traces
+    scatter = "★ " + TEMPLATE_NAMES["scatter"]
+    workspace.dispatch({"command": "workbench_link", "template": scatter})
+    expanded = workspace.dispatch({"command": "workbench_series", "add": True})["workbench"]
+    assert {s["id"] for s in expanded["slots"]} == {"x", "scan_1", "scan_2", "sigma_x", "sigma_y_1", "sigma_y_2"}
+    scatter_bindings = {"x": "0/raw/x", "scan_1": "0/raw/intensity", "scan_2": "0/raw/x",
+                        "sigma_x": "0/raw/x", "sigma_y_1": "0/raw/x", "sigma_y_2": "0/raw/intensity"}
+    workspace.dispatch({"command": "workbench_save", "path": path, "recipe": restored["recipe"],
+                        "bindings": scatter_bindings})
+    scatter_state = workspace.dispatch({"command": "workbench_load", "path": path})["workbench"]
+    assert scatter_state["linkedBindings"] == scatter_bindings
+    assert scatter_state["slots"] == expanded["slots"]
+    workspace.dispatch({"command": "workbench_link", "template": "★ " + TEMPLATE_NAMES["xrd_rietveld"]})
+    for _ in range(16):
+        workspace.workbench.act("series", {"add": True})
+    assert workspace.workbench.slots()[-1].key == "phase_17_angle"
+    reduced = workspace.dispatch({"command": "workbench_series", "add": False})["workbench"]
+    assert reduced["phaseRows"] and reduced["slots"][-1]["id"] == "phase_16_angle"
+    workspace.dispatch({"command": "workbench_link", "template": ""})
     expected = run_recipe(dataset, recipe)
     assert dataset.metadata["scale"] != expected.metadata["scale"]
     workspace.dispatch({"command": "workbench_apply", "recipe": json.dumps(recipe)})
@@ -668,7 +711,9 @@ def test_native_custom_figure_template(tmp_path, monkeypatch):
                                        rows={"root:old": "2:3"}, units={"root:old": "K"}))
     assert recorded["previewUnchanged"]
     field = recorded["graphTemplates"][0]["preset"]["fields"]["root:old"]
-    assert field == {"file": 0, "heading": "y", "unit": "K", "rows": "2:3", "legend": ""}
+    expected_key = sha256(path.name.casefold().encode("utf-8")).hexdigest()
+    assert inputs[1]["fileKey"] == expected_key
+    assert field == {"file": 0, "fileKey": expected_key, "heading": "y", "unit": "K", "rows": "2:3", "legend": ""}
     applied = workspace.dispatch(dict(request, command="graph_template_apply", bindings={"root:old": inputs[1]["id"]},
                                       rows={"root:old": "2:3"}, units={"root:old": "K"}))
     trace = doc.graph(applied["selected"]).traces[0]
@@ -1089,7 +1134,7 @@ def test_mac_saved_inputs_survive_new_workspace_without_measurement_paths(tmp_pa
     monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
     workspace = Workspace()
     workspace.dispatch({"command": "graph"})
-    source = tmp_path / "first-measurement.csv"
+    source = tmp_path / "First-Measurement.csv"
     source.write_text("angle,signal\n10,1234567\n20,12\n30,10\n", encoding="utf8")
     columns = workspace.dispatch({"command": "template_files", "paths": [str(source)]})["fileColumns"]
     request = dict(command="graph_template_save_inputs", kind="xrd_stack", name="Stack",
@@ -1108,8 +1153,11 @@ def test_mac_saved_inputs_survive_new_workspace_without_measurement_paths(tmp_pa
     assert preset["referenceCount"] == 2
     assert preset["normalize"] and preset["palette"] == "high_contrast_slide"
     assert preset["fields"]["angle"]["unit"] == "degree"
-    assert preset["fields"]["scan_1"] == dict(file=0, heading="signal", unit="", rows="2:3", legend="Series A")
-    assert not any(value in json.dumps(template) for value in (source.name, "1234567", "987.65", "1.23456", "ignored.cif"))
+    expected_key = sha256(source.name.casefold().encode("utf-8")).hexdigest()
+    assert preset["fields"]["angle"]["fileKey"] == expected_key
+    assert preset["fields"]["scan_1"] == dict(file=0, fileKey=expected_key, heading="signal", unit="",
+                                             rows="2:3", legend="Series A")
+    assert not any(value in json.dumps(template) for value in (source.name, source.name.casefold(), "1234567", "987.65", "1.23456", "ignored.cif"))
     assert not reopened.dispatch({"command": "graph_template_delete", "name": "Stack"})["graphTemplates"]
 
 
@@ -1173,3 +1221,41 @@ def test_mac_save_inactive_document_and_fit_axes(tmp_path, monkeypatch):
     result = workspace.dispatch({**save, "kind": "graph", "path": path})
     assert result["graphPath"] == path and not result["hasUnsaved"]
     assert result["kind"] == "analysis" and result["path"] == session
+
+
+
+def test_workbench_atomic_apply_discards_successes_on_later_error(tmp_path, monkeypatch):
+    from copy import deepcopy
+
+    from materials_data_studio import macos_workbench
+
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    monkeypatch.setenv("MDS_RECOVERY_DIRECTORY", str(tmp_path / "recovery"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "analysis"})
+    workspace.dispatch({"command": "import", "path": str(DEMO / "xrd_observed.xy")})
+    first = workspace.analysis.state.datasets[0]
+    second = deepcopy(first)
+    second.dataset_id = "second"
+    workspace.analysis.state.datasets.append(second)
+    workspace.dispatch({"command": "workbench_open"})
+    ids = [first.dataset_id, second.dataset_id]
+    workspace.dispatch({"command": "workbench_scope", "ids": ids})
+    calls = []
+    original = macos_workbench.run_recipe
+
+    def fail_second(dataset, recipe, stop):
+        calls.append(dataset.dataset_id)
+        if dataset.dataset_id == "second":
+            raise ValueError("Missing test column")
+        return original(dataset, recipe, stop)
+
+    monkeypatch.setattr(macos_workbench, "run_recipe", fail_second)
+    recipe = {"format": "mds-analysis-recipe", "version": 1, "module": "xrd", "name": "Scale",
+              "steps": [{"operation": "settings", "parameters": {"scale": 2.0}}]}
+    previous = first.metadata["scale"]
+    workspace.dispatch({"command": "workbench_apply", "recipe": json.dumps(recipe), "allOrNothing": True})
+    wait_until(lambda: not workspace.dispatch({"command": "workbench_poll"})["workbench"]["busy"], timeout=20_000)
+    assert calls == ids
+    assert first.metadata["scale"] == previous
+    assert any("Missing test column" in line for line in workspace.workbench.messages)

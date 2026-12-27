@@ -57,6 +57,7 @@ AXIS_LABELS = {
     AxisType.D_SPACING: "d (Å)",
     AxisType.INV_D: "1/d (Å⁻¹)",
     AxisType.TOF: "TOF",
+    AxisType.Q: "Q (Å⁻¹)",
 }
 
 
@@ -413,6 +414,8 @@ class XrdWorkflow:
                 spacing = x
             elif axis == AxisType.INV_D and x > 0:
                 spacing = 1 / x
+            elif axis == AxisType.Q and x > 0:
+                spacing = math.tau / x
             elif axis == AxisType.TOF:
                 with suppress(InvalidAxisConversionError):
                     spacing = float(tof_to_d(x, TofCalibration(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -31,8 +32,9 @@ def wave_symbols(document: EditableGraphDocument) -> dict[str, PxpWave]:
     result = {f"w{i + 1}": wave for i, wave in enumerate(waves)}
     reserved = {*_FUNCTIONS, *_CONSTANTS, *result}
     names = [re.sub(r"\W", "_", w.name) for w in waves]
+    counts = Counter(names)
     for wave, name in zip(waves, names, strict=True):
-        if name.isidentifier() and name not in reserved and names.count(name) == 1:
+        if name.isidentifier() and name not in reserved and counts[name] == 1:
             result[name] = wave
     return result
 
@@ -60,11 +62,17 @@ def calculate_wave(document: EditableGraphDocument, name: str, expression: str, 
             raise ValueError("Interpolation requires 1D waves with matching coordinate units")
         target = template.coordinate(0)
         for key, wave in used.items():
-            coords = wave.coordinate(0)
-            if len(coords) < 2 or not (np.all(np.diff(coords) > 0) or np.all(np.diff(coords) < 0)):
+            coords = target if wave is template else wave.coordinate(0)
+            step = np.diff(coords)
+            if len(coords) < 2 or not (np.all(step > 0) or np.all(step < 0)):
                 raise ValueError("Interpolation requires distinct monotonic coordinates")
-            order = np.argsort(coords)
-            values[key] = np.interp(target, coords[order], np.asarray(wave.data[order], dtype=float), left=np.nan, right=np.nan)
+            source = np.asarray(wave.data, dtype=float)
+            if coords is target or np.array_equal(coords, target):
+                values[key] = source
+            else:
+                if step[0] < 0:
+                    coords, source = coords[::-1], source[::-1]
+                values[key] = np.interp(target, coords, source, left=np.nan, right=np.nan)
     # Existing evaluator rejects attributes, subscripts, imports, builtins and calls
     # to user-defined functions. Only the explicitly listed math functions run.
     namespace = {**_FUNCTIONS, **_CONSTANTS, **values}

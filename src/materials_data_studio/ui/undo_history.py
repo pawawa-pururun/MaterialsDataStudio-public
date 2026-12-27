@@ -57,11 +57,13 @@ class WorkspaceUndoController(QObject):
         set_modified: Callable[[bool], None],
         parent: QObject | None = None,
         *,
+        prepare: Callable[[], tuple[str, Callable[[], WorkspaceSnapshot]]] | None = None,
         change_token: Callable[[], int] | None = None,
         memory_limit_bytes: int = 256 * 1024**2,
     ) -> None:
         super().__init__(parent)
         self.stack = stack
+        self._prepare = prepare
         self._capture = capture
         self._fingerprint = fingerprint
         self._apply = apply
@@ -90,10 +92,11 @@ class WorkspaceUndoController(QObject):
         if not force and self._change_token is not None and token == self._last_token:
             return
         self._last_token = token
-        if self._fingerprint() == self._last.digest:
+        digest, capture = self._prepare() if self._prepare else (self._fingerprint(), self._capture)
+        if digest == self._last.digest:
             self._set_modified(not self.stack.isClean())
             return
-        current = self._capture()
+        current = capture()
         text = self._describe_change(self._last, current)
         command = _WorkspaceCommand(self, self._last, current, text)
         self._last = current

@@ -102,16 +102,26 @@ class PhaseAnalysis(SearchWorkflow):
         self._step1_ready = False
         self.row = -1
         self.refresh_library()
+        self.search_cache = dict(xrd.search_settings.get("other_searches", {}))
         self.restore(xrd.search_settings)
         index = self.dataset_combo.findData(selected)
         if index >= 0 and index != self.dataset_combo.currentIndex():
             self.choose_dataset(index)
 
     def choose_dataset(self, index: int):
+        previous = self.dataset_combo.currentData()
+        if previous == self.dataset_combo.itemData(index):
+            return
+        if previous:
+            self.search_cache[previous] = self.serialize_state()
         self.dataset_combo.setCurrentIndex(index)
         self._step1_ready = False
         self._preview_cache = None
-        self.restore({})
+        saved = self.search_cache.pop(self.dataset_combo.currentData(), {})
+        if saved and saved.get("source_hash") != self.dataset().source_hash:
+            saved = {}
+            self.status.setText("Measurement changed. Repeat the phase search.")
+        self.restore(saved)
 
     def _translate(self, text):
         return text
@@ -182,7 +192,7 @@ class PhaseAnalysis(SearchWorkflow):
 
 class PhaseWorkspace:
     def save(self) -> None:
-        self.window.xrd.search_settings = self.window.serialize_state()
+        self.window.xrd.search_settings = {**self.window.serialize_state(), "other_searches": dict(self.window.search_cache)}
 
     def __init__(self, widget: Diffraction, dataset_id: str | None) -> None:
         self.window = PhaseAnalysis(widget, dataset_id)

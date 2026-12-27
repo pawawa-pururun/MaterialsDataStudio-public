@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct PhaseSearchEditor: View {
     @ObservedObject var model: WorkspaceModel
     @Environment(\.dismiss) private var dismiss
+    @State private var sortOrder: [KeyPathComparator<PhaseCandidate>] = []
     @State private var tab = "observed"
     @State private var draft: [String: String] = [:]
     @State private var registering = false
@@ -281,7 +282,7 @@ struct PhaseSearchEditor: View {
             }
             Divider()
             if !phase.candidates.isEmpty {
-                Table(phase.candidates) {
+                Table(phase.candidates.sorted(using: sortOrder), sortOrder: $sortOrder) {
                     TableColumn("Use") { candidate in
                         Toggle("Include \(candidate.name)", isOn: Binding(get: { candidate.included }, set: {
                             model.run("phase_candidate", ["row": candidate.row, "included": $0])
@@ -293,10 +294,10 @@ struct PhaseSearchEditor: View {
                     TableColumn("Formula", value: \.name)
                     TableColumn("Database", value: \.source)
                     TableColumn("Space Group", value: \.spaceGroup)
-                    TableColumn("Match Score") { row in
+                    TableColumn("Match Score", value: \.score) { row in
                         Text(row.score, format: .number.precision(.fractionLength(2))).monospacedDigit()
                     }
-                    TableColumn("Matched") { row in Text(row.matches, format: .number) }
+                    TableColumn("Matched", value: \.matches) { row in Text(row.matches, format: .number) }
                 }
                 .frame(height: 120)
                 .disabled(phase.busy || model.busy)

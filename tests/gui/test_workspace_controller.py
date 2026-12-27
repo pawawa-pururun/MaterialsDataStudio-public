@@ -93,6 +93,8 @@ def test_welcome_stays_on_failed_import_and_closes_after_new_workspace(manager, 
     assert welcome.recent.accessibleName() == "最近使ったファイル"
     set_language("en")
     assert welcome.recent.accessibleName() == "Recent Files"
+    from PySide6.QtWidgets import QLabel
+    assert [column.text() for column in welcome.recent_header.findChildren(QLabel)] == ["Name", "Path", "Last opened"]
     monkeypatch.setattr(QMessageBox, "warning", lambda *_: None)
     monkeypatch.setattr("materials_data_studio.ui.main_window.show_error", lambda *_: None)
     manager.deliver(StartupRequest((tmp_path / "Missing.mdsg",)))

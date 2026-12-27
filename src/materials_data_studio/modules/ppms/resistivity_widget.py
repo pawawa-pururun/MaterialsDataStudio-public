@@ -45,6 +45,7 @@ from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
+    interactive_surface,
     render_plot,
 )
 from materials_data_studio.plotting.styles import default_plot_style
@@ -121,8 +122,8 @@ class ResistivityWidget(QWidget, TransportWorkflow):
         self.plot_tabs.setDocumentMode(True)
         self.plot_tabs.tabBar().setProperty("navigation", "plot")
         self.plot_tabs.tabBar().setExpanding(False)
-        self.plot_tabs.addTab(self.rho_t_plot, "ρ–T")
-        self.plot_tabs.addTab(self.rho_h_plot, "ρ–H")
+        self.plot_tabs.addTab(interactive_surface(self.rho_t_plot), "ρ–T")
+        self.plot_tabs.addTab(interactive_surface(self.rho_h_plot), "ρ–H")
         self.plot_tabs.currentChanged.connect(self._plot_tab_changed)
         self.residual_widget = create_plot_widget()
         self._build_controls()
@@ -225,7 +226,7 @@ class ResistivityWidget(QWidget, TransportWorkflow):
             self.vrh_dimension.addItem(f"Mott VRH, d = {dimension}", dimension)
         self.vrh_dimension.currentIndexChanged.connect(self.refresh_plot)
         self.run_fit = QPushButton("Run Selected Linearized Fit")
-        button_role(self.run_fit, "primary")
+        button_role(self.run_fit, "primary", action="run")
         self.run_fit.clicked.connect(self._run_fit)
         self.reset_fit = QPushButton("Clear fit result")
         self.reset_fit.clicked.connect(self._reset_fit)

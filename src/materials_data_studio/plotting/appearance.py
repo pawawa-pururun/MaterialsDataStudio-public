@@ -56,6 +56,8 @@ class PlotAppearance:
     y_minor_tick_interval: float
     light: PlotThemeColors
     dark: PlotThemeColors
+    axis_label_font: str = "Arial"
+    tick_label_font: str = "Arial"
 
 
 DEFAULT_PLOT_APPEARANCE = PlotAppearance(
@@ -65,7 +67,7 @@ DEFAULT_PLOT_APPEARANCE = PlotAppearance(
     legend_font_size=9,
     frame_width=1.0,
     tick_width=1.0,
-    tick_length=5.0,
+    tick_length=6.0,
     minor_tick_length=3.0,
     grid_width=0.75,
     grid_opacity=0.25,
@@ -73,13 +75,13 @@ DEFAULT_PLOT_APPEARANCE = PlotAppearance(
     show_axis_labels=True,
     show_tick_labels=True,
     show_legend=True,
-    show_grid=True,
+    show_grid=False,
     show_left_axis=True,
     show_bottom_axis=True,
     show_top_axis=True,
     show_right_axis=True,
     show_major_ticks=True,
-    show_minor_ticks=False,
+    show_minor_ticks=True,
     x_major_tick_interval=0.0,
     x_minor_tick_interval=0.0,
     y_major_tick_interval=0.0,
@@ -89,12 +91,12 @@ DEFAULT_PLOT_APPEARANCE = PlotAppearance(
         title="#172033",
         tick_label="#172033",
         legend_text="#172033",
-        frame="#172033",
-        tick="#172033",
+        frame="#263442",
+        tick="#263442",
         grid="#CBD5E1",
         background="#FFFFFF",
-        legend_background="#FFFFFF",
-        legend_border="#CBD5E1",
+        legend_background="#FFFFFF00",
+        legend_border="#CBD5E100",
     ),
     dark=PlotThemeColors(
         axis_label="#E5E7EB",
@@ -105,8 +107,8 @@ DEFAULT_PLOT_APPEARANCE = PlotAppearance(
         tick="#A8B3C7",
         grid="#475569",
         background="#111827",
-        legend_background="#172033",
-        legend_border="#475569",
+        legend_background="#17203300",
+        legend_border="#47556900",
     ),
 )
 
@@ -161,6 +163,8 @@ def load_plot_appearance(settings: Any | None = None) -> PlotAppearance:
         settings = create_settings()
     defaults = DEFAULT_PLOT_APPEARANCE
     return PlotAppearance(
+        axis_label_font=str(settings.value("appearance/plot/axis_label_font") or defaults.axis_label_font),
+        tick_label_font=str(settings.value("appearance/plot/tick_label_font") or defaults.tick_label_font),
         axis_label_font_size=int(
             _bounded_number(
                 settings.value("appearance/plot/axis_label_font_size"),
@@ -277,6 +281,8 @@ def save_plot_appearance(appearance: PlotAppearance, settings: Any | None = None
     if settings is None:
         settings = create_settings()
     prefix = "appearance/plot"
+    settings.setValue(f"{prefix}/axis_label_font", appearance.axis_label_font)
+    settings.setValue(f"{prefix}/tick_label_font", appearance.tick_label_font)
     settings.setValue(f"{prefix}/axis_label_font_size", appearance.axis_label_font_size)
     settings.setValue(f"{prefix}/title_font_size", appearance.title_font_size)
     settings.setValue(f"{prefix}/tick_label_font_size", appearance.tick_label_font_size)

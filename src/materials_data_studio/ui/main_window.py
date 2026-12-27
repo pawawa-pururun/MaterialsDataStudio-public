@@ -140,6 +140,7 @@ class MainWindow(QMainWindow):
             self._restore_undo_snapshot,
             self._set_modified_from_history,
             self,
+            prepare=self._prepare_undo_snapshot,
             change_token=lambda: self.state.change_token,
         )
         self._watch_workspace_controls(self.module_tabs)
@@ -150,6 +151,7 @@ class MainWindow(QMainWindow):
         self._recovery_path = create_recovery_path()
         self._recovery_worker: Worker | None = None
         self._recovery_discard_when_finished = False
+        self._recovery_key = None
         self._recovery_digest: str | None = None
         self._closing_cleanly = False
         self._recovery_timer = QTimer(self)
@@ -558,7 +560,8 @@ class MainWindow(QMainWindow):
                             splitter.panel_actions[1].setChecked(True)
                         reveal_settings(target)
                         footer.show_analysis(i)
-                    action = self.analyze_menu.addAction(card.title(), show_settings)
+                    from materials_data_studio.ui.panels import section_title
+                    action = self.analyze_menu.addAction(section_title(card), show_settings)
                     action.setEnabled(original.isEnabled() and card.isEnabled())
         if self.analyze_menu.actions():
             self.analyze_menu.addSeparator()
@@ -608,11 +611,14 @@ class MainWindow(QMainWindow):
         }
 
     def _capture_undo_snapshot(self) -> WorkspaceSnapshot:
+        return self._prepare_undo_snapshot()[1]()
+
+    def _prepare_undo_snapshot(self):
         module_states = {
             module.module_id: module.serialize_state() for module in self.registry.modules()
         }
         digest = self._undo_fingerprinter.digest(self.state, module_states)
-        return WorkspaceSnapshot.capture(self.state, module_states, digest=digest)
+        return digest, lambda: WorkspaceSnapshot.capture(self.state, module_states, digest=digest)
 
     def _fingerprint_undo_snapshot(self) -> str:
         module_states = {
@@ -639,7 +645,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{direction} completed", 3000)
 
     def _set_modified_from_history(self, modified: bool) -> None:
-        self.state.modified = modified
+        self.state.sync_history_status(modified)
 
     def new_session(self) -> None:
         """Clear state after a standard unsaved-change confirmation."""
@@ -827,23 +833,35 @@ class MainWindow(QMainWindow):
             or self._recovery_worker is not None
         ):
             return
+        # Dialog settings can change independently of the main edit token.
+        # Compare compact revisions before cloning any workspace data.
         self._collect_ui_state()
-        snapshot = self._capture_undo_snapshot()
-        if snapshot.digest == self._recovery_digest and self._recovery_path.is_file():
+        modules = self.state.module_states
+        digest = self._undo_fingerprinter.digest(self.state, modules)
+        key = (self.state.change_token, self.undo_stack.index(), self.state.generation,
+               self.state.window_state["geometry"], digest)
+        if key == self._recovery_key and self._recovery_path.is_file():
             return
+        snapshot = WorkspaceSnapshot.capture(self.state, modules, digest=digest)
         recovery_state = ProjectState(
             datasets=list(snapshot.datasets),
             active_module=snapshot.active_module,
-            module_states=copy.deepcopy(snapshot.module_states),
-            axis_settings=copy.deepcopy(snapshot.axis_settings),
+            module_states=snapshot.module_states,
+            axis_settings=snapshot.axis_settings,
             window_state=copy.deepcopy(self.state.window_state),
             pxp_documents=dict(snapshot.pxp_documents),
-            pxp_view_states=copy.deepcopy(snapshot.pxp_view_states),
+            pxp_view_states=snapshot.pxp_view_states,
             path=self.state.path,
             modified=True,
         )
         worker = Worker(save_recovery_snapshot, recovery_state, self._recovery_path)
-        worker.signals.result.connect(lambda _result, digest=snapshot.digest: setattr(self, "_recovery_digest", digest))
+
+        def saved(_result):
+            if not self._recovery_discard_when_finished:
+                self._recovery_digest = snapshot.digest
+                self._recovery_key = key
+
+        worker.signals.result.connect(saved)
         worker.signals.error.connect(self._recovery_error)
         worker.signals.finished.connect(lambda active=worker: self._recovery_finished(active))
         self._recovery_worker = worker
@@ -863,7 +881,7 @@ class MainWindow(QMainWindow):
     def _discard_recovery_copy(self) -> None:
         """Remove both an existing snapshot and one currently being written."""
         discard_recovery(self._recovery_path)
-        self._recovery_digest = None
+        self._recovery_key = self._recovery_digest = None
         if self.state.recovery_source is not None:
             discard_recovery(self.state.recovery_source)
             self.state.recovery_source = None
@@ -1090,6 +1108,7 @@ class MainWindow(QMainWindow):
         if plot is None:
             tabs = getattr(widget, "tabs", None)
             plot = tabs.currentWidget() if tabs is not None else None
+        plot = getattr(plot, "interactivePlot", plot)
         if plot is not None:
             module = self.active_module()
             module_name = str(getattr(module, "module_id", "Graph")).upper()

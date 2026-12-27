@@ -44,6 +44,7 @@ private struct AnalysisForm: Equatable {
     var seed = "0"
     var table = true
     var removeDC = false
+    var axisWave = ""
     var destination = "W_ttest"
 
     mutating func choose(_ id: String) {
@@ -63,7 +64,8 @@ private struct AnalysisForm: Equatable {
         if category != "fit" {
             return ["operation": operation, "method": method, "inputs": inputs, "destination": destination,
                     "alpha": alpha, "tail": tail, "dfMethod": dfMethod, "mean": mean, "endpoint": endpoint,
-                    "count": count, "seed": operation == "resample" ? seed : "0", "table": table, "removeDC": removeDC]
+                    "count": count, "seed": operation == "resample" ? seed : "0", "table": table, "removeDC": removeDC,
+                    "axisWave": axisWave, "pointAxis": axisWave == "@native"]
         }
         var values: [String: Any] = ["operation": "fit", "model": function, "trace": trace,
                                      "weighted": weighted, "report": report, "mask": mask]
@@ -82,6 +84,14 @@ struct GraphAnalysisEditor: View {
     var initialTrace: String = ""
     @Environment(\.dismiss) private var dismiss
     @State private var form = AnalysisForm()
+    @State private var roiBounds = ""
+    @State private var roiMode = "profile_x"
+    @State private var roiWave = ""
+    @State private var roiName = "ROI"
+    @State private var sharing = false
+    @State private var script = ""
+    @State private var scripts: [String] = []
+    @State private var diagnostics: [String] = []
     @State private var catalogue: GraphAnalysisOptions?
     @State private var preview: GraphAnalysisPreview?
     @State private var problem: String?
@@ -112,6 +122,7 @@ struct GraphAnalysisEditor: View {
             HSplitView {
                 Form {
                     if fitting { fitFields } else { waveFields }
+                    documentTools
                 }
                 .formStyle(.grouped)
                 .frame(minWidth: 395, idealWidth: 433)
@@ -138,7 +149,11 @@ struct GraphAnalysisEditor: View {
             if form.trace.isEmpty { form.category = "statistics" }
             form.inputs = [model.workspace.traces?.first { $0.id == form.trace }?.wave ?? waves.first?.id ?? ""]
             model.run("graph_analysis_info") { ok in
-                if ok { catalogue = model.workspace.graphAnalysisOptions }
+                if ok {
+                    catalogue = model.workspace.graphAnalysisOptions
+                    scripts = model.workspace.scripts ?? []
+                    diagnostics = model.workspace.compatibilityNotes ?? []
+                }
                 else { showFailure() }
             }
         }
@@ -147,6 +162,69 @@ struct GraphAnalysisEditor: View {
         }
         .onChange(of: form.function) { _, _ in form.initial = [:]; form.held = [] }
         .onChange(of: form) { _, _ in preview = nil; problem = nil }
+    }
+
+    private var documentTools: some View {
+        Group {
+            DisclosureGroup("Image region") {
+                Picker("Image wave", selection: $roiWave) {
+                    Text("Select…").tag("")
+                    ForEach(waves) { Text($0.name).tag($0.id) }
+                }
+                TextField("X min, X max, Y min, Y max", text: $roiBounds)
+                Picker("Operation", selection: $roiMode) {
+                    ForEach(["profile_x", "profile_y", "sum", "mean", "integral"], id: \.self) { Text($0).tag($0) }
+                }
+                TextField("Destination", text: $roiName)
+                Button("Extract Region") {
+                    model.run("graph_roi", ["wave": roiWave, "bounds": roiBounds,
+                                             "operation": roiMode, "name": roiName]) { ok in
+                        if ok { dismiss() } else { showFailure() }
+                    }
+                }.disabled(roiWave.isEmpty || roiBounds.isEmpty)
+            }
+            DisclosureGroup("Processing history") {
+                Menu("Choose Step") {
+                    ForEach(scripts.indices, id: \.self) { i in
+                        Button(String(scripts[i].prefix(60))) { script = scripts[i] }
+                    }
+                }.disabled(scripts.isEmpty)
+                TextEditor(text: $script).font(.body.monospaced()).frame(height: 75)
+                Button("Run Reviewed Command") {
+                    model.run("graph_command", ["source": script]) { ok in
+                        if ok { dismiss() } else { showFailure() }
+                    }
+                }.disabled(script.isEmpty)
+            }
+            DisclosureGroup("Igor compatibility") {
+                Text(diagnostics.isEmpty ? "No reported issues" : diagnostics.joined(separator: "\n"))
+                    .font(.caption).textSelection(.enabled)
+            }
+            Button("Review Sharing Copy…") {
+                model.run("graph_share") { ok in
+                    if ok { sharing = true } else { showFailure() }
+                }
+            }
+            .sheet(isPresented: $sharing) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Included graphs and waves").font(.headline)
+                    Text("Labels, annotations and plotted data are retained. Check for sensitive information.")
+                    List(model.workspace.sharingNames ?? [], id: \.self) { Text($0) }
+                    HStack {
+                        Button("Cancel") { sharing = false }
+                        Spacer()
+                        Button("Save Copy…") {
+                            if let path = model.destination(suffix: "mdsg") {
+                                sharing = false
+                                model.run("graph_share", ["path": path, "reviewed": model.workspace.sharingNames ?? []]) { ok in
+                                    if !ok { showFailure() }
+                                }
+                            }
+                        }
+                    }
+                }.padding().frame(width: 470, height: 390)
+            }
+        }
     }
 
     private func showFailure() {
@@ -250,6 +328,13 @@ struct GraphAnalysisEditor: View {
         }
         Section("Input waves") {
             Text(hint).font(.callout).foregroundStyle(.secondary)
+            if ["differentiate", "integrate", "fft"].contains(form.operation) {
+                Picker("X coordinates", selection: $form.axisWave) {
+                    Text("From plotted series").tag("")
+                    Text("Wave scaling").tag("@native")
+                    ForEach(waves) { Text($0.id).tag($0.id) }
+                }
+            }
             ForEach(form.inputs.indices, id: \.self) { i in
                 HStack {
                     Picker("\(i + 1)", selection: Binding(

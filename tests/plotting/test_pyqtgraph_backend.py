@@ -250,6 +250,8 @@ def test_plot_theme_shows_top_right_ticks_and_applies_preferences(qtbot) -> None
 
     custom = replace(
         DEFAULT_PLOT_APPEARANCE,
+        axis_label_font="Verdana",
+        tick_label_font="Tahoma",
         axis_label_font_size=14,
         tick_label_font_size=12,
         legend_font_size=11,
@@ -282,6 +284,9 @@ def test_plot_theme_shows_top_right_ticks_and_applies_preferences(qtbot) -> None
     assert plot_item.getAxis("bottom").tickPen().widthF() == pytest.approx(1.75)
     assert plot_item.getAxis("bottom").style["tickLength"] == -8
     assert plot_item.getAxis("bottom").style["tickFont"].pointSize() == 12
+    assert plot_item.getAxis("bottom").style["tickFont"].family() == "Tahoma"
+    assert plot_item.getAxis("bottom").label.font().family() == "Verdana"
+    assert not plot_item.getAxis("bottom").label.font().bold()
     apply_plot_theme(widget, "dark")
     assert (
         plot_item.getViewBox().background.brush().color().name().upper()

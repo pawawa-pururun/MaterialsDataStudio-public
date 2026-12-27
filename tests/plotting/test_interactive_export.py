@@ -72,3 +72,19 @@ def test_large_interactive_export_preserves_float_values_and_padding(tmp_path: P
     np.testing.assert_array_equal([float(row[2]) for row in rows[1:4]], shorter)
     assert np.signbit(float(rows[3][2]))
     assert rows[-1][2:] == ["", ""]
+
+
+def test_export_itx_independent_pairs(tmp_path: Path, qtbot) -> None:
+    from materials_data_studio.tools.igor_itx import read_itx
+
+    spec = _spec()
+    dialog = InteractiveExportDialog(spec)
+    qtbot.addWidget(dialog)
+    dialog.data_format.setCurrentIndex(dialog.data_format.findData("itx"))
+    assert dialog.selected_format() == "itx"
+    target = tmp_path / "display.itx"
+    export_plot_curves(target, spec, [1, 0])
+    waves = read_itx(target)
+    assert [w.name for w in waves] == ["Sample_B_x", "Sample_B_y", "Sample_A_x", "Sample_A_y"]
+    for wave, data in zip(waves, ([5.], [6.], [1., 2.], [3., 4.]), strict=True):
+        np.testing.assert_array_equal(wave.data, data)

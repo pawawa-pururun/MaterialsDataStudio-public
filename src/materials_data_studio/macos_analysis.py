@@ -185,7 +185,7 @@ class Diffraction(Analysis, XrdWorkflow, XrdModuleState):
         self.arpls_smoothness = Scalar(1e5, 1, 1e15, 1)
         self.arpls_ratio = Scalar(0.01, 1e-6, 0.5, 6)
         self.arpls_iterations = Integer(50, 1, 1000)
-        self.display_axis = Choice([('2θ (deg)', 'two_theta'), ('d (Å)', 'd_spacing'), ('1/d (Å⁻¹)', 'inverse_d'), ('TOF', 'tof')])
+        self.display_axis = Choice([('2θ (deg)', 'two_theta'), ('d (Å)', 'd_spacing'), ('1/d (Å⁻¹)', 'inverse_d'), ('TOF', 'tof'), ('Q (Å⁻¹)', 'q')])
         self.figure_dpi = Integer(300, 50, 2400)
         self.figure_height = Scalar(10.0, 1.0, 100.0, 2)
         self.figure_width = Scalar(14.0, 1.0, 100.0, 2)

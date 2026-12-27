@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from materials_data_studio.core.settings import create_settings
-from materials_data_studio.ui.action_layout import ActionBar, DiagnosticLabel
+from materials_data_studio.ui.action_layout import ActionBar, DiagnosticLabel, button_role
 from materials_data_studio.ui.localization import JA, set_language, translate_tree
 from materials_data_studio.ui.panels import CardCollapse, install_settings_panel
 from materials_data_studio.ui.settings_actions import ExecutionFooter
@@ -44,6 +44,23 @@ def test_fold_preserves_conditionally_hidden_rows_and_keyboard_state(qtbot: Any)
     card.show()
     qtbot.wait(10)
     assert kept.isVisible() and conditional.isHidden()
+    caption = control.toggle.mapTo(card, QPoint(54, control.toggle.height() // 2))
+    assert card.childAt(caption) is control.toggle
+    from PySide6.QtTest import QTest
+    handle = card.windowHandle()
+    assert handle is not None
+    QTest.mouseClick(handle, Qt.MouseButton.LeftButton, pos=caption)
+    assert control.closed and not kept.isVisible()
+    qtbot.mouseClick(control.toggle, Qt.MouseButton.LeftButton)
+    assert not control.closed and kept.isVisible()
+    translate_tree(card, "ja")
+    QTest.mouseClick(handle, Qt.MouseButton.RightButton, pos=caption)
+    assert not control.closed
+    QTest.mouseClick(handle, Qt.MouseButton.LeftButton, pos=caption)
+    assert control.closed
+    QTest.mouseClick(handle, Qt.MouseButton.LeftButton, pos=caption)
+    assert kept.isVisible() and conditional.isHidden()
+    translate_tree(card, "en")
     control.toggle.setFocus()
     qtbot.keyClick(control.toggle, Qt.Key.Key_Space)
     assert not kept.isVisible() and control.closed
@@ -160,6 +177,7 @@ def test_sticky_execution_uses_focused_section_and_respects_disabled_parent(qtbo
         card = QGroupBox(title)
         row = QVBoxLayout(card)
         button = QPushButton("Run Fit")
+        button_role(button, "primary", action="run")
         button.clicked.connect(lambda _checked=False, name=title: calls.append(name))
         row.addWidget(button)
         result = QPlainTextEdit()
@@ -428,7 +446,10 @@ def test_command_collapse_keeps_draft_and_reopens(qtbot: Any, monkeypatch: Any, 
     console = graph.command_workspace
     assert not console.console_expanded
     assert console.input.isHidden() or not console.input.isVisible()
-    console.console_expand.click()
+    heading = console.console_expand
+    assert heading.text() and heading.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+    qtbot.mouseClick(heading, Qt.MouseButton.LeftButton, pos=QPoint(heading.width() - 10, heading.height() // 2))
+    assert console.console_expanded
     console.input.setText("Display draft")
     console.console_expand.click()
     assert console.input.text() == "Display draft"
@@ -479,7 +500,7 @@ def test_dataset_toolbar_search_and_palette_swatch(qtbot: Any):
     assert isinstance(row, QHBoxLayout)
     buttons = [row.itemAt(i).widget() for i in range(row.count()) if row.itemAt(i).widget()]
     assert buttons[0].accessibleName() == "Import XRD Data"
-    assert buttons[1].accessibleName() == "Check all"
+    assert buttons[1].accessibleName() == "Show all datasets"
     assert datasets.search.isHidden()
     buttons[-1].click()
     assert not datasets.search.isHidden()
@@ -560,6 +581,7 @@ def test_clear_fit_sits_at_right_of_run(qtbot: Any):
     card = QGroupBox("Fit")
     card_layout = QVBoxLayout(card)
     run = QPushButton("Run Fit")
+    button_role(run, "primary", action="run")
     clear = QPushButton("Clear fit result")
     card_layout.addWidget(run)
     card_layout.addWidget(clear)
@@ -568,6 +590,7 @@ def test_clear_fit_sits_at_right_of_run(qtbot: Any):
     layout.addWidget(footer)
     host.show()
     qtbot.wait(10)
+    assert not footer.execute.icon().isNull()
     assert clear.parentWidget() is footer
     assert clear.x() > footer.execute.x()
 
@@ -612,4 +635,4 @@ def test_recovery_center_defaults_to_recover(qtbot: Any):
     recover = next(button for button in center.findChildren(QPushButton) if button.text() == "Recover selected")
     delete = next(button for button in center.findChildren(QPushButton) if button.text() == "Delete selected…")
     assert recover.isDefault()
-    assert delete.property("buttonRole") == "stop"
+    assert delete.property("buttonRole") == "delete"

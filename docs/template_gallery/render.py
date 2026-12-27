@@ -28,7 +28,9 @@ def examples():
     x = np.linspace(0, 10, 24)
     yield "xy", dict(x=x, y=1 - np.exp(-x / 3), sigma=0.03 + x * 0.004)
     yield "lines", dict(x=x, scan_1=np.exp(-x / 2), scan_2=np.exp(-x / 5))
-    yield "scatter", dict(x=x, scan_1=np.sin(x) + rng.normal(0, 0.1, len(x)), scan_2=np.cos(x))
+    yield "scatter", dict(x=x, scan_1=np.sin(x) + rng.normal(0, 0.1, len(x)), scan_2=np.cos(x),
+                          sigma_x=np.full_like(x, .13), sigma_y_1=np.full_like(x, .09),
+                          sigma_y_2=np.full_like(x, .07))
     peaks = np.array([17, 23, 29, 33, 39, 44, 51, 57, 61, 67, 72])
     heights = np.array([21, 45, 100, 18, 32, 72, 42, 15, 31, 25, 14])
     yield "sticks", dict(x=peaks, scan_1=heights)
@@ -45,7 +47,7 @@ def examples():
     yield "xrd_map", dict(angle=np.tile(angle, len(temp)), condition=np.repeat(temp, len(angle)),
                           intensity=np.concatenate([scan(2 * np.sin(t / 70)) for t in temp]))
     yield "xrd_rietveld", dict(angle=angle, observed=scan(0.04) + rng.normal(0, 0.9, len(angle)),
-                               calculated=scan(0), phase_1_angle=peaks)
+                               calculated=scan(0), phase_1_angle=peaks[::2], phase_2_angle=peaks[1::2])
 
     t = np.linspace(2, 300, 100)
     fc = 0.001 + 0.02 / (1 + np.exp((t - 105) / 15))
@@ -96,7 +98,9 @@ def examples():
 def render(kind, values):
     count = sum(key.startswith("scan_") for key in values)
     phases = (Phase("Reference"),) if "phase_1_angle" in values else ()
-    slots = template_slots(kind, count, (1,) if phases else ())
+    if "phase_2_angle" in values:
+        phases = (Phase("Phase A"), Phase("Phase B"))
+    slots = template_slots(kind, count, tuple(range(1, len(phases) + 1)))
     bindings = {}
     for slot in slots:
         if slot.key in values:
@@ -104,6 +108,8 @@ def render(kind, values):
             unit = slot.unit or {"x": "s", "condition": "K"}.get(slot.key, "1")
             if kind == "sticks":
                 title, unit = ("Angle", "deg") if slot.key == "x" else ("Intensity", "count")
+            if slot.key == "sigma_x":
+                unit = "s"
             wave = make_wave(slot.key, values[slot.key])
             bindings[slot.key] = Binding(InputColumn(title, unit, wave), unit)
     request = TemplateRequest(kind, bindings, ("A", "B", "C")[:count], phases,

@@ -15,12 +15,14 @@ from PySide6.QtGui import QAction, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
-    QGroupBox,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QTabWidget,
     QVBoxLayout,
@@ -60,6 +62,7 @@ from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
+    interactive_surface,
     render_plot,
     update_rendered_plot_data,
 )
@@ -70,6 +73,7 @@ from materials_data_studio.ui.action_layout import (
     compact_action,
     search_button,
 )
+from materials_data_studio.ui.controls import segments
 from materials_data_studio.ui.dialogs import show_error
 from materials_data_studio.ui.file_dialogs import QFileDialog
 from materials_data_studio.ui.localization import StatusLabel, tr
@@ -118,6 +122,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self._restoring = True
         self.dataset_combo = QComboBox()
         self.form = SearchForm(1.540598)
+        from . import inspectors as ui
         self.tabs = QTabWidget()
         self.tabs.setProperty("flatTabs", True)
         self.tabs.setProperty("sidebarPanel", True)
@@ -126,25 +131,27 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         peak_page = QWidget()
         peak_layout = QVBoxLayout(peak_page)
         self.detect_button = self._button("Detect peaks", self.detect)
-        self.detect_button.setProperty("primary", True)
+        button_role(self.detect_button, "primary", action="run")
         self.fit_button = self._button("Use fitted peaks", self.use_fitted)
         self.detection_stop_button = self._button("Stop", self.cancel)
-        button_role(self.detection_stop_button, "stop")
+        button_role(self.detection_stop_button, "secondary")
         policy = self.detection_stop_button.sizePolicy()
         policy.setRetainSizeWhenHidden(True)
         self.detection_stop_button.setSizePolicy(policy)
         peak_note = QLabel("Checked peaks are used for matching. Unchecked peaks remain visible.")
         peak_note.setWordWrap(True)
+        peak_layout.addWidget(ui.heading("Observed peaks"))
         peak_layout.addWidget(peak_note)
         peak_layout.addWidget(self.form.observation)
         detect_row = ActionBar([[self.detect_button, self.detection_stop_button]])
         detect_row.setMinimumHeight(32)
-        peak_layout.addWidget(detect_row)
+        self.detect_row = detect_row
         peak_layout.addWidget(self.fit_button)
         peak_layout.addWidget(self.peak_table)
         self.tabs.addTab(self._scroll(peak_page), "Step 1 · Observed peaks")
         search_page = QWidget()
         search_layout = QVBoxLayout(search_page)
+        search_layout.addWidget(ui.heading("Search scope"))
         search_layout.addWidget(self._scroll(self.form), 1)
         self.tabs.addTab(search_page, "Step 2 · Search settings")
         library_page = QWidget()
@@ -165,25 +172,45 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.library_table = table(["Filename", "Formula", "Space group", "Identity"])
         self.library_table.setMinimumWidth(124)
         library_layout.addWidget(self.library_table)
-        remove = self._button("Remove selected registrations", self.remove_local)
-        button_role(remove, "stop")
+        remove = self._button("Remove selected", self.remove_local)
+        button_role(remove, "delete")
         library_layout.addWidget(remove)
-        self.tabs.addTab(library_page, "Local library")
+        self.tabs.addTab(library_page, "Databases")
         left = QWidget()
         left.setProperty("sidebarPanel", True)
+        left.setProperty("xrdInspector", True)
         left_layout = QVBoxLayout(left)
-        left_layout.addWidget(QLabel("Experimental dataset"))
+        left_layout.addWidget(ui.heading("Search settings"))
         left_layout.addWidget(self.dataset_combo)
         self.database_button = self._button("Reference Databases…", self.manage_reference_databases)
-        left_layout.addWidget(self.database_button)
-        left_layout.addWidget(self.tabs)
-        self.search_button = self._button("Search candidates · score and rank", self.search)
-        self.search_button.setProperty("primary", True)
+        library_layout.insertWidget(0, self.database_button)
+        self.tabs.tabBar().hide()
+        self.switch, self.pages = segments(("1 · Peaks", "2 · Search"), self.tabs.setCurrentIndex)
+        left_layout.addWidget(self.switch)
+        self.search_summary = ui.summary()
+        left_layout.addWidget(self.search_summary)
+        left_layout.addWidget(self.tabs, 1)
+        self.manage = QPushButton(tr("Manage databases…"))
+        self.manage.clicked.connect(lambda: self.tabs.setCurrentIndex(2))
+        left_layout.addWidget(self.manage)
+        self.search_button = self._button("Search candidates", self.search)
+        button_role(self.search_button, "primary", action="search")
         self.cancel_button = self._button("Stop", self.cancel)
         button_role(self.cancel_button, "secondary")
         self.cancel_button.setEnabled(False)
-        search_layout.addWidget(ActionBar([[self.search_button, self.cancel_button]]))
+        self.search_row = ActionBar([[self.search_button, self.cancel_button]])
+        left_layout.addWidget(self.detect_row)
+        search_layout.addWidget(self.search_row)
+        self.tabs.currentChanged.connect(self._page)
+        self._page(0)
         self.candidate_table = table(["Rank", "Formula", "Source", "ID", "Space group", "MDS Match Score", "Matched", "Peak coverage", "Lattice (Å; deg)", "Source rank", "Possible group", "Hull (eV/atom)", "Cell scale", "DB version"])
+        self.candidate_table.horizontalHeader().setSortIndicator(0, Qt.SortOrder.AscendingOrder)
+        header = self.candidate_table.horizontalHeader()
+        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._columns)
+        for column in range(self.candidate_table.columnCount()):
+            self.candidate_table.setColumnHidden(column, column not in (0, 1, 2, 5, 6))
+        self.candidate_table.setSortingEnabled(True)
         self.candidate_table.setMinimumHeight(104)
         self.candidate_table.setAlternatingRowColors(True)
         self.candidate_table.horizontalHeader().setResizeContentsPrecision(80)
@@ -211,7 +238,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         previews = QSplitter(Qt.Orientation.Vertical)
         previews.setProperty("diffractionResults", True)
         previews.setChildrenCollapsible(False)
-        previews.addWidget(self.plot)
+        previews.addWidget(interactive_surface(self.plot))
         self.candidate_drawer = ResultsDrawer(self.candidate_table, previews)
         self._candidate_drawer_chosen = False
         self.candidate_drawer.toggle.clicked.connect(self._remember_candidate_drawer)
@@ -221,15 +248,18 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         right = QWidget()
         right.setProperty("sidebarPanel", True)
         right_layout = QVBoxLayout(right)
-        heading = QLabel("Selected candidate")
-        heading.setProperty("inspectorHeader", True)
-        right_layout.addWidget(heading)
+        right_layout.addWidget(ui.heading("Selected candidate"))
         self.candidate_info = QLabel()
         self.candidate_info.setTextFormat(Qt.TextFormat.PlainText)
         self.candidate_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.candidate_info.setProperty("mdsLiteralData", True)
         self.candidate_info.setWordWrap(True)
         self.candidate_info.setMinimumWidth(0)
+        self.candidate_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.formula = ui.heading("")
+        self.formula.setStyleSheet("font-weight:600")
+        self.formula.setProperty("mdsLiteralData", True)
+        right_layout.addWidget(self.formula)
         right_layout.addWidget(self.candidate_info)
         self.add_button = self._button("Add calculated pattern to XRD", self.add_overlay)
         self.markers_button = self._button("Add matched markers to XRD", lambda: self.add_annotations("matched"))
@@ -237,41 +267,71 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.url_button = self._button("Open source", self.open_source)
         self.cif_button = self._button("View CIF / structure", self.view_cif)
         button_role(self.add_button, "primary")
-        use_results = QGroupBox("Working with results")
-        use_results.setProperty("flatSection", True)
-        use_layout = QVBoxLayout(use_results)
-        for button, caption in ((self.add_button, "Add calculated pattern"),
-                                (self.markers_button, "Add matched markers"), (self.ticks_button, "Add phase ticks")):
+        self.match_text = ui.summary()
+        right_layout.addWidget(self.match_text)
+        self.match_bar = QProgressBar()
+        self.match_bar.setFixedHeight(8)
+        self.match_bar.setTextVisible(False)
+        self.match_bar.hide()
+        right_layout.addWidget(self.match_bar)
+        self.score_details = self._button("Score details…", self._show_score_details)
+        right_layout.addWidget(self.score_details)
+        self.cell_heading = ui.heading("Lattice")
+        right_layout.addWidget(self.cell_heading)
+        self.lattice = ui.summary()
+        right_layout.addWidget(self.lattice)
+        right_layout.addWidget(self.cif_button)
+        right_layout.addWidget(self.url_button)
+        right_layout.addWidget(ui.heading("Add to XRD"))
+        for button, caption in ((self.markers_button, "Add matched markers"), (self.ticks_button, "Add phase ticks"),
+                                (self.add_button, "Add calculated pattern")):
             button.setToolTip(button.text())
-            button.setText(caption)
-            use_layout.addWidget(button)
-        references = QGroupBox("Reference information")
-        references.setProperty("flatSection", True)
-        reference_layout = QVBoxLayout(references)
-        reference_layout.addWidget(self.url_button)
-        reference_layout.addWidget(self.cif_button)
-        right_layout.addWidget(use_results)
-        right_layout.addWidget(references)
-        right_layout.addWidget(self._button("Score details…", self._show_score_details))
+            button.setText(tr(caption))
+        right_layout.addWidget(self.markers_button)
+        right_layout.addWidget(self.ticks_button)
         score_note = QLabel("Score is a search ranking. Ctrl + wheel changes calculated-stick intensity.")
         score_note.setWordWrap(True)
         right_layout.addWidget(score_note)
         right_layout.addStretch(1)
         self.status = StatusLabel("Step 1: confirm radiation and detect observed peaks. Step 2: set chemical filters and search. Results are saved in the MDS session.")
         self.status.setWordWrap(True)
-        split = QSplitter(Qt.Orientation.Horizontal)
+        from materials_data_studio.ui.workspace_layout import (
+            WorkspaceSplitter,
+            install_workspace,
+            panel_button,
+        )
+        split = WorkspaceSplitter()
+        split.setMinimumWidth(420)
+        from PySide6.QtWidgets import QAbstractSpinBox, QFormLayout
+        for layout in left.findChildren(QFormLayout):
+            ui.compact(layout)
+            layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        for control in [*left.findChildren(QComboBox), *left.findChildren(QAbstractSpinBox)]:
+            control.setMinimumWidth(0)
+            control.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        for label in left.findChildren(QLabel):
+            label.setWordWrap(True)
+        for layout in left.findChildren(QFormLayout):
+            layout.setContentsMargins(2, 3, 2, 3)
+        for layout in (peak_layout, search_layout, library_layout):
+            layout.setContentsMargins(4, 5, 4, 5)
+        left.setMinimumWidth(268)
         split.addWidget(left)
         split.addWidget(center)
-        review = self._scroll(right)
-        review.setProperty("sidebarPanel", True)
-        review.setMinimumWidth(208)
-        split.addWidget(review)
-        focus.toggled.connect(lambda enabled: (left.setVisible(not enabled), review.setVisible(not enabled)))
-        split.setSizes([300, 720, 282])
-        split.setStretchFactor(1, 1)
-        split.setChildrenCollapsible(False)
+        review = ui.inspector(right)
+        split.addWidget(ui.footer(review, self.add_button))
         layout = QVBoxLayout(self)
-        layout.addWidget(split, 1)
+        install_workspace(layout, split, "phase_search", canvas_controls=False)
+        self.splitter = split
+        if split.expanded_sizes == [232, 850, 308]:
+            split.expanded_sizes = [320, 800, 320]
+        header_layout = self.plot_header.layout()
+        if header_layout:
+            for action in split.panel_actions:
+                header_layout.addWidget(panel_button(action))
+        focus.toggled.connect(split.focus_action.setChecked)
+        split.focus_action.toggled.connect(focus.setChecked)
+        split.update_panels()
         layout.addWidget(self.status)
         self.progress.connect(self._progress, Qt.ConnectionType.QueuedConnection)
         self.dataset_combo.currentIndexChanged.connect(self.dataset_changed)
@@ -284,17 +344,54 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         for field in self.form.fields.values():
             field.editingFinished.connect(self.changed)
         self.form.source.currentIndexChanged.connect(self.changed)
+        self.form.source.currentTextChanged.connect(self.form.source.setToolTip)
+        self.form.source.setToolTip(self.form.source.currentText())
         self.form.mp_scale.valueChanged.connect(self.changed)
         self.form.crystal_system.currentIndexChanged.connect(self.changed)
+        self._detecting = False
+        self._search_cache = dict((saved_state or {}).get("other_searches", {}))
         self.refresh_sources()
         self.refresh_library()
         self.restore(saved_state or {})
+        self._active_id = self.dataset_combo.currentData()
         self._restoring = False
         self._buttons()
 
         from materials_data_studio.ui.theme import current_theme
         self.apply_theme(current_theme())
         self.preview()
+
+    def _columns(self, position):
+        header = self.candidate_table.horizontalHeader()
+        menu = QMenu(self)
+        for i in range(1, self.candidate_table.columnCount()):
+            title = self.candidate_table.horizontalHeaderItem(i)
+            if title is None:
+                continue
+            action = menu.addAction(title.text())
+            action.setCheckable(True)
+            action.setChecked(not self.candidate_table.isColumnHidden(i))
+            action.toggled.connect(lambda visible, column=i: self.candidate_table.setColumnHidden(column, not visible))
+        menu.exec(header.mapToGlobal(position))
+        menu.deleteLater()
+
+    def _page(self, index):
+        self.detect_row.setVisible(index == 0)
+        self.search_row.setVisible(index == 1)
+        self.manage.setVisible(index != 2)
+        for i, button in enumerate(self.pages):
+            button.setAutoExclusive(False)
+            button.setChecked(i == index)
+            button.setAutoExclusive(True)
+        self._summary()
+
+    def _summary(self):
+        count = sum(p.get("included", True) for p in self.peaks)
+        info = " · ".join(v.text() for v in self.form.fields.values() if v.text())
+        tolerance = self.form.numeric["tolerance"].value()
+        scope = f"{self.form.source.currentText()}  ±{tolerance:g}°"
+        self.search_summary.setText(f"{tr('Observed peaks')}  {count}\n{scope}" + (f"\n{info[:55]}" if info else ""))
+        self.search_summary.setToolTip(info)
 
     def _remember_candidate_drawer(self) -> None:
         self._candidate_drawer_chosen = True
@@ -307,13 +404,30 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
     def _summarize_candidate(self, current: bool) -> None:
         candidate = self.selected_candidate()
         result = self.selected_result()
+        self.match_bar.hide()
+        self.formula.clear()
+        self.match_text.clear()
+        self.cell_heading.hide()
+        self.lattice.clear()
         if candidate is None or result is None or not current:
             self.candidate_info.setText(tr("Select a current candidate to inspect its match.") if current else tr("No current search results."))
             return
         match = result["match"]
+        total = sum(p.get("included", True) for p in self.peaks)
+        matched = len({pair["observed"] for pair in match["assignments"]})
+        if total:
+            self.match_bar.setRange(0, total)
+            self.match_bar.setValue(matched)
+            self.match_text.setText(f"{tr('Matched peaks')}   {matched} / {total}")
+            self.match_bar.show()
+        self.cell_heading.setVisible(bool(candidate.lattice))
+        self.formula.setText(candidate.formula)
+        self.lattice.setText("  ·  ".join(f"{name} {value:.6g}" for name, value in
+                                         zip(("a", "b", "c", "α", "β", "γ"), candidate.lattice, strict=False)))
+        rank = self.candidate_table.item(self.candidate_table.currentRow(), 0)
         coverage = match["components"].get("observed_coverage")
         self.candidate_info.setText("\n".join((
-            candidate.formula,
+            f"{tr('Rank')}  {rank.text() if rank else '—'} / {len(self.results)}",
             f"{tr('Space group')}  {candidate.space_group or '—'}",
             f"{tr('MDS Match Score')}  {match['score']:.2f}",
             f"{tr('Peak coverage')}  " + (f"{coverage:.1%}" if coverage is not None else "—"),
@@ -322,6 +436,8 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.candidate_info.setToolTip(candidate.identity)
 
     def apply_theme(self, theme: str) -> None:
+        from .inspectors import style_panels
+        style_panels(self, theme)
         self._theme = theme
         apply_plot_theme(self.plot, theme)
         self.queue_preview()
@@ -358,11 +474,34 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
             self.dataset_combo.setCurrentIndex(found)
         self.dataset_combo.blockSignals(False)
 
+    def serialize_state(self):
+        return {**super().serialize_state(), "other_searches": dict(self._search_cache)}
+
     def dataset_changed(self) -> None:
         if self._restoring:
             return
+        previous = self._active_id
+        self._active_id = self.dataset_combo.currentData()
+        if previous and previous != self._active_id and self.matched_signature:
+            snapshot = super().serialize_state()
+            snapshot["dataset_id"] = previous
+            snapshot["source_hash"] = next((d.source_hash for d in self.state.datasets if d.dataset_id == previous), "")
+            self._search_cache[previous] = snapshot
         self.cancel()
         self.begin_workflow()
+        self.matched_signature = ""
+        self.matched_peaks = []
+        if saved := self._search_cache.pop(self._active_id, None):
+            self._restoring = True
+            try:
+                self.restore(saved)
+            finally:
+                self._restoring = False
+            if self.current_results():
+                self._step1_ready = True
+                self._buttons()
+                self.tabs.setCurrentIndex(1)
+                return
         self.peaks, self.results, self.matched_peaks = [], [], []
         self._checked_phases.clear()
         self._preview_cache = None
@@ -410,7 +549,9 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
 
     def _buttons(self, signature: str | None = None) -> None:
         result = self.selected_result()
-        ready = self._step1_ready and not self._busy and self.current_results(signature) and bool(self.selected_results())
+        current = self._step1_ready and not self._busy and self.current_results(signature)
+        ready = current and bool(self.selected_results())
+        self.score_details.setEnabled(current and result is not None)
         self.add_button.setEnabled(ready)
         self.markers_button.setEnabled(ready)
         self.ticks_button.setEnabled(ready)
@@ -418,9 +559,12 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         selected = self.selected_candidate()
         self.url_button.setEnabled(not self._busy and selected is not None and selected.source in {"COD", "Materials Project"})
         self.tabs.setTabEnabled(1, self._step1_ready)
+        self.pages[1].setEnabled(self._step1_ready)
+        self.switch.setEnabled(not self._busy)
+        self.manage.setEnabled(not self._busy)
+        self._summary()
         self.search_button.setEnabled(not self._busy and self._step1_ready and any(p.get("included", True) for p in self.peaks))
-        self.detection_stop_button.setEnabled(self._busy)
-        self.detection_stop_button.setVisible(self._busy)
+        self.detection_stop_button.setEnabled(self._busy and self._detecting and not self.stop.is_set())
         self.database_button.setEnabled(not self._busy)
 
     def manage_reference_databases(self) -> None:
@@ -429,10 +573,11 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.changed()
 
     def begin_workflow(self) -> None:
-        """A new opening or measurement requires explicit Step 1 confirmation."""
+        """Invalidate actions until peak detection or restoration succeeds."""
         self._step1_ready = False
         self.tabs.setCurrentIndex(0)
         self.tabs.setTabEnabled(1, False)
+        self.pages[1].setEnabled(False)
         message = "Step 1: run Detect peaks or Use fitted peaks before opening Step 2."
         if any(r.get("database", {}).get("source", "").startswith("QualX COD") for r in self.results):
             info = self.reference_manager.configuration()
@@ -441,8 +586,22 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.status.setText(message)
         self._buttons()
 
+    def _auto_detect(self):
+        if self.isVisible() and not self._busy and not self._step1_ready and self.dataset_combo.currentData():
+            self.detect()
+
     def showEvent(self, event) -> None:
-        self.begin_workflow()
+        if not event.spontaneous() and not self._busy and self.dataset_combo.currentData():
+            if self.current_results() or (self.matched_signature and self.matched_peaks == self.peaks
+                    and not self.results and self.peaks and self.detection_current()):
+                self._step1_ready = True
+                self._buttons()
+                self.tabs.setCurrentIndex(1)
+                if self.display_candidates and not self.selected_results():
+                    self.candidate_table.selectRow(0)
+            else:
+                self.begin_workflow()
+                QTimer.singleShot(0, self, self._auto_detect)
         self.preview()
         if self._closed_view and self._preview_cache and self._closed_view[0] == self._preview_cache[0][0]:
             _signature, ranges, automatic = self._closed_view
@@ -460,8 +619,11 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
     def _job(self, title, work, accept, *, dataset: Dataset | None = None) -> None:
         if self._busy:
             return
+        self._detecting = title == "Background subtraction and peak fitting"
         self._busy = True
         self.stop = Event()
+        self.switch.setEnabled(False)
+        self.manage.setEnabled(False)
         self.tabs.tabBar().setEnabled(False)
         self.form.setEnabled(False)
         self.form.observation.setEnabled(False)
@@ -469,7 +631,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.fit_button.setEnabled(False)
         self.dataset_combo.setEnabled(False)
         self.cancel_button.setEnabled(True)
-        button_role(self.cancel_button, "stop")
+        button_role(self.detection_stop_button if self._detecting else self.cancel_button, "stop")
         self._buttons()
         task = run_task(self, title, lambda: work(self.stop), accept, state=self.state, dataset=dataset, cancelled=self.stop,
                         on_error=lambda message: self.status.setText(message))
@@ -485,12 +647,15 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         self.dataset_combo.setEnabled(True)
         self.cancel_button.setEnabled(False)
         button_role(self.cancel_button, "secondary")
+        button_role(self.detection_stop_button, "secondary")
         if self.stop.is_set():
             self.status.setText("Stopped. Previous results were retained; no partial result was applied.")
         self._buttons()
 
     def cancel(self) -> None:
         self.stop.set()
+        self.cancel_button.setEnabled(False)
+        self.detection_stop_button.setEnabled(False)
 
     def closeEvent(self, event) -> None:
         self.cancel()
@@ -640,6 +805,8 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
         if self.display_candidates:
             self._selecting_phases = True
             try:
+                self.candidate_table.clearSelection()
+                self._checked_phases = checked
                 for row in range(len(self.display_candidates)):
                     result = self._result_for_row(row)
                     if result is not None and phase_key(result) in checked:
@@ -648,6 +815,10 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
                 self._selecting_phases = False
             if not self.selected_results():
                 self.candidate_table.selectRow(0)
+            else:
+                selected = self.candidate_table.selectionModel().selectedRows()
+                if selected:
+                    self.candidate_table.setCurrentCell(selected[0].row(), 0, QItemSelectionModel.SelectionFlag.NoUpdate)
         self.queue_preview()
         self.changed()
 
@@ -676,6 +847,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
                          c.identity if c.source in {"COD", "Materials Project"} else c.identity[:14] + "…", c.space_group,
                          f"{result['match']['score']:.2f}", len(result["match"]["assignments"]), f"{result['match']['components'].get('observed_coverage', 0):.1%}", ", ".join(f"{v:.4g}" for v in c.lattice),
                          result.get("source_rank", ""), result.get("possible_group", ""), "" if result.get("mp_details", {}).get("energy_above_hull") is None else result["mp_details"]["energy_above_hull"], f"{result.get('lattice_scale', 1):.6f}", c.revision])
+        self.candidate_table.setSortingEnabled(False)
         fill_table(self.candidate_table, rows)
         self.candidate_drawer.summary.setText(tr("{count} matching candidates").format(count=len(rows)))
         if rows and not self._candidate_drawer_chosen:
@@ -698,6 +870,7 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
                 item.setCheckState(Qt.CheckState.Checked if phase_key(result) in self._checked_phases else Qt.CheckState.Unchecked)
                 item.setForeground(QColor(self.result_color(result)))
         finally:
+            self.candidate_table.setSortingEnabled(True)
             self.candidate_table.blockSignals(False)
         self._buttons()
 
@@ -739,7 +912,14 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
 
     def selected_candidate(self) -> Candidate | None:
         row = self.candidate_table.currentRow()
-        return self.display_candidates[row] if 0 <= row < len(self.display_candidates) else None
+        result = self._result_for_row(row)
+        return Candidate(**result["candidate"]) if result else None
+
+    def _result_for_row(self, row):
+        item = self.candidate_table.item(row, 0) if row >= 0 else None
+        if item and item.text().isdigit() and 0 < int(item.text()) <= len(self.results):
+            return self.results[int(item.text()) - 1]
+        return None
 
     def selected_result(self) -> dict[str, Any] | None:
         return self._result_for_row(self.candidate_table.currentRow())
@@ -889,17 +1069,18 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
             index = self.dataset_combo.findData(saved.get("dataset_id"))
             if index >= 0:
                 self.dataset_combo.setCurrentIndex(index)
-            elif not saved:
+            elif not saved.get("form"):
                 with suppress(StopIteration):
                     self.form.numeric["wavelength"].setValue(float(self.dataset().metadata.get("wavelength_a", 1.540598)))
                     self.use_measured_range()
             self.analysis = copy.deepcopy(saved.get("analysis", {}))
             self.engine_metrics = copy.deepcopy(saved.get("engine_metrics", {}))
             self.stick_scale = float(saved.get("stick_scale", .6))
-            self.peaks = copy.deepcopy(saved.get("peaks", []))
+            from materials_data_studio.core.immutable_json import thaw
+            self.peaks = thaw(saved.get("peaks", []))
             self.matched_peaks = copy.deepcopy(saved.get("matched_peaks", []))
             self.matched_signature = saved.get("matched_signature", "")
-            self.candidates = [Candidate(**r) for r in saved.get("candidates", [])]
+            self.candidates = [Candidate(**thaw(r)) for r in saved.get("candidates", [])]
             self.results = copy.deepcopy(saved.get("results", []))
             self._checked_phases = set(saved.get("checked_phases", []))
             self.search_conditions = copy.deepcopy(saved.get("search_conditions", {}))
@@ -909,6 +1090,6 @@ class PhaseSearchWindow(QDialog, SearchWorkflow):
             if any(r.get("database", {}).get("source", "").startswith("QualX COD") for r in self.results):
                 installed = self.reference_manager.configuration()
                 if not installed or not Path(installed["path"]).is_file():
-                    self.status.setText("Saved reference sticks/results are available. The reference database is unavailable; import it to search again. Complete Step 1 before Step 2.")
+                    self.status.setText("Saved reference sticks/results are available. The reference database is unavailable; import it to search again.")
         except Exception as exc:
             show_error(self, "Restore phase search", str(exc))

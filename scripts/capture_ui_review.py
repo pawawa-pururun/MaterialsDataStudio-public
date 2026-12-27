@@ -174,11 +174,7 @@ for theme in ("light", "dark"):
             widget.apply_theme(theme)
         capture(widget, name + "_" + theme)
         widget.hide()
-    fitting.steps.setTabEnabled(1, True)
-    fitting.steps.setCurrentIndex(1)
     capture(fitting, "peak_fitting_settings_" + theme)
-    fitting.steps.setCurrentIndex(0)
-    fitting.steps.setTabEnabled(1, False)
     fitting.hide()
     if hasattr(graph, "property_search"):
         graph.property_search.setText("major length")
@@ -198,12 +194,7 @@ for theme in ("light", "dark"):
     preferences.hide()
 window.apply_theme("light")
 fitting.show()
-fitting._apply_arpls()
-deadline = monotonic() + 30
-while fitting._background_busy and monotonic() < deadline:
-    settle()
-if not fitting._background_ready:
-    raise RuntimeError("Could not apply the demo background")
+fitting.background_mode.setCurrentIndex(fitting.background_mode.findData("arpls"))
 fitting.le_bail_cycles.setValue(5)
 fitting._run_fit()
 deadline = monotonic() + 60

@@ -13,6 +13,7 @@ struct CifStructureEditor: View {
     @State private var width: Double
     @State private var preview: NSImage?
     @State private var simulated: CifPreviewDraft?
+    @State private var measurement = ""
     @State private var livePreview = true
     @State private var sliderCenters: [String: Double]
 
@@ -23,6 +24,9 @@ struct CifStructureEditor: View {
         _group = State(initialValue: structure.symmetry.name)
         _sites = State(initialValue: structure.sites.map(CifSiteDraft.init))
         _settings = State(initialValue: structure.settings)
+        if let selected = model.workspace.analysisSelected, structure.measurements[selected] != nil {
+            _measurement = State(initialValue: selected)
+        }
         _broadened = State(initialValue: structure.settings.width != nil)
         _width = State(initialValue: structure.settings.width ?? 0.15)
     }
@@ -30,7 +34,7 @@ struct CifStructureEditor: View {
     private var currentDraft: CifPreviewDraft {
         var options = settings
         options.width = broadened ? width : nil
-        return CifPreviewDraft(cell: cell, group: group, sites: sites, settings: options)
+        return CifPreviewDraft(measurement: measurement, cell: cell, group: group, sites: sites, settings: options)
     }
 
     var body: some View {
@@ -214,6 +218,12 @@ struct CifStructureEditor: View {
 
     private func simulation(_ structure: CifStructure) -> some View {
         Form {
+            Picker("Compare with (max = 100)", selection: $measurement) {
+                Text("First visible 2θ measurement").tag("")
+                ForEach(structure.measurements.keys.sorted(), id: \.self) { key in
+                    Text(structure.measurements[key] ?? key).tag(key)
+                }
+            }
             Picker("Radiation", selection: $settings.radiation) {
                 ForEach(structure.presets.keys.sorted(), id: \.self) { Text($0).tag($0) }
             }
@@ -229,6 +239,11 @@ struct CifStructureEditor: View {
             TextField("Vertical Offset", value: $settings.offset, format: .number, prompt: Text("0"))
         }
         .formStyle(.grouped)
+        .onChange(of: settings.wavelength) { _, value in
+            if let preset = structure.presets[settings.radiation] ?? nil, abs(value - preset) > 1e-8 {
+                settings.radiation = "Custom"
+            }
+        }
         .onChange(of: settings.radiation) { _, value in
             if let preset = structure.presets[value] ?? nil { settings.wavelength = preset }
         }
@@ -241,6 +256,7 @@ struct CifStructureEditor: View {
             return
         }
         var request = values
+        request["measurement"] = measurement
         request["spaceGroup"] = group
         request["cell"] = cell
         request["changed"] = changed
@@ -273,6 +289,7 @@ struct CifStructureEditor: View {
 }
 
 private struct CifPreviewDraft: Equatable {
+    let measurement: String
     let cell: [String: Double]
     let group: String
     let sites: [CifSiteDraft]

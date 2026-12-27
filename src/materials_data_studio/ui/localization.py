@@ -20,6 +20,34 @@ from PySide6.QtWidgets import (
 from materials_data_studio.core.settings import create_settings
 
 JA = {
+    "Ready": "準備完了",
+    "Matched peaks": "一致ピーク",
+    "Select fit history": "復元する履歴を選択",
+    "Analysis limits": "解析条件",
+    "Use the checkboxes to include phases. Select a row to edit.": "チェックで解析対象を指定し、編集する相の行を選択してください。",
+    "Fitting method": "フィッティング方法",
+    "CIF ratio": "CIF 強度比",
+    "Crystal phases": "結晶相",
+    "Phases": "相",
+    "Fit range · 2θ": "フィット範囲 · 2θ",
+    "Draw on plot": "グラフで指定",
+    "Select a dataset and phase": "測定データと相を選択",
+    "Initial values": "初期値",
+    "Fit settings": "フィット設定",
+    "Check the engine parameters.": "エンジンのパラメータを確認してください。",
+    "1 · Peaks": "1 · ピーク",
+    "2 · Search": "2 · 検索",
+    "Search settings": "検索設定",
+    "Search scope": "検索条件",
+    "Observed peaks": "観測ピーク",
+    "Manage databases…": "データベースを管理…",
+    "Add to XRD": "XRD に追加",
+    "No patterns": "パターンなし",
+    "History": "履歴",
+    "Unavailable": "利用不可",
+    "Completed {count} Le Bail cycles": "Le Bail {count} サイクル終了",
+    "Check correlations in Fit log": "フィットログで相関を確認",
+    "Converged · {count} cycles": "収束 · {count} サイクル",
     "Analyze": "解析",
     "Selection": "選択対象",
     "Display and stacking": "表示と重ね方",
@@ -28,6 +56,10 @@ JA = {
     "Apply to all: {count} XRD datasets": "すべてのXRDデータ（{count}件）に適用",
     "Search–Match…": "相の検索・照合…",
     "Peak Fitting…": "ピークフィッティング…",
+    "Show all datasets": "すべて表示",
+    "Hide all datasets": "すべて非表示",
+    "Rectangle zoom": "矩形拡大",
+    "Autoscale Y": "縦軸のみ自動調整",
     "Auto range": "自動範囲",
     "New session": "新規セッション",
     "Untitled": "無題",
@@ -40,6 +72,15 @@ JA = {
     "Search only the current property category.": "現在の対象種別の設定を検索します。",
     "Start": "作業を開始",
     "Open files…": "ファイルを開く…",
+    "Path": "パス",
+    "Axis-label font": "軸タイトルのフォント",
+    "Tick-label font": "目盛り文字のフォント",
+    "Axis-label size": "軸タイトルのサイズ",
+    "Tick-label size": "目盛り文字のサイズ",
+    "Rendering Engine": "描画エンジン",
+    "Hardware Accelerated (Direct3D 11)": "ハードウェア支援 (Direct3D 11)",
+    "Compatibility (PyQtGraph)": "互換 (PyQtGraph)",
+    "Experimental preview · Restart to apply": "試験表示・再起動後に適用",
     "Last opened": "最終利用",
     "Type": "種類",
     "Signal": "信号",
@@ -271,7 +312,7 @@ JA = {
     "Reverse Trace Order": "トレースの重ね順を反転",
     "Read CIF structure": "CIF構造を読み込む",
     "The structure includes sites with partial occupancy.": "この構造には部分占有のサイトが含まれます。",
-    "Particle size & strain": "粒径・歪み", "Particle size (nm)": "粒径 (nm)", "Iso strain (%)": "等方歪み (%)",
+    "Particle size && strain": "粒径・歪み", "Particle size & strain": "粒径・歪み", "Particle size (nm)": "粒径 (nm)", "Iso strain (%)": "等方歪み (%)",
     "Preferred orientation": "選択配向", "Enable preferred orientation": "選択配向を有効にする",
     "Particle geometry": "粒子形状", "Plates": "板状", "Needles": "針状", "Orientation (h k l)": "配向 (h k l)", "Alignment": "配向の強さ",
     "1 = random orientation; lower values increase alignment.": "1はランダム配向。値を小さくすると配向が強くなります。",
@@ -455,6 +496,13 @@ JA.update({
     "Database": "データベース", "COD + MP + User CIF": "COD + MP + ユーザーCIF", "User CIF": "ユーザーCIF",
     "Step 1 · Observed peaks": "Step 1 · 観測ピーク", "Step 2 · Search settings": "Step 2 · 検索設定",
     "Local library": "ローカルライブラリ", "Experimental dataset": "測定データ", "Detect peaks": "ピークを検出",
+    "Databases": "データベース",
+    "Search candidates": "候補を検索",
+    "Advanced…": "詳細設定…",
+    "Remove selected": "選択を削除",
+    "M–T protocol": "測定手順（M–T）",
+    "Remove the selected pattern and its results from this sequence?": "この系列から選択した測定と解析結果を削除しますか？",
+    "arPLS background": "arPLS 背景",
     "Use fitted peaks": "フィット済みピークを使用", "Stop": "停止", "Search candidates · score and rank": "候補を検索・採点・順位付け",
     "Required elements": "必須元素", "Allowed elements": "許可する元素", "Excluded elements": "除外元素", "COD IDs": "COD ID",
     "Space group": "空間群", "Crystal system": "結晶系", "All must be present: Na Cl": "すべて含む例: Na Cl",
@@ -552,6 +600,23 @@ JA.update({
     "Create Graph from Template": "テンプレートから作図",
     "Create Graph": "グラフを作成",
     "Color palette": "カラーパレット",
+    "All": "すべて",
+    "General": "汎用",
+    "Template gallery": "テンプレートギャラリー",
+    "Template gallery…": "ギャラリーを開く…",
+    "Search templates…": "テンプレートを検索…",
+    "Recently used": "最近使った項目",
+    "Favorites": "お気に入り",
+    "My figures": "保存した図",
+    "Saved inputs": "保存した入力設定",
+    "Standard templates": "標準テンプレート",
+    "All categories": "すべての分類",
+    "PPMS / Transport": "PPMS / 輸送特性",
+    "Electronic structure": "電子構造",
+    "Spectroscopy": "分光",
+    "No matching templates": "該当するテンプレートはありません",
+    "★ Remove favorite": "★ お気に入りから削除",
+    "☆ Add favorite": "☆ お気に入りに追加",
     "Graph template": "作図テンプレート",
     "XY plot": "XYグラフ",
     "XRD stacked scans": "XRD 縦積み",
@@ -739,6 +804,29 @@ JA.update({
 })
 
 
+JA.update({
+    "Le Bail engine": "Le Bailエンジン",
+    "GSAS-II settings…": "GSAS-II設定…",
+    "Connection": "接続",
+    "Installation folder": "インストールフォルダー",
+    "Python environment": "Python環境",
+    "GSASII package parent": "GSASIIの親フォルダー",
+    "Test connection": "接続テスト",
+    "Instrument": "装置",
+    "Broadening": "ピーク幅",
+    "geometry": "測定配置",
+    "Size model": "結晶子サイズモデル",
+    "Size axis": "結晶子サイズの軸",
+    "Mustrain model": "微ひずみモデル",
+    "Mustrain axis": "微ひずみの軸",
+    "Automatic by symmetry": "対称性から自動設定",
+    "Background peaks": "背景ピーク",
+    "Le Bail extracts Fobs². Use Cell or HStrain independently. Lam applies to single wavelengths and the ratio to doublets.": "Le BailでFobs²を抽出します。CellとHStrainは個別に精密化してください。単色線ではLam、二重線では強度比を精密化できます。",
+    "Comma-separated components in GSAS-II order. Leave HStrain blank for zeros.": "GSAS-IIの成分順にカンマ区切りで入力します。HStrainは空欄で全成分が0になります。",
+    "Enter position, intensity, σ², γ per peak. Separate peaks with semicolons.": "位置、強度、σ²、γをカンマ区切りで入力し、複数のピークはセミコロンで区切ります。",
+})
+
+
 def tr(text: str) -> str:
     if str(create_settings().value("appearance/language", "en")) != "ja":
         return text
@@ -817,6 +905,24 @@ JA.update({
 })
 
 JA.update({
+    "XRD Peak Fitting": "XRDピークフィッティング",
+    "Choose a CIF or enter a space group and starting cell.": "CIFを選択するか、空間群と初期格子定数を入力してください。",
+    "Optional arPLS background": "arPLS背景（任意）",
+    "arPLS background applied.": "arPLS背景を適用しました。",
+    "FullProf extracts integrated intensities. Refine Cell and HStrain separately.": "FullProfで積分強度を抽出します。CellとHStrainは別々に精密化してください。",
+    "FullProf settings…": "FullProf設定…",
+    "Restore…": "履歴から復元…",
+    "Use fit as start": "この結果を初期値に使用",
+    "No previous fit": "以前の結果はありません",
+    "Select a compatible phase and engine.": "対応する相とエンジンを選択してください。",
+    "Le Bail phases…": "Le Bail解析の相…",
+    "Le Bail phases": "Le Bail解析の相",
+    "Enter a space group and starting cell, or copy geometry from a CIF. Lengths in Å, angles in degrees.": "空間群と初期格子定数を入力するか、CIFから取り込みます。長さはÅ、角度は度で指定してください。",
+    "Add CIF": "CIFから追加",
+    "Add phase": "相を追加",
+    "Overwrite": "上書き",
+    "Save as…": "名前を付けて保存…",
+    "FullProf · HStrain: D11, D22, D33, D12, D13, D23. Generalized microstrain uses 15 quartic coefficients.": "FullProfのHStrainはD11、D22、D33、D12、D13、D23の順です。一般化微ひずみには4次式の係数15個を使います。",
     "Load Igor Text Waves…": "Igor Text Waveを読み込む…",
     "Load Igor Text Waves": "Igor Text Waveの読み込み",
     "Save Igor Text Wave": "Igor Text Waveとして保存",
@@ -870,12 +976,16 @@ def translate_tree(root: QWidget, language: str | None = None) -> None:
                 current_value = getter()
                 if not isinstance(current_value, str):
                     continue
+                if not current_value:
+                    continue
                 previous_value = obj.property("mds" + name + "Source")
                 rendered_value = obj.property("mds" + name + "Rendered")
                 source_value = previous_value if isinstance(previous_value, str) and current_value == rendered_value else current_value
                 translation = JA.get(source_value, source_value) if language == "ja" else source_value
-                obj.setProperty("mds" + name + "Source", source_value)
-                obj.setProperty("mds" + name + "Rendered", translation)
+                if previous_value != source_value:
+                    obj.setProperty("mds" + name + "Source", source_value)
+                if rendered_value != translation:
+                    obj.setProperty("mds" + name + "Rendered", translation)
                 if current_value != translation:
                     setter(translation)
         if isinstance(obj, QWidget) and obj.isWindow():
@@ -949,7 +1059,8 @@ def set_language(language: str) -> None:
     if isinstance(application, QApplication):
         if application.property("mdsLanguageFilter") is None:
             listener = LanguageFilter(application)
-            application.installEventFilter(listener)
+            from materials_data_studio.ui.application_events import listen
+            listen(application, listener, QEvent.Type.Show)
             application.setProperty("mdsLanguageFilter", listener)
         for window in application.topLevelWidgets():
             translate_tree(window, language)

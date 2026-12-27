@@ -813,7 +813,7 @@ def fit_all_axes(editor: GraphController, name: str) -> None:
 
 
 def panel_grid(doc: EditableGraphDocument, names: list[str], columns: int, *, title: str = "Figure",
-               updating: str = "", annotate: bool = False, sharing: str = "none") -> tuple[EditableGraphDocument, str]:
+               updating: str = "", annotate: bool = False, sharing: str = "none", letter_offset: int = 0) -> tuple[EditableGraphDocument, str]:
     from materials_data_studio.plotting.igor_names import unique_igor_name
 
     if (not names or not any(names) or type(columns) is not int or not 1 <= columns <= len(names)
@@ -835,7 +835,7 @@ def panel_grid(doc: EditableGraphDocument, names: list[str], columns: int, *, ti
             continue
         if annotate:
             new_name = unique_igor_name(f"Panel{i}", used)
-            extras.append(replace(annotated(sources[name], f"({_panel_letter(len(items))})", panel=True), name=new_name))
+            extras.append(replace(annotated(sources[name], f"({_panel_letter(letter_offset + len(items))})", panel=True), name=new_name))
             if name in state.layout:
                 state.layout[new_name] = deepcopy(state.layout[name])
             name = new_name
