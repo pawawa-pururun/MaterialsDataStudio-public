@@ -123,7 +123,11 @@ def test_sequence_matches_optimizer_and_recovers_lattice(tmp_path):
     snapshot = pattern_snapshot(produced)
     (pattern,) = snapshot.current.graphs
     assert len({trace.color_igor for trace in pattern.traces}) == 4
-    assert [trace.line_style for trace in pattern.traces] == [0, 1, 0, 0]
+    observed, calculated, background, difference = pattern.traces
+    assert observed.mode == 3 and observed.line_width == 0  # markers only
+    for trace in (calculated, background, difference):
+        assert trace.mode == 0 and trace.line_style == 0  # solid lines
+    assert calculated.line_width == 1.5
     assert all(trace.offset == (0, 0) for trace in pattern.traces[:-1])
     assert snapshot.current.waves is not None
     residual = pattern.traces[-1]
