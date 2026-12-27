@@ -143,6 +143,7 @@ class Trace(XY):
     line_width_pt: Annotated[FiniteFloat, Field(ge=0.25, le=12)] | None = None
     dash: Literal["solid", "dashed", "dotted"] = "solid"
     offset_y: FiniteFloat = 0
+    error_x: Id | None = None
     error_y: Id | None = Field(
         default=None, description="Nonnegative symmetric uncertainties in the Y wave's unit."
     )

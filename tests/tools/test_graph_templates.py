@@ -110,7 +110,7 @@ def test_xrd_reference_cif_uses_selected_file_and_wavelength(tmp_path: Path):
     assert path.name in peaks.wave_note and str(path.parent) not in peaks.wave_note
 
 
-def test_rietveld_layout_and_residual_roundtrip_when_added_twice(tmp_path: Path):
+def test_rietveld_inline_and_residual_roundtrip_when_added_twice(tmp_path: Path):
     request = TemplateRequest("xrd_rietveld", {
         "angle": binding("angle", [10, 20, 30], "deg"),
         "observed": binding("observed", [20, 60, 35], "count"),
@@ -126,10 +126,11 @@ def test_rietveld_layout_and_residual_roundtrip_when_added_twice(tmp_path: Path)
     path = tmp_path / "profiles.mdsg"
     save_graph_document(path, document)
     restored = load_graph_document(path)
-    assert len(restored.current.graphs) == 8
-    layout = restored.graph(name)
-    assert [item.graph for item in layout.layout_items] == ["profile_2", "reference_1_2", "residual_2"]
-    trace = restored.graph("residual_2").traces[0]
+    assert len(restored.current.graphs) == 2
+    profile = restored.graph(name)
+    assert [t.name for t in profile.traces] == ["observed", "calculated", "reference_1", "difference"]
+    trace = profile.traces[-1]
+    assert trace.offset[1] < profile.traces[-2].offset[1] < 0
     values = restored.render_source().wave(trace.y_wave)
     assert values is not None
     np.testing.assert_array_equal(values.data, [2, -5, 0])
@@ -197,9 +198,9 @@ def test_large_residual_keeps_profile_readable_and_raw_difference():
     _, doc.current = add_template(doc, request, Event())
     bounds = doc.graph("profile").axes[1].limits
     assert bounds and 100 < bounds[1] < 150
-    residual = doc.graph("residual")
-    assert "×" in residual.axes[1].label_raw
-    wave = doc.render_source().wave(residual.traces[0].y_wave)
+    residual = doc.graph("profile").traces[-1]
+    assert 0 < residual.multiplier[1] < 1
+    wave = doc.render_source().wave(residual.y_wave)
     assert wave is not None
     np.testing.assert_array_equal(wave.data, [0, 99, -99])
 
@@ -218,7 +219,8 @@ def test_transport_scale_considers_every_series(minimum, log):
     assert graph.axes[0].limits and graph.axes[0].limits[0] == 0
     assert graph.traces[0].line_style == graph.traces[1].line_style == 0
     assert graph.traces[0].color_igor != graph.traces[1].color_igor
-    assert graph.traces[0].marker != graph.traces[1].marker
+    assert all(t.mode == 3 and t.marker == 8 and t.opaque and t.marker_thickness == 0.55
+               for t in graph.traces)
     assert len(graph.annotations[0].raw.splitlines()) == 2
 
 

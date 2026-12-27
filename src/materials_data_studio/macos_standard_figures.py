@@ -27,6 +27,7 @@ from materials_data_studio.tools.graph_templates import (
     heading_parts,
     parse_wavelength,
     read_template_table,
+    scatter_error_key,
     series_columns,
     series_slots,
     template_slots,
@@ -44,6 +45,8 @@ def extra_slots(kind: TemplateKind) -> tuple[Slot, ...]:
     """Send a single repeatable group to SwiftUI, not a preallocated list."""
     if kind == "xrd_map":
         return template_slots("xrd_stack", 2)[1:]
+    if kind == "scatter":
+        return template_slots(kind, 2)[4:]
     if kind in {"xrd_parent", "xrd_stack"} or kind in SERIES_STYLES:
         return template_slots(kind, 2)[2:]
     if kind in VARIABLE_SERIES:
@@ -84,6 +87,13 @@ def column_details(columns: dict[str, InputColumn]) -> list[dict]:
         if len(groups) == 1:
             for i, index in enumerate(series_columns(candidates)):
                 roles[index].append(f"scan_{i}" if i else "x")
+            plain = [(i, c) for i, c in candidates if not scatter_error_key(c.title)]
+            if len(plain) != len(candidates):
+                for i, index in enumerate(series_columns(plain)):
+                    roles[index].append(f"scatter:scan_{i}" if i else "scatter:x")
+                for i, c in candidates:
+                    if key := scatter_error_key(c.title):
+                        roles[i].append("scatter:" + key)
         if len(keys) == 2:
             scan = int(group.split(":")[1]) + 1
             for i, index in enumerate(series_columns(candidates, diffraction=True)):
@@ -198,6 +208,9 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
         slots = list(bound_series_slots(kind, selected))
     else:
         slots = inputs(kind, max(1, scan_count))
+    if kind == "xrd_rietveld" and not cifs:
+        count = sum(bool(path) for key, path in selected.items() if key.startswith("phase_"))
+        slots = list(template_slots(kind, 1, tuple(range(1, max(1, count) + 1))))
     if kind == "xrd_stack" and "phase_1_angle" in selected and not cifs:
         slots.extend(template_slots("xrd_stack", 0, (1,))[1:])
     for slot in slots:
@@ -235,7 +248,8 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
         labels = _deduplicate([label for _, label in cifs])
         phases = tuple(Phase(label, path, wavelength) for (path, _), label in zip(cifs, labels, strict=True))
     elif "phase_1_angle" in bindings:
-        phases = (Phase("Reference"),)
+        count = sum(key.startswith("phase_") and key.endswith("_angle") for key in bindings)
+        phases = tuple(Phase(f"Phase {i}" if count > 1 else "Reference") for i in range(1, count + 1))
     mass = molar = None
     if kind in {"mpms_zfc_fc", "ppms_cp"}:
         mass, molar = float(request["mass"]), float(request["molar"])

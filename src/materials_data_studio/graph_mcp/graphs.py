@@ -241,6 +241,14 @@ def _panel(
                     "Each plotted point needs a nonnegative Y uncertainty in the Y wave's units.",
                 )
         xmin, xmax = extent(x[valid], spec.name)
+        if spec.error_x:
+            data.same_units(spec.x, spec.error_x, spec.name)
+            dx = data.numeric(spec.error_x)
+            paired(x, dx, spec.name)
+            if not np.isfinite(dx[valid]).all() or np.any(dx < 0):
+                raise PlotError("invalid_uncertainty", spec.name, "Invalid X uncertainty.")
+            xmin = float(np.min(x[valid] - dx[valid]))
+            xmax = float(np.max(x[valid] + dx[valid]))
         error = errors[valid] if errors is not None else 0
         low = y[valid] + spec.offset_y - error
         high = y[valid] + spec.offset_y + error
@@ -269,6 +277,8 @@ def _panel(
             color_igor=rgb(spec.color or colors[i]),
             line_style=DASHES[spec.dash],
             offset=(0, spec.offset_y),
+            x_error_low=data.wave(spec.error_x).igor_path if spec.error_x else None,
+            x_error_high=data.wave(spec.error_x).igor_path if spec.error_x else None,
             error_low=error_path,
             error_high=error_path,
         )

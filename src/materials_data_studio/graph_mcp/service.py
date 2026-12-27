@@ -40,7 +40,7 @@ def build_figure(workspace: Workspace, recipe: FigureRecipe) -> tuple[str, Edita
     return build_document(workspace, load_data(workspace, recipe), recipe.plot)
 
 
-def build_document(workspace: InputFiles, data: Data, plot: FigurePlot) -> tuple[str, EditableGraphDocument]:
+def build_document(workspace: InputFiles, data: Data, plot: FigurePlot, *, inline_phases: bool = False) -> tuple[str, EditableGraphDocument]:
     """Build the same editable figure from recipe files or interactive column bindings."""
     if isinstance(plot, XYPlot):
         name, graphs = xy_graphs(data, plot)
@@ -49,7 +49,7 @@ def build_document(workspace: InputFiles, data: Data, plot: FigurePlot) -> tuple
     elif isinstance(plot, XrdMap):
         name, graphs = map_graphs(data, plot)
     else:
-        name, graphs = rietveld_graphs(workspace, data, plot)
+        name, graphs = rietveld_graphs(workspace, data, plot, inline=inline_phases)
     document = empty_document()
     document.current = put_waves(document, list(data.waves.values()))
     # Graph Editor selects the first graph when opening a new document.
