@@ -27,6 +27,10 @@ def functional_fingerprint() -> str:
         native = ROOT / "src/materials_data_studio/modules/xrd" / filename
         if native.is_file():
             value.update(filename.encode() + b"\0" + hashlib.sha256(native.read_bytes()).digest())
+    for filename in ("plot_core.dll", "plot.vert.qsb", "plot.frag.qsb"):
+        asset = ROOT / ".test-tmp/rhi" / filename
+        if asset.is_file():
+            value.update(filename.encode() + hashlib.sha256(asset.read_bytes()).digest())
     return value.hexdigest()
 
 

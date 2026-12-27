@@ -44,6 +44,7 @@ private struct PlotPanel: View {
     @State private var peak: String?
     @State private var revision = 0
     @State private var problem: String?
+    @State private var fitVisibleY = false
     @State private var axisMode = 0
     @State private var selectingRange = false
     @State private var selectedTemperature: [Double]?
@@ -75,10 +76,14 @@ private struct PlotPanel: View {
                 guard revision > 0 else { return }
                 do {
                     try await Task.sleep(for: .milliseconds(65))
-                    let reply = try await model.redraw(token: info.token, ranges: ranges, grid: grid, legend: legend)
+                    let reply = try await model.redraw(token: info.token, ranges: ranges, grid: grid, legend: legend, fitY: fitVisibleY)
                     try Task.checkCancellation()
                     guard reply.plotInfo?.token == info.token, let data = reply.preview,
                           let image = NSImage(data: data) else { return }
+                    if fitVisibleY, let axes = reply.plotInfo?.axes {
+                        ranges = axes.map { Array($0.suffix(4)) }
+                        fitVisibleY = false
+                    }
                     rendered = image
                     renderedInfo = reply.plotInfo
                     problem = nil
@@ -124,6 +129,7 @@ private struct PlotPanel: View {
 
     @ViewBuilder private var actions: some View {
         Button("View All", action: reset)
+        Button("Fit Y to Visible X") { fitVisibleY = true; revision += 1 }
         Button("Axis limits…") {
             showOptions = false
             limits = ranges[0].enumerated().map { i, value in

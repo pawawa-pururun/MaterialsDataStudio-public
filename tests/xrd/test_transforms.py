@@ -94,3 +94,13 @@ def test_processing_order_background_normalization_scale_offset() -> None:
     np.testing.assert_allclose(result, [3 + 2 / 3, 5])
     np.testing.assert_allclose(raw, [2, 4])
 
+
+
+def test_scattering_vector_round_trip() -> None:
+    angles = np.array([5., 30., 90., 155.])
+    wavelength = 1.54
+    q = convert_x_axis(angles, AxisType.TWO_THETA, AxisType.Q, wavelength_a=wavelength)
+    np.testing.assert_allclose(q, 4 * np.pi * np.sin(np.radians(angles / 2)) / wavelength)
+    np.testing.assert_allclose(convert_x_axis(q, AxisType.Q, AxisType.TWO_THETA, wavelength_a=wavelength), angles)
+    with pytest.raises(InvalidAxisConversionError):
+        convert_x_axis([0], AxisType.Q, AxisType.D_SPACING, wavelength_a=wavelength)

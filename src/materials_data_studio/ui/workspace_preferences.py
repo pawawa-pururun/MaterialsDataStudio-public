@@ -94,6 +94,8 @@ def show_preferences(parent: QWidget) -> None:
         from materials_data_studio.ui.updates import set_startup_enabled
         settings.setValue(DENSITY_SETTING, dialog.density.currentData())
         settings.setValue(PLOT_THEME_SETTING, dialog.plot_theme.currentData())
+        if dialog.render_engine.currentData():
+            settings.setValue("plot/renderEngine", dialog.render_engine.currentData())
         set_startup_enabled(dialog.startup_updates.isChecked())
         settings.setValue(STARTUP_SETTING, dialog.startup.currentData())
         settings.setValue("documents/reuse_instance", dialog.reuse_instance.isChecked())

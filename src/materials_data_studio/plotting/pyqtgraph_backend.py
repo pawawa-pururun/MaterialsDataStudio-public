@@ -12,7 +12,7 @@ import pyqtgraph as pg
 from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QAction, QColor, QFont, QPen
-from PySide6.QtWidgets import QDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QDialog, QMenu, QMessageBox, QSizePolicy
 
 from materials_data_studio.core.array_revision import ArrayRevisionCache
 from materials_data_studio.plotting.appearance import active_plot_appearance
@@ -81,7 +81,7 @@ _SYMBOLS = {
 class ScientificAxisItem(pg.AxisItem):
     """Independent major/minor tick lengths, including minor-only axes."""
 
-    major_length: float = 5.0
+    major_length: float = 6.0
     minor_length: float = 3.0
     grid_pen: QPen | None = None
 
@@ -173,8 +173,32 @@ class RightDragZoomViewBox(ViewBox):
                     ]
             else:
                 self.updateScaleBox(event.buttonDownPos(Qt.MouseButton.RightButton), event.pos())
+                self.rbScaleBox.setBrush(pg.mkBrush(108, 144, 186, 48))
+                self.rbScaleBox.setPen(pg.mkPen("#7294BC", width=1))
             return
         super().mouseDragEvent(event, axis=axis)
+
+
+def interactive_surface(plot):
+    import sys
+
+    if sys.platform == "win32":
+        from PySide6.QtGui import QGuiApplication
+
+        from materials_data_studio.core.settings import create_settings
+        if QGuiApplication.instance() is None or QGuiApplication.platformName() != "windows":
+            return plot
+        mode = create_settings().value("plot/renderEngine", "d3d11")
+        if mode in ("auto", "d3d11"):
+            try:
+                from materials_data_studio.plotting.rhi_plot import wrap
+
+                return wrap(plot, automatic=mode == "auto")
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).exception("Using PyQtGraph for interactive plot")
+    return plot
 
 
 def create_plot_widget(*, cursor: bool = True, analysis_legend: bool = False) -> pg.PlotWidget:
@@ -196,6 +220,23 @@ def create_plot_widget(*, cursor: bool = True, analysis_legend: bool = False) ->
     # equivalent to enabling Auto Scale on both axes, as users expect from the
     # X axis and Y axis context-menu controls.
     menu = view_box.getMenu(None)
+    # The upstream axis form caps its width at 200 even when Qt reports
+    # a larger minimum. Size the embedded form before QMenu measures it.
+    for ctrl in getattr(menu, "ctrl", ()):
+        form = ctrl.invertCheck.parentWidget()
+        form.setMaximumWidth(16777215)
+        for field in (ctrl.minText, ctrl.maxText):
+            field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            field.setMinimumWidth(field.fontMetrics().horizontalAdvance("-0.000e+00") + 20)
+        ctrl.gridLayout.setColumnStretch(2, 1)
+        ctrl.gridLayout.setColumnStretch(3, 1)
+        # Ignored fields can disappear from Qt's grid size hint, but still
+        # enforce their minimum width during layout. Reserve both editors.
+        caption = max(ctrl.manualRadio.sizeHint().width(), ctrl.autoRadio.sizeHint().width(),
+                      ctrl.label.sizeHint().width())
+        editors = ctrl.minText.minimumWidth() + ctrl.maxText.minimumWidth()
+        form.setMinimumWidth(max(form.minimumSizeHint().width(), caption + editors + 48))
+        form.setMinimumHeight(form.minimumSizeHint().height())
     options = plot_item.getMenu()
     # PyQtGraph creates both menus without parents. Tie their nested forms
     # to this plot's window so the popup can sample its proper backdrop.
@@ -274,6 +315,7 @@ def _complete_interactive_export(widget: pg.PlotWidget, spec: PlotSpec, dialog: 
     filters = {
         "csv": "CSV (*.csv)",
         "tsv": "TSV (*.tsv)",
+        "itx": "Igor Text (*.itx)",
         "svg": "SVG (*.svg)",
         "pdf": "PDF (*.pdf)",
         "png": "PNG (*.png)",
@@ -383,9 +425,10 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
     axis_label_color = qt_color(colors.axis_label)
     label_format = QColor.NameFormat.HexRgb if axis_label_color.alpha() == 255 else QColor.NameFormat.HexArgb
     axis_label_css = axis_label_color.name(label_format)
-    axis_label_font = QFont()
+    axis_label_font = QFont(appearance.axis_label_font)
+    axis_label_font.setWeight(QFont.Weight.Normal)
     axis_label_font.setPointSize(appearance.axis_label_font_size)
-    tick_label_font = QFont()
+    tick_label_font = QFont(appearance.tick_label_font)
     tick_label_font.setPointSize(appearance.tick_label_font_size)
     title_font = QFont()
     title_font.setPointSize(appearance.title_font_size)
@@ -460,6 +503,12 @@ def apply_plot_theme(widget: pg.PlotWidget, theme: str) -> None:
             )
 
 
+    layer = getattr(widget, "_rhi_layer", None)
+    if layer is not None:
+        layer.background = qt_color(colors.background)
+        layer.sync()
+
+
 def link_residual_plot(main: pg.PlotWidget, residual: pg.PlotWidget) -> None:
     """Align the two ViewBoxes and use the main plot's exact x limits."""
     item = main.getPlotItem()
@@ -482,6 +531,8 @@ def link_residual_plot(main: pg.PlotWidget, residual: pg.PlotWidget) -> None:
             view.sigXRangeChanged.disconnect(previous[1])
 
         def sync(changed, limits):
+            if view.xInverted() != primary.xInverted():
+                view.invertX(primary.xInverted())
             # Commands addressed to the residual can change its y limits independently.
             expected = limits if changed is primary else primary.viewRange()[0]
             if view.viewRange()[0] != list(expected):
@@ -567,6 +618,7 @@ def render_plot(widget: pg.PlotWidget, spec: PlotSpec) -> None:
             symbolPen=pg.mkPen(qt_color(style.marker_edge_color or style.color), width=style.marker_edge_width),
             symbolBrush=pg.mkBrush(qt_color(style.marker_fill_color)) if style.marker_fill_color else None,
             autoDownsample=ascending_x,
+            antialias=hasattr(widget, "_rhi_layer") or pg.getConfigOption("antialias"),
         )
         # PyQtGraph 0.14 with PySide 6.10 can resolve the PlotWidget instead of
         # its ViewBox when clipToView is supplied to PlotItem.plot(). Enabling
@@ -763,4 +815,7 @@ def update_rendered_plot_data(widget: pg.PlotWidget, spec: PlotSpec) -> bool:
     widget._materials_plot_spec = spec  # type: ignore[attr-defined]
     if isinstance(plot_item, ScientificPlotItem):
         plot_item.set_source_curves(spec.curves, items, [_can_reduce(c) for c in spec.curves])
+    layer = getattr(widget, "_rhi_layer", None)
+    if layer is not None:
+        layer.sync()
     return True

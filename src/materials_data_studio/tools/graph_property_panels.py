@@ -1,7 +1,7 @@
 """Pinned object selection and semantic sections for the graph inspector."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from materials_data_studio.ui.icons import disclosure_icon
+from materials_data_studio.ui.action_layout import disclosure_heading
 
 
 class PropertySections(QScrollArea):
@@ -49,12 +49,7 @@ class PropertySections(QScrollArea):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 2, 0, 4)
         layout.setSpacing(3)
-        button = QToolButton()
-        button.setText(title)
-        button.setProperty("disclosureHeading", True)
-        button.setIconSize(QSize(14, 14))
-        button.setCheckable(True)
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        button = disclosure_heading(title)
         layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
         controls = QWidget()
         form = QFormLayout(controls)
@@ -63,7 +58,6 @@ class PropertySections(QScrollArea):
         layout.addWidget(controls)
 
         def toggle(opened: bool) -> None:
-            button.setIcon(disclosure_icon(opened))
             controls.setVisible(opened)
 
         button.setChecked(expanded)

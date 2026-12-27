@@ -229,6 +229,7 @@ struct FigureInputEditor: View {
     @State private var assignments: [String: String] = [:]
     @State private var error: String?
     @State private var files: [URL] = []
+    @State private var confirmedMapping = false
     @State private var columns: [WorkspaceItem] = []
     @State private var units: [String: String] = [:]
     @State private var rows: [String: String] = [:]
@@ -706,12 +707,31 @@ struct FigureInputEditor: View {
         }
     }
 
+    private var inputChanges: [String] {
+        guard let preset = template.preset else { return [] }
+        let lookup = Dictionary(grouping: columns, by: \.id)
+        return activeBindings.keys.sorted().compactMap { key in
+            guard let old = preset.fields[key], let id = assignments[key],
+                  let column = lookup[id]?.first else { return nil }
+            let unit = column.detail ?? ""
+            let target = units[key] ?? ""
+            let legend = legends[key] ?? ""
+            var changes: [String] = []
+            if !target.isEmpty && !unit.isEmpty && unit != target {
+                changes.append(unit + " → " + target)
+            }
+            if !legend.isEmpty { changes.append("→ " + legend) }
+            if !old.heading.isEmpty && old.heading != column.heading { changes.append(old.heading) }
+            return changes.isEmpty ? nil : key + " · " + column.name + "  " + changes.joined(separator: " · ")
+        }
+    }
+
     private var templateRequest: [String: Any] {
         let entries: [[String: String]] = activeCifs.map { url in
             let label = (cifLabels[url] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return label.isEmpty ? ["path": url.path] : ["path": url.path, "label": label]
         }
-        return ["name": kind, "bindings": activeBindings, "savedFigure": template.title == nil,
+        return ["name": kind, "bindings": activeBindings, "convertUnits": template.preset != nil, "savedFigure": template.title == nil,
                 "units": units, "rows": rows, "legends": legends, "mapScans": mapScans,
                 "mass": mass, "palette": palette, "molar": molar, "cifs": entries,
                 "wavelength": wavelength, "normalize": normalize]
@@ -742,6 +762,7 @@ struct FigureInputEditor: View {
             Button("Preview") { submit(preview: true) }.disabled(model.busy || missing != nil)
             Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.busy)
             Button("Create Graph") { submit(preview: false) }
+                .disabled(!inputChanges.isEmpty && !confirmedMapping)
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
                 .disabled(model.busy || missing != nil)
@@ -759,6 +780,18 @@ struct FigureInputEditor: View {
             ScrollViewReader { proxy in
             Form {
                 fileControls
+                if !inputChanges.isEmpty {
+                    Section("Check units and legends") {
+                        ForEach(inputChanges, id: \.self) { Text($0).font(.caption) }
+                        Button("Use input units and file labels") {
+                            for (key, id) in activeBindings where id.hasPrefix("@file:") {
+                                units[key] = ""
+                                legends[key] = ""
+                            }
+                        }
+                        Toggle("Confirm conversion and labels", isOn: $confirmedMapping)
+                    }
+                }
                 Section {
                     if template.title != nil && kind != "xrd_map" {
                         Picker("Color palette", selection: $palette) {
@@ -815,6 +848,7 @@ struct FigureInputEditor: View {
             Divider()
             actions
         }
+        .onChange(of: inputChanges) { _, _ in confirmedMapping = false }
         .frame(minWidth: 760, idealWidth: 850, minHeight: 540, idealHeight: 660)
         .sheet(isPresented: showingPreview) {
             VStack {
@@ -1137,7 +1171,7 @@ struct TemplateGallerySheet: View {
                         Text(LocalizedStringKey(scope.rawValue)).tag(scope)
                     }
                 }
-                .labelsHidden().pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .onChange(of: collection) { _, _ in selectedCategory = nil }
                 if collection != .custom {
                     ScrollView(.horizontal) {

@@ -75,6 +75,7 @@ class Workbench:
         self.messages: list[str] = []
         self.jobs: set[Task] = set()
         self.preview: PlotSpec | None = None
+        self.previews: dict[str, PlotSpec] = {}
 
     def datasets(self) -> list[Dataset]:
         return [d for d in self.window.state.datasets if not d.metadata.get("measurement_container")]
@@ -101,6 +102,10 @@ class Workbench:
             raise ValueError("Wait for the recipe or stop the current operations.")
         self.set_scope(request)
         datasets = self.selection()
+        if action == "figure":
+            if self.preview is None or request["recipe"] != self.recipe:
+                raise ValueError("Preview the current recipe first.")
+            return self.preview
         if action == "scope":
             self.preview = None
             self.messages = []
@@ -149,25 +154,38 @@ class Workbench:
         elif not datasets:
             raise ValueError("Select datasets first.")
         elif action == "inspect":
-            self.messages = [f"{d.display_name}: {len(recipe['steps'])} operations · "
-                             f"{'Compatible' if recipe.get('module') == d.module_type.value else 'Module mismatch'}" for d in datasets]
+            self.messages = []
+            for dataset in datasets:
+                self.start_job(dataset, recipe, preview=True, inspect=True)
         else:
             self.messages = []
             self.preview = None
+            self.previews.clear()
             preview = action == "preview"
             if not preview:
                 self.window.checkpoint(force=True)
-            for dataset in datasets[:1] if preview else datasets:
+            for dataset in datasets:
                 self.start_job(dataset, recipe, preview=preview)
         return None
 
-    def start_job(self, dataset: Dataset, recipe: dict[str, Any], *, preview: bool) -> None:
+    def start_job(self, dataset: Dataset, recipe: dict[str, Any], *, preview: bool, inspect: bool = False) -> None:
         stop = Event()
         source = clone_dataset(dataset)
 
         def accept(result: Dataset) -> None:
+            if inspect:
+                self.messages.append(f"{dataset.display_name}: Compatible")
+                return
             if preview:
-                self.preview = recipe_plot(result)
+                from dataclasses import replace
+
+                spec = recipe_plot(result)
+                if self.preview and (spec.x_label, spec.y_label) != (self.preview.x_label, self.preview.y_label):
+                    raise ValueError("Cannot combine results with different axes.")
+                self.previews[dataset.dataset_id] = spec
+                curves = [replace(c, label=f"{d.display_name} · {c.label}") for d in self.selection()
+                          if d.dataset_id in self.previews for c in self.previews[d.dataset_id].curves]
+                self.preview = replace(spec, curves=curves)
             else:
                 self.window.accept_recipe(dataset, result)
             self.messages.append(f"{dataset.display_name}: Completed")

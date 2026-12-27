@@ -7,8 +7,7 @@ MDS自作部分はMITです（`LICENSE`）。外部ライブラリと参照デ�
 ## 同梱ライブラリと利用者の権利
 
 Windows版にはQt / PySide6 Essentials / shiboken6（配布モジュールはLGPLv3を選択）、
-igor2（LGPL-3.0-or-later）、Gemmi・certifi（MPL-2.0）、orjson
-（MPL-2.0 AND (Apache-2.0 OR MIT)）、tqdm（MPL-2.0 AND MIT）などを含みます。
+igor2（LGPL-3.0-or-later）、Gemmi・certifi（MPL-2.0）、tqdm（MPL-2.0 AND MIT）などを含みます。
 `_internal/licenses/` に、版の一覧、著作権・ライセンス本文、CPython、Qtの第三者部品の告知と対応ソースの識別情報を収録します。
 一覧には参考としてビルド用ツールの告知も含むため、掲載した全ツールがアプリに入っているわけではありません。
 
@@ -46,6 +45,8 @@ rustup toolchain install 1.95.0-x86_64-pc-windows-gnu --profile minimal
 uv sync --frozen --extra dev
 powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -Package
 ```
+
+ソース実行・配布にはロック済みの独立したuv環境を使用してください。pymatgen-coreが要求するorjsonのネイティブ配布物を除外し、必要な機能を `src/orjson.py` でPython標準のjsonに置き換えています。通常のpip installはこの除外を無視するため非対応です。
 
 `.build-envs/v<数字>` の環境を作成し、固定した公式ソースの取得・検証、告知収集、ビルドと検証、Setupとfull更新パッケージの作成を行います。
 事前にロック済み環境を復元し、検証済みソースを `release_assets/sources/` に配置すれば、パッケージ作成時の再取得を避けられます。

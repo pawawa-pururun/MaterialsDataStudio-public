@@ -250,8 +250,8 @@ class SearchWorkflow:
             _, x, y, raw = self._preview_cache
             spec = PlotSpec("2θ (deg)", self._translate("Relative intensity"), [])
             if analysis_current or main_background:
-                spec.curves.append(CurveSpec(x, raw, self._translate("Before automatic background"), PlotStyle(color="#aab3c2", marker="none")))
-            spec.curves.append(CurveSpec(x, y, self._translate("Observed"), PlotStyle(color="#e2e8f0" if getattr(self, "_theme", "light") == "dark" else "#334155", marker="none")))
+                spec.curves.append(CurveSpec(x, raw, self._translate("Before automatic background"), PlotStyle(color="#aab3c2", marker="none", line_width=1.2)))
+            spec.curves.append(CurveSpec(x, y, self._translate("Observed"), PlotStyle(color="#e2e8f0" if getattr(self, "_theme", "light") == "dark" else "#334155", marker="none", line_width=1.2)))
             results = self.selected_results() if self.current_results(signature) else []
             result = results[0] if results else None
             owners = peak_owners(results)
@@ -434,9 +434,19 @@ class SearchWorkflow:
             identity = {"dataset_id": dataset.dataset_id, "source_hash": dataset.source_hash}
         except StopIteration:
             identity = {}
-        return {**identity, "form": self.form.state(), "peaks": copy.deepcopy(self.peaks), "matched_peaks": copy.deepcopy(self.matched_peaks), "matched_signature": self.matched_signature,
+        from materials_data_studio.core.immutable_json import freeze
+        # Keep UI rows editable, sharing only immutable snapshots. Check nested
+        # candidate fields too (tags, aliases and peak inclusion can change).
+        if getattr(self, "_saved_peaks", None) != self.peaks:
+            self._saved_peaks = freeze(self.peaks)
+        previous = getattr(self, "_saved_candidates", ())
+        if len(previous) != len(self.candidates) or any(
+            row != vars(candidate) for row, candidate in zip(previous, self.candidates, strict=True)
+        ):
+            self._saved_candidates = freeze([c.to_dict() for c in self.candidates])
+        return {**identity, "form": self.form.state(), "peaks": self._saved_peaks, "matched_peaks": copy.deepcopy(self.matched_peaks), "matched_signature": self.matched_signature,
                 "checked_phases": sorted(self._checked_phases),
-                "analysis": copy.deepcopy(self.analysis), "engine_metrics": copy.deepcopy(self.engine_metrics), "stick_scale": self.stick_scale, "candidates": [c.to_dict() for c in self.candidates], "results": copy.deepcopy(self.results), "search_conditions": copy.deepcopy(self.search_conditions)}
+                "analysis": copy.deepcopy(self.analysis), "engine_metrics": copy.deepcopy(self.engine_metrics), "stick_scale": self.stick_scale, "candidates": getattr(self, "_saved_candidates", []), "results": copy.deepcopy(self.results), "search_conditions": copy.deepcopy(self.search_conditions)}
 
     def restore(self: Any, saved: dict[str, Any]) -> None:
         try:
@@ -452,10 +462,11 @@ class SearchWorkflow:
             self.analysis = copy.deepcopy(saved.get("analysis", {}))
             self.engine_metrics = copy.deepcopy(saved.get("engine_metrics", {}))
             self.stick_scale = float(saved.get("stick_scale", .6))
-            self.peaks = copy.deepcopy(saved.get("peaks", []))
+            from materials_data_studio.core.immutable_json import thaw
+            self.peaks = thaw(saved.get("peaks", []))
             self.matched_peaks = copy.deepcopy(saved.get("matched_peaks", []))
             self.matched_signature = saved.get("matched_signature", "")
-            self.candidates = [Candidate(**r) for r in saved.get("candidates", [])]
+            self.candidates = [Candidate(**thaw(r)) for r in saved.get("candidates", [])]
             self.results = copy.deepcopy(saved.get("results", []))
             self._checked_phases = set(saved.get("checked_phases", []))
             self.search_conditions = copy.deepcopy(saved.get("search_conditions", {}))

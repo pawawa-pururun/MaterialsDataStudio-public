@@ -92,6 +92,7 @@ class InteractiveExportDialog(QDialog):
         self.data_format = QComboBox()
         self.data_format.addItem("CSV - comma separated", "csv")
         self.data_format.addItem("TSV - tab separated", "tsv")
+        self.data_format.addItem("ITX - Igor Text", "itx")
         form.addRow("Format", self.data_format)
         layout.addLayout(form)
         self.tabs.addTab(page, "Data")

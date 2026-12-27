@@ -139,7 +139,24 @@ def resample_wave(wave: PxpWave, *, up: int = 1, down: int = 1, dimension: int =
     checked_shape(tuple(shape), wave.data.dtype)
     if coefficients is None and samples == 3 and window.casefold() == "none" and down == 1:
         coords = np.arange(count) / up
-        data = np.apply_along_axis(lambda y: np.interp(coords, np.arange(len(y)), y), dimension, wave.data)
+        source = np.moveaxis(np.asarray(wave.data, dtype=float), dimension, 0)
+        if source.ndim == 1:
+            data = np.interp(coords, np.arange(len(source)), source)
+        else:
+            result = np.empty((count, *source.shape[1:]))
+            result[::up] = source
+            # Work in small slabs, preserving exact original points.
+            block = max(1, 65536 // max(1, source[0].size))
+            for start in range(0, len(source)-1, block):
+                end_row = min(len(source)-1, start + block)
+                left = source[start:end_row]
+                slope = source[start+1:end_row+1] - left
+                for j in range(1, up):
+                    dest = result[start*up+j:end_row*up:up]
+                    factor = coords[start*up+j:end_row*up:up] - np.arange(start, end_row)
+                    np.multiply(slope, factor.reshape((-1,) + (1,)*(source.ndim-1)), out=dest)
+                    dest += left
+            data = np.moveaxis(result, 0, dimension)
     else:
         if coefficients is None:
             coefficients = reconstruction_filter(up, down, int(samples), window)
@@ -159,7 +176,7 @@ def resample_wave(wave: PxpWave, *, up: int = 1, down: int = 1, dimension: int =
         filtered = upfirdn(kernel, work, up, down, axis=dimension)
         start = (pad * up + half + phase) // down
         data = np.take(filtered, np.arange(start, start + count), axis=dimension)
-    result = make_wave(wave.igor_path, data.astype(wave.data.dtype), wave)
+    result = make_wave(wave.igor_path, data.astype(wave.data.dtype, copy=False), wave)
     scaling = list(result.dimension_scaling)
     scaling[dimension] = (scaling[dimension][0], delta * down / up)
     labels = list(result.dimension_labels)

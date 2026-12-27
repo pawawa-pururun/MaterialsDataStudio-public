@@ -55,6 +55,39 @@ def registration_entries() -> list[tuple[str, str, str]]:
     return entries
 
 
+def _auto_icons(registry, entries):
+    """Explorer also creates per-extension auto_file handlers for Open With."""
+    if not getattr(sys, "frozen", False):
+        return []
+    expected = next(value for path, _, value in entries if path.endswith(r"\shell\open\command"))
+    # Explorer quotes the executable even when list2cmdline omits the quotes.
+    # Match only our exact executable and single document argument.
+    commands = {expected.casefold(), f'"{sys.executable}" "%1"'.casefold()}
+    icons = {path: value for path, _, value in entries if path.endswith(r"\DefaultIcon")}
+    aliases = []
+    for extension in (".ras", ".rasx"):
+        base = rf"Software\Classes\{extension[1:]}_auto_file"
+        try:
+            with registry.OpenKey(registry.HKEY_CURRENT_USER, base + r"\shell\open\command",
+                                  0, registry.KEY_QUERY_VALUE) as key:
+                command = registry.QueryValueEx(key, "")[0]
+        except FileNotFoundError:
+            continue
+        if not isinstance(command, str) or command.casefold() not in commands:
+            continue
+        icon_path = base + r"\DefaultIcon"
+        value = icons[rf"Software\Classes\{DOCUMENT_TYPES[extension][0]}\DefaultIcon"]
+        try:
+            with registry.OpenKey(registry.HKEY_CURRENT_USER, icon_path, 0, registry.KEY_QUERY_VALUE) as key:
+                existing = registry.QueryValueEx(key, "")[0]
+            if existing and existing != value:
+                continue
+        except FileNotFoundError:
+            pass
+        aliases.append((icon_path, "", value))
+    return aliases
+
+
 def register_document_types() -> None:
     """Offer MDS in Windows settings, without replacing a UserChoice default."""
     if sys.platform != "win32":
@@ -66,7 +99,8 @@ def register_document_types() -> None:
     # specific rights used below, without broader registry/admin access.
     access = winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE
     changed = False
-    for path, name, value in registration_entries():
+    entries = registration_entries()
+    for path, name, value in entries + _auto_icons(winreg, entries):
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, 0, access) as key:
             try:
                 existing, _kind = winreg.QueryValueEx(key, name)
@@ -138,6 +172,7 @@ def unregister_document_types() -> None:
         progid = DOCUMENT_TYPES[extension][0]
         if progid in owned:
             removals.append((rf"Software\Classes\{extension}", "", progid))
+    removals.extend(_auto_icons(winreg, entries))
     # The shared application entry is ours only if all handlers are.
     if len(owned) == len(DOCUMENT_TYPES):
         removals.extend(

@@ -129,8 +129,6 @@ def test_saved_configuration_is_previewed_once_after_restore(qtbot, monkeypatch)
     window.restore_state(saved)
     assert len(calls) == 1
     assert not window._restoring and not window._updating_range
-    window.steps.setTabEnabled(1, True)
-    window.steps.setCurrentIndex(1)
     window.full_range.click()
     assert len(calls) == 2
     assert (window.fit_min.value(), window.fit_max.value()) == (20., 70.)
@@ -165,16 +163,11 @@ def test_restore_different_dataset_resets_background_and_old_result(qtbot):
                     processed_data=dict(observed.processed_data), metadata=dict(observed.metadata))
     state.datasets.append(other)
     window._populate_datasets()
-    window._background_ready = True
-    window.steps.setTabEnabled(1, True)
-    window.steps.setCurrentIndex(1)
     saved["selected_dataset_id"] = other.dataset_id
     window.restore_state(saved)
     assert window._result is None
     assert window._dataset() is other
-    assert not window._background_ready
-    assert window.steps.currentIndex() == 0 and not window.steps.isTabEnabled(1)
-    assert not window.run_button.isEnabled()
+    assert window.run_button.isEnabled()
 
 
 def test_peak_fitting_entry_window_worker_repeat_and_state(
@@ -195,7 +188,7 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
     assert window.dataset_combo.count() == 1
     assert window.phase_combo.count() == 1
     assert "zero_shift" in window._parameter_rows
-    assert window.background_mode.count() == 1
+    assert window.background_mode.count() == 2
     assert window.background_mode.currentData() == "current"
     assert window.reflection_table.rowCount() == 3
     area_row = window._parameter_rows["area_1"]
@@ -217,17 +210,15 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
         def start(self, worker) -> None:  # type: ignore[no-untyped-def]
             self.started.append(worker)
 
-    assert not window.steps.isTabEnabled(1)
-    window._run_fit()
-    assert window._fit_worker is None
+    assert window.run_button.isEnabled()
     original_raw = window._dataset().array("intensity").copy()
-    window.background_button.click()
-    qtbot.waitUntil(lambda: not window._background_busy, timeout=15000)
-    assert window.steps.isTabEnabled(1) and window.steps.currentIndex() == 1
+    window.background_mode.setCurrentIndex(1)
+    assert np.any(window._configuration().current_background)
+    assert window.run_button.isEnabled()
     assert window.splitter.widget(0) is window.steps
     assert window.reset_button.x() < window.save_button.x() < window.figure_button.x()
     assert window.serialize_state()["splitter_sizes"] == window.splitter.sizes()[::-1]
-    assert window._dataset().metadata["background_enabled"]
+    assert not window._dataset().metadata["background_enabled"]
     assert np.array_equal(window._dataset().array("intensity"), original_raw)
     dataset_ids = [dataset.dataset_id for dataset in state.datasets]
     pool = CapturingPool()
@@ -240,6 +231,7 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
     assert len(pool.started) == 1
     assert window.run_button.isEnabled()
     assert window.run_button.text() == "Stop Fit"
+    assert not window.run_button.icon().isNull()
     assert window.run_button.property("buttonRole") == "stop"
     assert window.run_button.property("primary") is False
     assert window.parameter_table.isVisible()
@@ -253,6 +245,7 @@ def test_peak_fitting_entry_window_worker_repeat_and_state(
     assert window._result.statistics.success
     assert [dataset.dataset_id for dataset in state.datasets] == dataset_ids
     assert window.run_button.isEnabled()
+    assert window.run_button.property("actionKind") == "run" and not window.run_button.icon().isNull()
     assert window.run_button.text() == "Run Fit"
     assert window.run_button.property("buttonRole") == "primary"
     assert window.run_button.property("primary") is True
@@ -363,14 +356,12 @@ def test_peak_fitting_stop_requests_cooperative_cancellation(
         def start(self, worker) -> None:  # type: ignore[no-untyped-def]
             self.started.append(worker)
 
-    assert not window.steps.isTabEnabled(1)
-    window._run_fit()
-    assert window._fit_worker is None
+    assert window.run_button.isEnabled()
     original_raw = window._dataset().array("intensity").copy()
-    window.background_button.click()
-    qtbot.waitUntil(lambda: not window._background_busy, timeout=15000)
-    assert window.steps.isTabEnabled(1) and window.steps.currentIndex() == 1
-    assert window._dataset().metadata["background_enabled"]
+    window.background_mode.setCurrentIndex(1)
+    assert np.any(window._configuration().current_background)
+    assert window.run_button.isEnabled()
+    assert not window._dataset().metadata["background_enabled"]
     assert np.array_equal(window._dataset().array("intensity"), original_raw)
     pool = CapturingPool()
     monkeypatch.setattr(
@@ -381,10 +372,12 @@ def test_peak_fitting_stop_requests_cooperative_cancellation(
     window._run_fit()
     window._run_or_stop_fit()
     assert window.run_button.text() == "Stopping…"
+    assert not window.run_button.icon().isNull()
     assert window.run_button.property("buttonRole") == "stop"
     assert not window.run_button.isEnabled()
     pool.started[0].run()
     assert window._result is None
+    assert window.run_button.property("actionKind") == "run" and not window.run_button.icon().isNull()
     assert window.run_button.text() == "Run Fit"
     assert "cancelled" in window.status.toPlainText()
 
@@ -396,8 +389,8 @@ def test_peak_fitting_button_explains_missing_phase(qtbot) -> None:  # type: ign
     state.datasets.pop()
     widget = XrdWidget(state)
     qtbot.addWidget(widget)
-    assert not widget.open_peak_fitting_button.isEnabled()
-    assert "simulated CIF phase" in widget.peak_fitting_availability.text()
+    assert widget.open_peak_fitting_button.isEnabled()
+    assert "space group" in widget.peak_fitting_availability.text()
 
 
 
@@ -410,14 +403,12 @@ def test_peak_fit_plot_header_and_narrow_settings(qtbot):
     qtbot.addWidget(window)
     window.show()
     window.splitter.setSizes([1, 1000])
-    for index in (0, 1):
-        window.steps.setTabEnabled(index, True)
-        window.steps.setCurrentIndex(index)
-        qtbot.wait(10)
-        page = window.steps.widget(index)
-        scroll = page if isinstance(page, QScrollArea) else page.findChild(QScrollArea)
-        assert scroll is not None
-        assert scroll.horizontalScrollBar().maximum() == 0, f"Step {index + 1} settings require horizontal scrolling"
+    qtbot.wait(10)
+    scroll = window.steps.findChild(QScrollArea)
+    assert scroll is not None
+    assert scroll.horizontalScrollBar().maximum() == 0
+    assert window.steps.isAncestorOf(window.background_fields)
+    assert window.steps.isAncestorOf(window.phase_combo)
     before = tuple(window.main_plot.getPlotItem().items)
     legend = window.plot_header.legend_action
     legend.trigger()
@@ -430,3 +421,69 @@ def test_peak_fit_plot_header_and_narrow_settings(qtbot):
     assert window.steps.isHidden()
     focus.trigger()
     assert not window.steps.isHidden()
+
+
+def test_peak_fit_uses_raw_counts_before_main_background(qtbot):
+    from materials_data_studio.modules.xrd.peak_fitting.fitting_window import XrdPeakFittingWindow
+
+    state = _state()
+    observed = state.datasets[0]
+    raw = observed.array("intensity").copy()
+    observed.processed_data["background"] = np.full_like(raw, 4.)
+    observed.metadata["background_enabled"] = True
+    window = XrdPeakFittingWindow(state, apply_callback=lambda *args: None)
+    qtbot.addWidget(window)
+    config = window._configuration()
+    np.testing.assert_array_equal(config.y, raw)
+    assert not np.any(config.current_background)
+    assert observed.metadata["background_enabled"]
+
+
+def test_fit_snapshot_progress_and_restore(qtbot):
+    from materials_data_studio.modules.xrd.peak_fitting.export import FIT_ARRAY_FIELDS
+    from materials_data_studio.modules.xrd.peak_fitting.fitting_window import XrdPeakFittingWindow
+    from materials_data_studio.modules.xrd.peak_fitting.optimizer import fit_pattern
+
+    window = XrdPeakFittingWindow(_state(), apply_callback=lambda *_: None)
+    qtbot.addWidget(window)
+    expected = fit_pattern(window._configuration())
+    window._run_fit()
+    assert window.progress_bar.maximum() == 0
+    qtbot.waitUntil(lambda: window._fit_worker is None, timeout=30000)
+    assert window.progress_bar.value() == 100
+    assert "Generating reflections" in window.progress_details.toPlainText()
+    saved = window.serialize_state()
+    assert saved["last_result"] is window.serialize_state()["last_result"]
+    assert saved["last_result"] is window._history[-1]["last_result"]
+    window.restore_state(saved)
+    actual = window._result
+    assert actual is not None
+    for name in FIT_ARRAY_FIELDS:
+        np.testing.assert_array_equal(getattr(actual, name), getattr(expected, name))
+    assert actual.statistics.r_wp == expected.statistics.r_wp
+    assert {k: v.value for k, v in actual.parameters.items()} == {
+        k: v.value for k, v in expected.parameters.items()
+    }
+
+
+def test_history_notification_does_not_reschedule_itself(qtbot):
+    from materials_data_studio.ui.main_window import MainWindow
+
+    state = _state()
+    main = MainWindow(state)
+    qtbot.addWidget(main)
+    history = main.undo_history
+    for offset in (1.0, 2.0):
+        state.datasets[0].metadata["offset"] = offset
+        state.modified = True
+        token = state.change_token
+        history.checkpoint(force=False)
+        history.checkpoint(force=False)
+        assert state.modified and state.change_token == token
+    assert main.undo_stack.count() == 2
+    main.undo_stack.undo()
+    assert state.datasets[0].metadata["offset"] == 1.0
+    main.undo_stack.redo()
+    assert state.datasets[0].metadata["offset"] == 2.0
+    history.mark_clean()
+    assert not state.modified

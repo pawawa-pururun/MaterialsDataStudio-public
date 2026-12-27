@@ -1010,7 +1010,7 @@ def render_graph(
     figure.clear()
     if graph.window_kind == "Layout":
         from materials_data_studio.tools.igor_canvas import render_layout
-        render_layout(figure, document, graph)
+        render_layout(figure, document, graph, view.get("children", {}))
         return
     from materials_data_studio.tools.graph_fidelity import assess_graph
     report = assess_graph(graph,document)

@@ -42,6 +42,7 @@ def toolbar_icon_path(name: str, theme: str) -> Path:
 class _LineIcon(QIconEngine):
     def __init__(self, paths: tuple[tuple[tuple[float, float], ...], ...], tone: str, theme: str | None = None) -> None:
         super().__init__()
+        self._last: tuple[tuple[int, int, QIcon.Mode, str], QPixmap] | None = None
         self.paths = paths
         self.tone = tone
         self.theme = theme
@@ -58,13 +59,17 @@ class _LineIcon(QIconEngine):
         painter.translate(rect.topLeft())
         scale = min(rect.width(), rect.height()) / 16
         painter.scale(scale, scale)
-        color = QColor(getattr(tokens, self.tone))
+        color = QColor("#FF9A96" if self.tone == "danger" and tokens == DARK else getattr(tokens, self.tone))
         if mode == QIcon.Mode.Disabled:
-            color.setAlphaF(.45)
+            color = QColor(tokens.text_muted)
+            color.setAlphaF(.72)
         pen = QPen(color, 1.35)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
+        if self.paths in (_INTERFACE_ICONS["run"], _INTERFACE_ICONS["stop"]):
+            painter.setBrush(color)
+            painter.setPen(Qt.PenStyle.NoPen)
         for points in self.paths:
             outline = QPainterPath()
             outline.moveTo(*points[0])
@@ -74,15 +79,23 @@ class _LineIcon(QIconEngine):
         painter.restore()
 
     def pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
+        from materials_data_studio.ui.theme import current_theme
+
+        key = (size.width(), size.height(), mode, self.theme or current_theme())
+        if self._last is not None and self._last[0] == key:
+            return QPixmap(self._last[1])
         image = QPixmap(size)
         image.fill(Qt.GlobalColor.transparent)
         painter = QPainter(image)
         self.paint(painter, image.rect(), mode, state)
         painter.end()
+        self._last = (key, QPixmap(image))
         return image
 
 
 _INTERFACE_ICONS = {
+    "run": (((2, 2), (13, 8), (2, 14), (2, 2)),),
+    "stop": (((2, 3), (12, 3), (12, 13), (2, 13), (2, 3)),),
     "chevron_right": (((6, 3), (11, 8), (6, 13)),),
     "chevron_down": (((3, 6), (8, 11), (13, 6)),),
     "search": (((7, 2), (10, 3), (12, 6), (11, 9), (8, 11), (5, 11), (2, 8), (2, 5), (4, 3), (7, 2)), ((10, 10), (14, 14))),
@@ -138,6 +151,32 @@ _INTERFACE_ICONS = {
     "graph": (((2, 2), (2, 14), (14, 14)), ((4, 10), (7, 6), (10, 8), (14, 3))),
     "focus": (((2, 6), (2, 2), (6, 2)), ((10, 2), (14, 2), (14, 6)),
               ((14, 10), (14, 14), (10, 14)), ((6, 14), (2, 14), (2, 10))),
+    "grain": (((3, 5), (6, 1.5), (11, 2), (13, 6), (10, 9), (5, 9), (3, 5)),
+              ((2, 11), (2, 15)), ((2, 13), (14, 13)), ((14, 11), (14, 15))),
+    "cell": (((2, 5), (8, 2), (14, 5), (14, 11), (8, 14), (2, 11), (2, 5), (8, 8), (14, 5)),
+             ((8, 8), (8, 14))),
+    "peaks": (((1, 13), (4, 13), (6, 3), (8, 13), (10, 13), (12, 7), (14, 13), (15, 13)),),
+    "radiation": (((1, 3), (8, 11), (15, 3)), ((2, 11), (14, 11)), ((2, 14), (14, 14))),
+    "type": (((2, 5), (2, 2), (14, 2), (14, 5)), ((8, 2), (8, 14)), ((5, 14), (11, 14))),
+    "ticks": (((2, 3), (2, 13), (15, 13)), ((5, 9), (5, 13)), ((9, 11), (9, 13)), ((13, 9), (13, 13))),
+    "grid": (((2, 2), (14, 2), (14, 14), (2, 14), (2, 2)), ((8, 2), (8, 14)), ((2, 8), (14, 8))),
+    "error_bars": (((4, 2), (12, 2)), ((4, 14), (12, 14)), ((8, 2), (8, 14)), ((5, 8), (11, 8))),
+    "slope": (((2, 13), (14, 3)),),
+    "zoom_rect": (((2, 6), (2, 2), (6, 2)), ((9, 2), (13, 2), (13, 6)),
+                  ((2, 9), (2, 13), (6, 13)), ((9, 13), (13, 13), (13, 9)),
+                  ((5, 7.5), (10, 7.5)), ((7.5, 5), (7.5, 10))),
+    "range_xy": (((2, 6), (2, 2), (6, 2)), ((10, 2), (14, 2), (14, 6)),
+                 ((2, 10), (2, 14), (6, 14)), ((10, 14), (14, 14), (14, 10)),
+                 ((4, 10), (7, 6), (9, 9), (12, 5))),
+    "range_y": (((2, 2), (14, 2)), ((2, 14), (14, 14)), ((8, 4), (8, 12)),
+                ((5, 7), (8, 4), (11, 7)), ((5, 9), (8, 12), (11, 9))),
+    "fit_page": (((1, 5), (1, 1), (5, 1)), ((11, 1), (15, 1), (15, 5)),
+                 ((1, 11), (1, 15), (5, 15)), ((11, 15), (15, 15), (15, 11)),
+                 ((5, 3), (9, 3), (11, 5), (11, 13), (5, 13), (5, 3))),
+    "eye": (((1, 8), (4, 5), (8, 4), (12, 5), (15, 8), (12, 11), (8, 12), (4, 11), (1, 8)),
+            ((6, 8), (8, 6), (10, 8), (8, 10), (6, 8))),
+    "eye_off": (((1, 8), (4, 5), (8, 4), (12, 5), (15, 8), (12, 11), (8, 12), (4, 11), (1, 8)),
+                ((2, 2), (14, 14))),
     "cursor": (((2, 2), (2, 14), (14, 14)), ((9, 2), (9, 13)),
                ((4.5, 10.5), (7, 9), (9, 6), (12, 7.5), (14, 5)), ((7.5, 2), (10.5, 2))),
     "table": (((2, 3), (14, 3), (14, 13), (2, 13), (2, 3)), ((2, 6.5), (14, 6.5)), ((8, 3), (8, 13))),
@@ -177,6 +216,35 @@ def toolbar_icon(name: str, theme: str) -> QIcon:
 def interface_icon(name: str, *, tone: str = "text_muted") -> QIcon:
     """Theme-aware line icons for compact interface actions."""
     return QIcon(_LineIcon(_INTERFACE_ICONS[name], tone))
+
+
+_SECTION_SYMBOLS = (
+    ("grain", "particle size|粒径"),
+    ("error_bars", "error bar"), ("status_circle", "symbol"), ("slope", "line"),
+    ("stacking", "offset"), ("procedure", "calculation|f(z)"), ("legend", "margin"),
+    ("grid", "grid"), ("type", "axis label"), ("ticks", "auto / man ticks"),
+    ("detailed", "tick options"), ("compact", "label options"), ("range_y", "axis range"),
+    ("table", "data and axes|bridge"), ("analyze", "entropy|arrhenius"),
+    ("stacking", "stack|積み重ね"), ("palette", "color|style|appearance|色|スタイル"),
+    ("radiation", "radiation|波長|放射"), ("range_xy", "axis|axes|tick|range|軸|目盛"),
+    ("type", "label|text|font|ラベル"), ("export", "export|出力"),
+    ("peaks", "peak|fit|curie|debye|フィット"), ("wave", "background|処理|trace|curve"),
+    ("cell", "lattice|cell|格子"), ("table", "column|data|table|データ"),
+    ("document", "sample|試料"), ("cursor", "position|marker|位置"),
+    ("reverse", "orientation|sweep"), ("expand", "size|geometry|寸法"),
+    ("graph", "display|plot|graph|表示"), ("folder", "structure|構造"),
+    ("legend", "legend|凡例"), ("procedure", "processing|計算"),
+)
+
+
+@lru_cache(maxsize=128)
+def section_icon(title: str, expanded: bool) -> QIcon:
+    """Leave the first 16 units for the shared disclosure chevron."""
+    name = next((key for key, words in _SECTION_SYMBOLS
+                 if any(word in title.lower() for word in words.split("|"))), "settings")
+    chevron = _INTERFACE_ICONS["chevron_down" if expanded else "chevron_right"]
+    symbol = tuple(tuple((x + 18, y) for x, y in path) for path in _INTERFACE_ICONS[name])
+    return QIcon(_LineIcon(chevron + symbol, "text_muted"))
 
 
 def disclosure_icon(expanded: bool) -> QIcon:

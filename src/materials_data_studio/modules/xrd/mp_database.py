@@ -173,7 +173,6 @@ class MaterialsProjectBackend:
     def retrieve_candidates(self, peaks: list[dict], constraints: SearchQuery, settings: CalculationSettings,
                             stop: Event, limit: int, *, scale_limit: float = 0) -> list[Candidate]:
         # Same inverted index and votes as COD, with a bounded d-range expansion.
-        ranked = retrieve(self.connection, peaks, settings, stop, scale_limit=scale_limit)
         remaining = constraints
         formula = None
         formula_elements = set()
@@ -217,6 +216,23 @@ class MaterialsProjectBackend:
         # Keep GLOBAL vote/rarity weights and exact candidate order. SQL filters
         # only avoid irrelevant JSON reads; the final scientific predicate remains.
         with metadata_index(self.connection, self.info, stop) as metadata:
+            vote_ids = None
+            if formula is not None or (allowed and len(allowed) <= 6):
+                # Use the existing element_key index without a DB migration.
+                # The final predicate below remains authoritative.
+                from itertools import combinations
+
+                keys = [",".join(sorted(formula_elements)), ""] if formula is not None else [
+                    ",".join(group) for n in range(1, len(allowed)+1)
+                    for group in combinations(sorted(allowed), n)
+                ]
+                slots = ",".join("?" for _ in keys)
+                vote_ids = {row[0] for row in metadata.execute(
+                    f"SELECT id FROM meta WHERE element_key IN ({slots})", keys)}
+                check_stop(stop)
+                if not vote_ids:
+                    return []
+            ranked = retrieve(self.connection, peaks, settings, stop, scale_limit=scale_limit, vote_ids=vote_ids)
             for offset in range(0, len(ranked), 512):
                 check_stop(stop)
                 identities = [key for key, _ in ranked[offset:offset + 512]]

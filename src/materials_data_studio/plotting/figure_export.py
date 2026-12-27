@@ -44,14 +44,37 @@ def _unique_curve_names(curves: list[CurveSpec]) -> list[str]:
 
 def export_plot_curves(path: Path, spec: PlotSpec, selected_indices: list[int]) -> None:
     """Write selected plotted curves as paired x/y columns, padding shorter curves."""
-    if path.suffix.lower() not in {".csv", ".tsv"}:
-        raise ValueError("Interactive data export supports CSV and TSV files.")
+    if path.suffix.lower() not in {".csv", ".tsv", ".itx"}:
+        raise ValueError("Interactive data export supports CSV, TSV and ITX files.")
     curves = [spec.curves[index] for index in selected_indices]
     if not curves:
         raise ValueError("Select at least one curve to export.")
-    names = _unique_curve_names(curves)
-    delimiter = "," if path.suffix.lower() == ".csv" else "\t"
     from materials_data_studio.core.native_numeric_text import write_columns
+
+    names = _unique_curve_names(curves)
+    if path.suffix.lower() == ".itx":
+        # Each pair keeps its own length. Classic Igor names allow 31 characters.
+        used: set[str] = set()
+        with path.open("w", encoding="ascii", newline="\n") as handle:
+            handle.write("IGOR\n")
+            for curve, base in zip(curves, names, strict=True):
+                name = base[:29]
+                counter = 1
+                while name.lower() in used:
+                    counter += 1
+                    suffix = f"_{counter}"
+                    name = base[:29-len(suffix)] + suffix
+                used.add(name.lower())
+                handle.write(f"WAVES/D {name}_x {name}_y\nBEGIN\n")
+                if write_columns(handle, [curve.x, curve.y], "\t"):
+                    handle.write("END\n")
+                    continue
+                for start in range(0, len(curve.x), 8192):
+                    part = slice(start, start + 8192)
+                    np.savetxt(handle, np.column_stack((curve.x[part], curve.y[part])), fmt="%.17g", delimiter="\t")
+                handle.write("END\n")
+        return
+    delimiter = "," if path.suffix.lower() == ".csv" else "\t"
 
     row_count = max(len(curve.x) for curve in curves)
     with path.open("w", encoding="utf-8", newline="") as handle:

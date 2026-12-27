@@ -128,6 +128,8 @@ class IgorMatplotlibRenderer:
         graph = document.graph(name)
         layout = document.current.layout.get(name, {})
         view = layout.get("view", {})
+        if graph.window_kind == "Layout":
+            view = {"children": document.current.layout}
         # Per-object visibility is distinct from the legacy all-annotations toggle.
         annotations = tuple(a for a in graph.annotations if layout.get("annotations", {}).get(a.name, {}).get("visible", True))
         render_graph(figure, document.render_source(), replace(graph, annotations=annotations,

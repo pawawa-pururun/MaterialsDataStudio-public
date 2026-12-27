@@ -17,6 +17,7 @@ from materials_data_studio.modules.xrd.peak_fitting.models import (
     PeakReflection,
     ReflectionGroup,
 )
+from materials_data_studio.plotting.palettes import CLASSIC
 from materials_data_studio.version import __version__
 
 FIT_ARRAY_FIELDS = ("x", "observed", "calculated", "background", "residual", "weighted_residual",
@@ -84,6 +85,36 @@ def result_to_state(result: PeakFitResult, *, include_arrays: bool = True) -> di
             else None
         ),
     }
+
+
+def result_revision(result: PeakFitResult):
+    """Share one JSON-compatible revision across Restore, Undo and recovery."""
+    import sys
+
+    from materials_data_studio.core.array_digest import array_digest
+    from materials_data_studio.core.immutable_json import (
+        FrozenDict,
+        FrozenList,
+        fingerprint,
+        freeze,
+    )
+    from materials_data_studio.core.memory import object_sizes
+
+    fields = result_to_state(result, include_arrays=False)
+    for name in FIT_ARRAY_FIELDS:
+        array = np.asarray(getattr(result, name), dtype=bool if name.endswith("_mask") else float)
+        if array.ndim != 1:
+            return freeze(result_to_state(result))
+        values = FrozenList(array.tolist())
+        # Hash the original contiguous values without formatting every float
+        # into decimal text. The session writer still sees normal JSON lists.
+        values._digest = f"{array.dtype.str}:{array.size}:{array_digest(array).hex()}"
+        values._retained_size = sys.getsizeof(values) + len(values) * sys.getsizeof(0.0)
+        fields[name] = values
+    revision = freeze(fields)
+    revision._digest = FrozenDict(fingerprint(fields)).content_digest
+    object_sizes(revision)
+    return revision
 
 
 def result_from_state(state: dict[str, Any]) -> PeakFitResult:
@@ -220,13 +251,12 @@ def export_fit_data(
             "Calculated_relative_intensity": [
                 group.calculated_intensity for group in result.groups
             ],
-            "Fitted_integrated_area": [
+            ("Fobs_squared" if result.statistics.message.startswith("GSAS-II") else "FullProf_intensity" if result.statistics.message.startswith("FullProf") else "Fitted_integrated_area"): [
                 group.fitted_area for group in result.groups
             ],
             "FWHM_deg": [group.fwhm_deg for group in result.groups],
-            "Eta": [
-                result.parameters["eta"].value for _group in result.groups
-            ],
+            **({"Eta": [result.parameters["eta"].value for _group in result.groups]}
+               if "eta" in result.parameters else {}),
             "Enabled": [float(group.enabled) for group in result.groups],
         },
         metadata=[
@@ -295,9 +325,9 @@ def build_fit_figure(result: PeakFitResult):
     figure = Figure(figsize=(7.0, 6.0), dpi=300)
     main = figure.add_subplot(211)
     residual_axis = figure.add_subplot(212, sharex=main)
-    main.plot(result.x, result.observed, color="#334155", linewidth=0.8, label="Observed")
-    main.plot(result.x, result.calculated, color="#DC2626", linewidth=1.4, label="Calculated")
-    main.plot(result.x, result.background, color="#F59E0B", linestyle="--", label="Background")
+    main.plot(result.x, result.observed, color=CLASSIC.observed, linestyle="none", marker="o", markersize=2, label="Observed")
+    main.plot(result.x, result.calculated, color=CLASSIC.fit, linewidth=1.4, label="Calculated")
+    main.plot(result.x, result.background, color=CLASSIC.background, linewidth=1.0, label="Background")
     tick_min = float(np.nanmin(result.observed))
     tick_span = float(np.nanmax(result.observed) - tick_min)
     for group in result.groups:
@@ -308,7 +338,7 @@ def build_fit_figure(result: PeakFitResult):
             color="#2563EB",
             linewidth=0.8,
         )
-    residual_axis.plot(result.x, result.residual, color="#475569", linewidth=0.8)
+    residual_axis.plot(result.x, result.residual, color=CLASSIC.residual, linewidth=0.8)
     residual_axis.axhline(0, color="#94A3B8", linestyle="--", linewidth=0.8)
     main.set_ylabel("Intensity")
     residual_axis.set_xlabel("2θ (deg)")

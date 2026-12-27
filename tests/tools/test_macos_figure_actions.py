@@ -405,3 +405,53 @@ def test_panel_grid_preserves_blank_slots_and_y_sharing() -> None:
     assert sibling["bottom"] == (10, 80) and sibling["left"] == (10, 20)
     update_axes(editor, "xrd_stack", {"left": (3, 4)}, sync=False)
     assert next(a.limits for a in editor.document.graph("reference_1").axes if a.name == "left") == (10, 20)
+
+
+def test_mac_derived_values_follow_explicit_time_column() -> None:
+    import pytest
+
+    from materials_data_studio.macos_graph_analysis import prepare_analysis
+
+    doc = _sample_controller().document
+    y = _make_wave("y_data", [0., 4., 8.])
+    doc.current.waves = (_make_wave("x_data", [0., 2., 4.]), y)
+    for operation, expected in (("differentiate", [2., 2., 2.]), ("integrate", [0., 4., 16.])):
+        change = prepare_analysis(doc, "Graph0", {
+            "operation": operation, "inputs": ["root:y_data"], "destination": "derived",
+        })
+        output = next(w for w in change.state.waves if w.igor_path == "root:derived")
+        np.testing.assert_allclose(output.data, expected)
+        assert output.dimension_scaling == ((0., 2.),)
+        assert doc.render_source().wave("root:derived") is None
+    doc.current.waves = (_make_wave("x_data", [0., 2., 5.]), y)
+    with pytest.raises(ValueError, match="uniform"):
+        prepare_analysis(doc, "Graph0", {"operation": "fft", "inputs": ["root:y_data"], "destination": "freq"})
+
+
+def test_template_unit_conversion_is_numeric_and_dimension_checked() -> None:
+    from threading import Event
+
+    import pytest
+
+    from materials_data_studio.macos_standard_figures import bind_column
+    from materials_data_studio.tools.graph_templates import InputColumn
+
+    wave = _make_wave("signal", [250., 500.])
+    column = InputColumn("Signal", "mV", wave)
+    request = {"units": {"y": "V"}, "convertUnits": True}
+    values, note = bind_column(request, "y", column, "").read("y", allow_gaps=False, cancelled=Event())
+    np.testing.assert_allclose(values, [.25, .5])
+    assert note["unit"] == "V"
+    with pytest.raises(ValueError, match="cannot convert"):
+        bind_column(request, "y", InputColumn("Signal", "K", wave), "")
+
+
+def test_mac_multipage_export_keeps_document_unchanged(tmp_path: Path) -> None:
+    from materials_data_studio.macos_graph_io import panel_pdf
+
+    doc = _sample_controller().document
+    before = doc.current
+    path = tmp_path / "panels.pdf"
+    panel_pdf(path, doc, {"panels": ["Graph0"] * 3, "rowsPerPage": 1, "columns": 2})
+    assert path.read_bytes().count(b"/Type /Page ") == 2
+    assert doc.current is before

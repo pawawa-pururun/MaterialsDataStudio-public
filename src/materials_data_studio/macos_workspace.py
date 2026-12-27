@@ -94,6 +94,7 @@ PREVIOUS_NATIVE_DOCUMENT = "workspaces/macos_previous_document"
 
 class Workspace:
     def __init__(self) -> None:
+        self.saved_versions: dict[Path, tuple[int, int, int]] = {}
         self.plots: dict[str, InteractivePlot] = {}
         self.reset_view: str | None = None
         self.analysis: AnalysisSession | None = None
@@ -290,6 +291,8 @@ class Workspace:
     def start_analysis(self, path: Path | None = None) -> None:
         from materials_data_studio.core.project_state import ProjectState
 
+        if path:
+            self.remember_version(path)
         state = load_session(path) if path else ProjectState()
         window = AnalysisSession(state)
         if self.analysis is not None:
@@ -313,6 +316,7 @@ class Workspace:
         if path is None:
             document = empty_document()
         elif suffix == ".mdsg":
+            self.remember_version(path)
             document = load_graph_document(path)
         elif suffix == ".h5xp":
             document = load_h5xp(path)
@@ -886,9 +890,18 @@ class Workspace:
         if plot is not None:
             from materials_data_studio.tools.graph_workflows import from_plot_spec
 
+            if self.graph_has_changes:
+                raise ValueError("Save the current graph before creating a new one.")
+            document = from_plot_spec(plot)
+            if style_name := request.get("style"):
+                styles = json.loads(str(create_settings().value("macos/style_kits", "{}")))
+                if style_name not in styles:
+                    raise ValueError("Select an available style kit.")
+                controller = GraphController(document, saved=False)
+                figures.apply_style(controller, document.current.graphs[0].name, styles[style_name])
             self.workbench = None
             self.workbench_preview = None
-            self.open_graph_document(from_plot_spec(plot))
+            self.open_graph_document(document)
             return self.snapshot()
         workbench = self.workbench.snapshot()
         spec = self.workbench.preview
@@ -1290,7 +1303,18 @@ class Workspace:
                             "modified": info.st_mtime})
         return {**self.snapshot(include_preview=False), "recovery": entries}
 
+    @staticmethod
+    def version_of(path: Path) -> tuple[int, int, int]:
+        info = path.stat()
+        return info.st_ino, info.st_mtime_ns, info.st_size
+
+    def remember_version(self, path: Path) -> None:
+        self.saved_versions[path.resolve()] = self.version_of(path)
+
     def save(self, path: Path, kind: str | None = None) -> None:
+        previous = self.saved_versions.get(path.resolve())
+        if previous and (not path.exists() or self.version_of(path) != previous):
+            raise ValueError("Document changed on disk. Use Save As to keep both versions.")
         kind = self.kind if kind is None else kind
         if kind == "analysis" and path.suffix.lower() == ".mdss":
             assert self.analysis is not None
@@ -1306,6 +1330,7 @@ class Workspace:
             self.graph_recovery_state = None
         else:
             raise ValueError("Choose .mdss for an analysis session or .mdsg for a graph document.")
+        self.remember_version(path)
         remember_document(path)
 
     def export(self, path: Path, options: dict[str, Any]) -> None:
@@ -1313,7 +1338,11 @@ class Workspace:
             self.export_analysis(path, options)
         elif self.kind == "graph" and (self.selection or path.suffix.lower() == ".h5xp"):
             assert self.editor is not None
-            if "panels" in options:
+            if "panels" in options and options.get("rowsPerPage") and path.suffix.lower() == ".pdf":
+                from materials_data_studio.macos_graph_io import panel_pdf
+
+                panel_pdf(path, self.editor.document, options)
+            elif "panels" in options:
                 doc, page = figures.panel_grid(
                     self.editor.document, options["panels"], options["columns"], annotate=True,
                     sharing=options.get("sharing", "none"))
@@ -1333,7 +1362,7 @@ class Workspace:
         if spec is None or not spec.curves:
             raise ValueError("There is no analysis plot to export.")
         suffix = path.suffix.lower()
-        if suffix in {".csv", ".tsv"}:
+        if suffix in {".csv", ".tsv", ".itx"}:
             indices = options.get("curves", list(range(len(spec.curves))))
             if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(spec.curves) for i in indices):
                 raise ValueError("Select valid curves to export.")
@@ -1462,6 +1491,7 @@ class Workspace:
             "analysisPath": str(self.analysis.state.path) if self.analysis and self.analysis.state.path else None,
             "graphPath": str(self.editor.path) if self.editor and self.editor.path else None,
             "analysisDirty": bool(self.analysis and self.analysis.state.modified),
+            "styleKits": self.style_kit_list(),
             "graphDirty": self.graph_has_changes,
             "graphTargets": [dict(id=g.name, name=g.name, detail=" / ".join(
                 a.label_raw for a in g.axes if a.name in {"bottom", "left"} and a.label_raw))
@@ -1469,7 +1499,12 @@ class Workspace:
             "pinnedPaths": [item.path for item in history_items if item.pinned],
             "update": self.updates.snapshot(),
             "importPreview": self.import_preview,
-            "cifStructure": self.cif_structure.snapshot() if self.cif_structure else None,
+            "cifStructure": {**self.cif_structure.snapshot(), "measurements": {
+                d.dataset_id: d.display_name for d in self.analysis.state.datasets
+                if d.visible and d.module_type.value == "xrd" and not d.metadata.get("is_simulated_phase")
+                and not d.metadata.get("phase_annotation") and not d.metadata.get("is_reference_pattern")
+                and {"x", "intensity"} <= d.raw_data.keys()
+            }} if self.cif_structure and self.analysis else None,
             "recents": [item.path for item in history_items],
             "hasAnalysis": self.analysis is not None,
             "hasGraph": self.editor is not None,
@@ -1620,7 +1655,6 @@ class Workspace:
                     + [dict(id=f"custom:{name}", name=name, detail="custom", colors=colors[:6])
                        for name, colors in sorted(self.custom_palettes().items())]
                 ),
-                styleKits=self.style_kit_list(),
                 workflowRecipes=self.workflow_recipe_list(),
                 hasCopiedStyle=self.copied_style is not None,
                 preflightIssues=figures.preflight(graph, document) if graph else [],
@@ -1952,10 +1986,43 @@ class Workspace:
             self.editor.commit(self.editor.document.current, doc.current, "Arrange Panels")
             self.selection = page_name
             self.table_name = ""
-        elif action == "graph_analysis_info" and self.kind == "graph":
+        elif action == "graph_analysis_info" and self.kind == "graph" and self.editor is not None:
             from materials_data_studio.macos_graph_analysis import catalogue
 
-            return {**self.snapshot(include_preview=False), "graphAnalysisOptions": catalogue()}
+            document = self.editor.document
+            env = document.current.environment
+            history = [r["source"] for r in env.get("command_recipe", [])
+                       if r.get("replayable") and r.get("interpreter") == "MDS command subset"]
+            history.extend(r["script"] for r in env.get("operation_history", [])
+                           if r.get("replayable") and isinstance(r.get("script"), str))
+            issues = [f"{d.code} · {d.property}: {d.message}" for d in
+                      document.compatibility(self.selection).diagnostics] if self.selection else []
+            return {**self.snapshot(include_preview=False), "graphAnalysisOptions": catalogue(),
+                    "scripts": history, "compatibilityNotes": issues}
+        elif action == "graph_roi" and self.kind == "graph" and self.editor is not None:
+            from materials_data_studio.tools.graph_workflows import image_roi
+
+            document = self.editor.document
+            bounds = [float(value) for value in request["bounds"].replace(",", " ").split()]
+            if len(bounds) != 4 or not all(map(math.isfinite, bounds)):
+                raise ValueError("Enter X min, X max, Y min, Y max.")
+            after = image_roi(document, request["wave"], (bounds[0], bounds[1], bounds[2], bounds[3]),
+                              request["operation"], request["name"])
+            self.editor.commit(document.current, after, "Image ROI")
+        elif action == "graph_share" and self.kind == "graph" and self.editor is not None:
+            from materials_data_studio.tools.graph_document import save_graph_document
+            from materials_data_studio.tools.graph_workflows import sharing_copy
+
+            shared = sharing_copy(self.editor.document, [self.selection])
+            summary = [g.name for g in shared.current.graphs] + [w.igor_path for w in shared.render_source().waves]
+            if not request.get("path"):
+                return {**self.snapshot(include_preview=False), "sharingNames": summary}
+            destination = Path(request["path"])
+            if self.editor.path and destination.resolve() == self.editor.path.resolve():
+                raise ValueError("Choose a separate file for sharing.")
+            if request.get("reviewed") != summary:
+                raise ValueError("Review the contents of the sharing copy first.")
+            save_graph_document(destination, shared)
         elif action == "graph_analysis" and self.kind == "graph" and self.editor is not None:
             from materials_data_studio.macos_graph_analysis import prepare_analysis
 

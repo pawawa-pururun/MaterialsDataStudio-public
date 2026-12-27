@@ -4,9 +4,11 @@
 
 XRD・MPMS・PPMSの測定データを読み込み、比較・解析し、独立したGraph Editorで発表・論文用の図を作るデスクトップアプリです。
 
-**現行版：0.18.4 · Windows 11/10 x64・Linux x86_64・macOS 15以降のApple Silicon対応。**
+**[▶ 30秒で見る Materials Data Studio（日本語・MP4）](media/MDS_v2_30s_JA.mp4)**
 
-v0.18.4では、Graph Editorで27種類の標準テンプレートや自作の図を使い、測定データを差し替えて作図できます。書式だけの保存・適用にも対応しました。Windowsでは5形式のファイルアイコンを刷新しました。Apple Silicon MacのSwiftUI版ではFinderからXY・RAS・RASXを直接XRDに追加できます。今回は未署名・未公証のDMGから更新してください。
+**現行版：0.18.7 · Windows 11/10 x64・Linux x86_64・macOS 15以降のApple Silicon対応。**
+
+Windows・Linux版では、見出しの文字をクリックして設定欄を開閉できます。Windows版では、MDSを既定のアプリにしたRAS・RASXファイルの専用アイコンが表示されない問題を修正しました。Apple Silicon版の機能範囲は[対応状況](docs/cross_platform.md)をご覧ください。
 
 この版で新しく保存するセッションは、新形式に対応するv0.15.2以降の版で開いてください。
 旧版でも作業を続ける場合は、元ファイルを別に保管してください。

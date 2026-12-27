@@ -8,6 +8,7 @@ struct WorkbenchEditor: View {
     @State private var parameter = ""
     @State private var condition = "temperature_k"
     @State private var recipe = ""
+    @AppStorage("recipeFigureStyle") private var figureStyle = ""
     @State private var selectedRow: Int?
     @State private var confirmApply = false
     @State private var samples: [SampleDraft] = []
@@ -199,6 +200,13 @@ struct WorkbenchEditor: View {
                 .frame(maxHeight: 75)
             }
             if recipe == workbench.recipe, let preview = model.workbenchPreview {
+                HStack {
+                    Picker("Figure style", selection: $figureStyle) {
+                        Text("Default").tag("")
+                        ForEach(model.workspace.styleKits ?? []) { Text($0.name).tag($0.id) }
+                    }
+                    Button("Open in Graph Editor") { submit("figure", values: ["style": figureStyle]) }
+                }
                 AnalysisPreview(model: model, image: preview, info: model.workbenchPlotInfo)
                     .frame(maxWidth: .infinity, maxHeight: 175)
                     .accessibilityLabel("Recipe Figure Preview")

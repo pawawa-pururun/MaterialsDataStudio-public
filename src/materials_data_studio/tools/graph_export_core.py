@@ -77,6 +77,9 @@ def save_graphics(path: Path, document: EditableGraphDocument, name: str,
         raise ValueError("DPI must be between 10 and 2400.")
     renderer = IgorMatplotlibRenderer()
     size = settings.size_inches or renderer.export_size(document.graph(name))
+    if settings.size_inches is None and document.graph(name).window_kind == "Layout" and max(size) > 100:
+        factor = 100 / max(size)
+        size = (size[0] * factor, size[1] * factor)
     if len(size) != 2 or not all(math.isfinite(v) and 0 < v <= 100 for v in size):
         raise ValueError("Width and height must be positive and no greater than 100 inches.")
     if settings.format in RASTER and size[0] * size[1] * settings.dpi**2 > 80_000_000:

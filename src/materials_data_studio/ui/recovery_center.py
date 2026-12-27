@@ -54,7 +54,7 @@ class RecoveryCenter(QDialog):
         recover.setDefault(True)
         delete = QPushButton("Delete selected…")
         delete.clicked.connect(self.delete)
-        button_role(delete, "stop")
+        button_role(delete, "delete")
         for button in (refresh, recover, delete):
             row.addWidget(button)
         layout.addLayout(row)

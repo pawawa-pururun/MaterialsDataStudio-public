@@ -250,6 +250,7 @@ struct PanelEditor: View {
     @ObservedObject var model: WorkspaceModel
     @Environment(\.dismiss) private var dismiss
     @State private var columns = 2
+    @State private var rowsPerPage = 0
     @State private var names = ["", "", "", ""]
     @State private var format = "pdf"
     @State private var title = "Figure"
@@ -350,9 +351,13 @@ struct PanelEditor: View {
                     Text("PDF").tag("pdf")
                     Text("SVG").tag("svg")
                 }.labelsHidden().frame(width: 86)
+                if format == "pdf" {
+                    Stepper(rowsPerPage == 0 ? "Single page" : "\(rowsPerPage) rows/page",
+                            value: $rowsPerPage, in: 0...22)
+                }
                 Button("Export…") {
                     guard let path = model.destination(suffix: format) else { return }
-                    let options: [String: Any] = ["panels": names, "columns": columns, "sharing": sharing]
+                    let options: [String: Any] = ["panels": names, "columns": columns, "sharing": sharing, "rowsPerPage": format == "pdf" ? rowsPerPage : 0]
                     perform("export", ["path": path, "options": options])
                 }.disabled(!ready)
                 Text("Export adds letters.").font(.caption).foregroundStyle(.secondary)

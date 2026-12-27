@@ -67,7 +67,7 @@ MDSのタスクバーアイコンを右クリックすると、材料解析・Gr
 | `release-manifest.json` | ReleaseファイルのSHA-256一覧 |
 | `...full.nupkg` / `releases.win.json` | 開発者・将来のupdater用。通常の導入には使いません |
 
-例：`Get-FileHash -Algorithm SHA256 .\MaterialsDataStudio-v0.18.4-Setup.exe`。
+例：`Get-FileHash -Algorithm SHA256 .\MaterialsDataStudio-v0.18.7-Setup.exe`。
 表示された値を `release-manifest.json` 内の該当ファイルの `sha256`と比較します。
 
 ## ソフト内での更新

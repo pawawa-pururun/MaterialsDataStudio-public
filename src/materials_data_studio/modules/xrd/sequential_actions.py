@@ -1,6 +1,7 @@
 """Toolkit-independent setup, checks and exports for sequential refinement."""
 
 import math
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 
@@ -33,6 +34,12 @@ def preflight(requests, cancel):
             break
         try:
             config, _ = configuration(dataset, phase, replace(options, background="No background"), row, [], cancel, cache)
+            if config.gsas:
+                from .gsas import check_installation
+                check_installation(config.gsas)
+                if not any(stage.enabled for stage in options.stages):
+                    raise ValueError("Enable a refinement stage.")
+                continue
             groups = group_reflections(config.reflections, fwhm_deg=config.parameters["fwhm"].value,
                                        grouping_factor=config.grouping_factor, fit_range=config.fit_range,
                                        excluded_ranges=config.excluded_ranges)
@@ -54,10 +61,12 @@ def preflight(requests, cancel):
 def template_strategy(configuration, result, background):
     from materials_data_studio.modules.xrd.sequential import PARAMETERS, Stage, Strategy
 
-    parameters = {key: configuration.parameters[key] for key in PARAMETERS if key in configuration.parameters}
+    parameters = {key: param for key, param in configuration.parameters.items()
+                  if key in PARAMETERS or (key.startswith("P") and "." in key)}
     seeds = result.parameters if result is not None else parameters
     options = Strategy(
         preset="Custom", phase_id=configuration.phase_id, radiation=configuration.radiation,
+        gsas=deepcopy(configuration.gsas), models=deepcopy(configuration.models),
         wavelength=seeds["wavelength"].value, alpha2_ratio=configuration.alpha2_ratio,
         peak_grouping=configuration.grouping_factor, fit_range=configuration.fit_range,
         excluded=configuration.excluded_ranges, weighting=configuration.weighting, loss=configuration.loss,
@@ -123,13 +132,17 @@ def validated_strategy(data):
         raise ValueError("Wavelength must be positive.")
     if not any(stage.enabled for stage in strategy.stages):
         raise ValueError("Enable at least one refinement stage.")
+    allowed = set(PARAMETERS)
+    if strategy.models:
+        from .le_bail_phases import extra_parameters
+        allowed.update(extra_parameters(strategy.models))
     for stage in strategy.stages:
         if (stage.cycles < 1 or stage.max_evaluations < 1 or not math.isfinite(stage.tolerance)
-                or stage.tolerance <= 0 or set(stage.refine) - set(PARAMETERS)):
+                or stage.tolerance <= 0 or set(stage.refine) - allowed):
             raise ValueError("Invalid refinement stage.")
     if (any(policy not in POLICIES for policy in strategy.policies.values())
             or not all(math.isfinite(value) for value in strategy.values.values())
-            or (set(strategy.values) | set(strategy.bounds) | set(strategy.policies)) - set(PARAMETERS)):
+            or (set(strategy.values) | set(strategy.bounds) | set(strategy.policies)) - allowed):
         raise ValueError("Invalid parameter settings.")
     for pair in [*strategy.bounds.values(), *strategy.excluded, *([strategy.fit_range] if strategy.fit_range is not None else [])]:
         if len(pair) != 2 or not all(map(math.isfinite, pair)) or pair[0] >= pair[1]:
@@ -141,6 +154,7 @@ def pattern_settings(dataset_id, phase_id, options, result):
     from materials_data_studio.modules.xrd.peak_fitting.export import result_to_state
 
     return {
+        "gsas": deepcopy(options.gsas), "models": deepcopy(options.models),
         "selected_dataset_id": dataset_id, "selected_phase_id": phase_id,
         "fit_range": list(options.fit_range) if options.fit_range else [], "excluded_ranges": options.excluded,
         "intensity_mode": "independent", "grouping_factor": options.peak_grouping, "radiation": options.radiation,
@@ -156,7 +170,7 @@ def pattern_parameters(parameters, options):
             parameter.value = options.values[name]
         if name in options.bounds:
             parameter.lower, parameter.upper = options.bounds[name]
-        parameter.refine = any(stage.enabled and name in stage.refine for stage in options.stages)
+        parameter.refine = any(stage.enabled and (name in stage.refine or name.split(".")[-1] in stage.refine) for stage in options.stages)
     if options.wavelength is not None and "wavelength" in parameters:
         parameters["wavelength"].value = options.wavelength
     return parameters

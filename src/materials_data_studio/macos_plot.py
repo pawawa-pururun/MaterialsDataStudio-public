@@ -183,6 +183,21 @@ class InteractivePlot:
                 ratio = span / (original[i + 1] - original[i])
                 if not 1e-10 <= ratio <= 100 or (flags[i // 2] and max(map(abs, bounds[i:i+2])) > 300):
                     raise ValueError("Plot limits outside supported range.")
+        if request.get("fitY"):
+            for widget, bounds in zip(self.widgets, ranges, strict=True):
+                values = []
+                for item in widget.listDataItems():
+                    if not item.isVisible():
+                        continue
+                    x, y = item.getData()
+                    if x is not None and y is not None and len(x) == len(y):
+                        visible = y[(x >= bounds[0]) & (x <= bounds[1]) & np.isfinite(y)]
+                        if visible.size:
+                            values.extend([float(visible.min()), float(visible.max())])
+                if values:
+                    low, high = min(values), max(values)
+                    margin = (high - low or abs(low) or 1.) * .05
+                    bounds[2:] = [low - margin, high + margin]
         self._set_ranges(ranges)
         self.grid = grid
         for widget in self.widgets:

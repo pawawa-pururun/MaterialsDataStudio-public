@@ -20,6 +20,7 @@ struct WorkspacePreferencesData: Decodable, Equatable {
 
 struct PlotPreferences: Decodable, Equatable {
     var switches: [String: Bool]
+    var fonts: [String: String] = [:]
     var numbers: [String: Double]
     var light: [String: String]
     var dark: [String: String]
@@ -38,7 +39,9 @@ struct PlotPreferences: Decodable, Equatable {
         switches = [:]
         numbers = [:]
         for field in fields.allKeys where field.stringValue != "light" && field.stringValue != "dark" {
-            if field.stringValue.hasPrefix("show_") {
+            if field.stringValue.hasSuffix("_font") {
+                fonts[field.stringValue] = try fields.decode(String.self, forKey: field)
+            } else if field.stringValue.hasPrefix("show_") {
                 switches[field.stringValue] = try fields.decode(Bool.self, forKey: field)
             } else {
                 numbers[field.stringValue] = try fields.decode(Double.self, forKey: field)
@@ -49,6 +52,7 @@ struct PlotPreferences: Decodable, Equatable {
     var request: [String: Any] {
         var result: [String: Any] = ["light": light, "dark": dark]
         switches.forEach { result[$0.key] = $0.value }
+        fonts.forEach { result[$0.key] = $0.value }
         numbers.forEach { result[$0.key] = $0.value }
         return result
     }
@@ -206,6 +210,14 @@ struct WorkspacePreferences: View {
     private func plotGeometry(_ plot: Binding<PlotPreferences>) -> some View {
         Form {
             Section("Text Size (pt)") {
+                ForEach(["axis_label_font", "tick_label_font"], id: \.self) { key in
+                    Picker(key == "axis_label_font" ? "Axis font" : "Tick font", selection: Binding(
+                        get: { plot.wrappedValue.fonts[key] ?? "Arial" },
+                        set: { plot.wrappedValue.fonts[key] = $0 }
+                    )) {
+                        ForEach(Array(Set(NSFontManager.shared.availableFontFamilies + Array(plot.wrappedValue.fonts.values))).sorted(), id: \.self) { Text($0).tag($0) }
+                    }
+                }
                 number("Plot Title", "title_font_size", plot.numbers)
                 number("Axis Labels", "axis_label_font_size", plot.numbers)
                 number("Tick Labels", "tick_label_font_size", plot.numbers)
@@ -261,9 +273,10 @@ struct WorkspacePreferences: View {
         ColorPicker(label, selection: Binding(
             get: {
                 let hex = values.wrappedValue[key, default: "#000000"]
-                let rgb = Int(hex.dropFirst(), radix: 16) ?? 0
+                let raw = Int(hex.dropFirst(), radix: 16) ?? 0
+                let rgb = hex.count == 9 ? raw >> 8 : raw
                 return Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255,
-                             blue: Double(rgb & 255) / 255)
+                             blue: Double(rgb & 255) / 255, opacity: hex.count == 9 ? Double(raw & 255) / 255 : 1)
             },
             set: { color in
                 guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
@@ -271,8 +284,9 @@ struct WorkspacePreferences: View {
                     Int((min(max($0, 0), 1) * 255).rounded())
                 }
                 values.wrappedValue[key] = String(format: "#%02X%02X%02X", components[0], components[1], components[2])
+                if rgb.alphaComponent < 1 { values.wrappedValue[key]?.append(String(format: "%02X", Int((rgb.alphaComponent * 255).rounded()))) }
             }
-        ), supportsOpacity: false)
+        ), supportsOpacity: true)
     }
 
     private func selectIgor(_ binding: Binding<String>) {

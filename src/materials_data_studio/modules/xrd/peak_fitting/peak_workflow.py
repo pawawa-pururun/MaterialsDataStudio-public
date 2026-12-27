@@ -18,8 +18,8 @@ from materials_data_studio.core.models import (
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.modules.xrd.cif_backend import (
     CifDocument,
+    extract_cell,
     extract_cif_symmetry,
-    extract_cif_tables,
 )
 from materials_data_studio.modules.xrd.peak_fitting.configuration import (
     initial_parameters,
@@ -28,7 +28,7 @@ from materials_data_studio.modules.xrd.peak_fitting.configuration import (
 from materials_data_studio.modules.xrd.peak_fitting.export import (
     export_analysis_log,
     export_fit_data,
-    result_to_state,
+    result_revision,
 )
 from materials_data_studio.modules.xrd.peak_fitting.models import (
     FitConfiguration,
@@ -43,6 +43,7 @@ from materials_data_studio.modules.xrd.transforms import (
     normalization_factor,
     process_intensity,
 )
+from materials_data_studio.plotting.palettes import CLASSIC
 from materials_data_studio.plotting.plot_spec import CurveSpec, PlotSpec
 
 LOGGER = logging.getLogger(__name__)
@@ -102,6 +103,9 @@ class PeakWorkflow:
 
     def _phase(self: Any) -> Dataset | None:
         phase_id = self.phase_combo.currentData()
+        if self.models and phase_id == self.models[0]["id"]:
+            from ..le_bail_phases import model_dataset
+            return model_dataset(self.models[0])
         return next(
             (
                 dataset
@@ -121,7 +125,7 @@ class PeakWorkflow:
             raise ValueError("TOF datasets are not supported by this Bragg-angle fit.")
         x = np.asarray(dataset.array("x"), dtype=float)
         raw = np.asarray(dataset.array("intensity"), dtype=float)
-        if getattr(self, "sequence_apply", None) is not None:
+        if hasattr(self, "_fit_background") or getattr(self, "sequence_apply", None) is not None:
             return x, raw
         y = process_intensity(
             x,
@@ -148,18 +152,27 @@ class PeakWorkflow:
         if dataset is None or phase is None:
             return {}
         document = phase_document(phase)
-        cell, _sites, _warnings = extract_cif_tables(document)
+        cell = extract_cell(document)
         symmetry = extract_cif_symmetry(document)
         _x, y = self._experimental_arrays(dataset)
-        return initial_parameters(phase, cell, symmetry, float(dataset.metadata.get("wavelength_a", 1.540598)), y)
+        from ..le_bail_phases import extra_parameters
+        return {**initial_parameters(phase, cell, symmetry, float(dataset.metadata.get("wavelength_a", 1.540598)), y),
+                **extra_parameters(self.models)}
 
     def _phase_document(self: Any, phase: Dataset) -> CifDocument:
         return phase_document(phase)
 
     def _reflections(self: Any):
+        if self._engine_options():
+            return ()
         phase = self._phase()
         if phase is None:
             return ()
+        if self.models:
+            from ..le_bail_phases import reflections
+            parameters = self._current_table_parameters()
+            wavelength = parameters["wavelength"].value if "wavelength" in parameters else 1.540598
+            return reflections(self.models, wavelength, self.fit_max.value())
         return reflections_from_metadata(
             phase_id=phase.dataset_id,
             phase_name=phase.display_name,
@@ -169,35 +182,40 @@ class PeakWorkflow:
             intensities=list(phase.metadata.get("stick_intensity", [])),
         )
 
-    def _configuration(self: Any) -> FitConfiguration:
+    def _configuration(self: Any, *, defer=False) -> FitConfiguration:
         dataset, phase = self._dataset(), self._phase()
         if dataset is None or phase is None or not self.phase_enabled.isChecked():
-            raise ValueError("Select and enable an experimental dataset and CIF phase.")
+            raise ValueError("Select a measurement and enable a phase.")
         x, y = self._experimental_arrays(dataset)
         document = phase_document(phase)
-        cell, _sites, _warnings = extract_cif_tables(document)
+        cell = extract_cell(document)
         symmetry = extract_cif_symmetry(document)
-        current_background = dataset.processed_data.get("background")
-        if current_background is not None:
-            normalization = NormalizationMode(
-                str(dataset.metadata.get("normalization", "none"))
-            )
-            scale = float(dataset.metadata.get("scale", 1.0))
-            offset = float(dataset.metadata.get("offset", 0.0))
-            raw = np.asarray(dataset.array("intensity"), dtype=float)
-            if dataset.metadata.get("background_enabled", False):
-                current_background = np.full_like(raw, offset)
-            else:
-                current_background = (
-                    np.asarray(current_background, dtype=float)
-                    * normalization_factor(x, raw, normalization)
-                    * scale
-                    + offset
-                )
-        else:
-            current_background = np.zeros_like(y)
         if getattr(self, "sequence_apply", None) is not None:
             current_background = self.sequence_background if self.sequence_background is not None else np.zeros_like(y)
+        elif defer:
+            current_background = None
+        elif hasattr(self, "_fit_background"):
+            current_background = self._fit_background(y)
+        else:
+            current_background = dataset.processed_data.get("background")
+            if current_background is not None:
+                normalization = NormalizationMode(
+                    str(dataset.metadata.get("normalization", "none"))
+                )
+                scale = float(dataset.metadata.get("scale", 1.0))
+                offset = float(dataset.metadata.get("offset", 0.0))
+                raw = np.asarray(dataset.array("intensity"), dtype=float)
+                if dataset.metadata.get("background_enabled", False):
+                    current_background = np.full_like(raw, offset)
+                else:
+                    current_background = (
+                        np.asarray(current_background, dtype=float)
+                        * normalization_factor(x, raw, normalization)
+                        * scale
+                        + offset
+                    )
+            else:
+                current_background = np.zeros_like(y)
         uncertainty = next(
             (
                 np.asarray(dataset.array(name), dtype=float)
@@ -214,7 +232,7 @@ class PeakWorkflow:
             phase.source_filename,
             x,
             y,
-            self._reflections(),
+            () if defer else self._reflections(),
             cell,
             symmetry.crystal_system,
             self._current_table_parameters(),
@@ -235,6 +253,7 @@ class PeakWorkflow:
             le_bail_cycles=self.le_bail_cycles.value(),
             radiation=self.radiation.currentData(),
             alpha2_ratio=self.alpha2_ratio.value(),
+            gsas=self._engine_options(), space_group=symmetry.name, models=self.models,
         )
 
     def apply_result(self: Any, selected: set[str]) -> object:
@@ -258,7 +277,7 @@ class PeakWorkflow:
             return
         context = self._analysis_context()
         metadata = [
-            "CIF-constrained whole-pattern peak fitting",
+            "XRD Peak Fitting",
             f"Source dataset: {context['source_dataset']}",
             f"Source CIF: {context['source_cif']}",
             "Residual definition: observed - calculated",
@@ -277,12 +296,16 @@ class PeakWorkflow:
             "source_phase_uuid": phase.dataset_id if phase else "",
             "fit_range": [self.fit_min.value(), self.fit_max.value()],
             "excluded_ranges": [list(value) for value in self._excluded_ranges()],
-            "fitting_model": "CIF-constrained symmetric pseudo-Voigt peak groups",
+            "fitting_model": (self._engine_options().get("backend", "GSAS-II") if self._engine_options() else "MDS")+" Le Bail",
+            "phases":self.models,
             "radiation": self.radiation.currentData(),
             "alpha2_ratio": self.alpha2_ratio.value(),
             "shift_model": "2theta_Bragg + zero_shift + displacement*cos(theta_B)",
             "background_model": "current",
-            "background_algorithm": "fixed current processed background",
+            "background_algorithm": ("Sequence" if self.sequence_apply is not None else
+                                     "External engine" if self._engine_options() else
+                                     self.background_mode.currentText() if hasattr(self, "_fit_background")
+                                     else "fixed current processed background"),
             "background_order": 0,
             "intensity_mode": str(self.intensity_mode.currentData()),
             "weighting_mode": str(self.weighting.currentData()),
@@ -292,6 +315,12 @@ class PeakWorkflow:
                 for name, parameter in initial_parameters.items()
             },
         }
+
+    def _snapshot_result(self: Any, result):
+        if getattr(self, "_snapshot_owner", None) is not result:
+            self._result_snapshot = result_revision(result)
+            self._snapshot_owner = result
+        return self._result_snapshot
 
     def serialize_state(self: Any) -> dict[str, Any]:
         """Return all configuration and optional fitted arrays for a session."""
@@ -314,6 +343,7 @@ class PeakWorkflow:
             parameters = {}
             exclusions = []
         return {
+            "gsas": self._engine_options(), "models": self.models,
             "selected_dataset_id": self.dataset_combo.currentData(),
             "selected_phase_id": self.phase_combo.currentData(),
             "phase_enabled": self.phase_enabled.isChecked(),
@@ -331,7 +361,7 @@ class PeakWorkflow:
             "loss": self.loss.currentData(),
             "splitter_sizes": self.splitter.sizes(),
             "last_result": (
-                result_to_state(self._result) if self._result is not None else None
+                self._snapshot_result(self._result) if self._result is not None else None
             ),
         }
 
@@ -393,6 +423,17 @@ class PeakWorkflow:
                         self._area_refine.get(group.group_id, True),
                     ),
                 )
+        if self._engine_options():
+            from ..gsas import CELL, expanded_flags, refinement_key
+            flags = self._engine_options()["refine"]
+            parameters = {key: value for key, value in parameters.items() if key in (*CELL, "wavelength", "zero_shift") or (key.startswith("P") and "." in key)}
+            for key, value in parameters.items():
+                value.refine = refinement_key(key) in expanded_flags(flags)
+                if key == "wavelength" and self.radiation.currentData() == "Cu Kα1/2":
+                    value.refine = False
+            if supplied:
+                parameters.update({key: value for key, value in supplied.items()
+                                   if key not in {"fwhm", "eta", "phase_scale", "displacement"} and not key.startswith("area_")})
         self._fill_parameter_table(parameters)
 
     @staticmethod
@@ -437,7 +478,7 @@ class PeakWorkflow:
         self.loss.setCurrentIndex(self.loss.findData("linear"))
         self._set_full_range(refresh=False)
         self._rebuild_parameters({})
-        self.status.setPlainText("Restored original CIF and dataset starting values.")
+        self.status.setPlainText("Restored initial phase and dataset values.")
         self._refresh_plots()
 
     def _reflection_at(self: Any, x: float, tolerance: float) -> tuple[float, str] | None:
@@ -471,6 +512,8 @@ class PeakWorkflow:
             if np.isfinite(group.fitted_d_a)
             else group.calculated_d_a
         )
+        engine = self._engine_options()
+        phase_area = "Fobs²" if engine and engine.get("backend") != "FullProf" else "area"
         return float(positions[index]), (
             f"{group.phase_name} — Group {group.group_id}\n"
             f"hkl: {hkl}\n"
@@ -478,10 +521,10 @@ class PeakWorkflow:
             f"{fitted_position:.7g} deg\n"
             f"d calc/fit: {group.calculated_d_a:.7g} / {fitted_d:.7g} Å\n"
             f"Icalc: {group.calculated_intensity:.7g}; "
-            f"area: {group.fitted_area:.7g}"
+            f"{phase_area}: {group.fitted_area:.7g}"
         )
 
-    def _fit_preview(self: Any, x, observed, calculate=preview_pattern):
+    def _fit_preview(self: Any, x, observed, calculate=preview_pattern, *, prepared=None):
         # Reuse the solved arrays. Re-evaluating a preview can change refined areas.
         if self._result is not None:
             result = self._result
@@ -489,7 +532,12 @@ class PeakWorkflow:
             calculated, background, groups = result.calculated, result.background, result.groups
         else:
             try:
-                calculated, background, groups = calculate(self._configuration())
+                if prepared is not None:
+                    calculated, background, groups = prepared
+                elif self._engine_options():
+                    calculated, background, groups = np.full_like(observed, np.nan), np.zeros_like(observed), []
+                else:
+                    calculated, background, groups = calculate(self._configuration())
             except Exception:
                 calculated = np.zeros_like(observed)
                 background = np.zeros_like(observed)
@@ -504,9 +552,9 @@ class PeakWorkflow:
                     observed,
                     "Observed",
                     PlotStyle(
-                        color="#334155",
-                        line_width=0.8,
-                        marker="none",
+                        color=CLASSIC.observed,
+                        line_style="none", marker_size=2,
+                        marker="o",
                         legend_text="Observed",
                     ),
                 ),
@@ -515,7 +563,7 @@ class PeakWorkflow:
                     calculated,
                     "Calculated",
                     PlotStyle(
-                        color="#DC2626",
+                        color=CLASSIC.fit,
                         line_width=1.5,
                         marker="none",
                         legend_text="Calculated",
@@ -526,18 +574,18 @@ class PeakWorkflow:
                     background,
                     "Background",
                     PlotStyle(
-                        color="#F59E0B",
-                        line_style="--",
+                        color=CLASSIC.background,
+                        line_style="-",
                         line_width=1.2,
                         marker="none",
                         legend_text="Background",
                     ),
                 ),
             ],
-            title="Observed, calculated, background, and CIF reflection ticks",
+            title="Observed, calculated, background, and reflection ticks",
         )
         residual = CurveSpec(x, observed - calculated, "Residual",
-                             PlotStyle(color="#475569", line_width=0.9, marker="none"))
+                             PlotStyle(color=CLASSIC.residual, line_width=0.9, marker="none"))
         residual_spec = PlotSpec(main_spec.x_label, "Residual", [residual], legend_enabled=False)
         return main_spec, residual_spec, groups
 
@@ -561,11 +609,17 @@ class PeakWorkflow:
                     else "not meaningful"
                 )
             ),
-            f"Optimizer evaluations: {statistics.evaluations}",
-            f"Le Bail cycles: {statistics.cycles}",
+            *([f"Optimizer evaluations: {statistics.evaluations}", f"Le Bail cycles: {statistics.cycles}"]
+              if not self._engine_options() else []),
         ]
         if result.warnings:
             lines.extend(["", "Warnings:", *result.warnings])
+        if result.correlation_matrix is not None:
+            pairs = [(float(result.correlation_matrix[i, j]), left, right)
+                     for i, left in enumerate(result.correlation_names)
+                     for j, right in enumerate(result.correlation_names[:i])]
+            lines.extend(f"r({left}, {right}) = {value:.4f}"
+                         for value, left, right in sorted(pairs, key=lambda p: -abs(p[0]))[:12])
         self.status.setPlainText("\n".join(lines))
 
     @staticmethod

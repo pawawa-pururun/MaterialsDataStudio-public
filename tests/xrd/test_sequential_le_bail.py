@@ -410,3 +410,62 @@ def test_sequence_pattern_bulk_selection_preserves_conditions(qtbot, monkeypatch
     assert len(window.sequence.patterns) == 3
     assert [row.condition for row in window.sequence.patterns] == [0., 2., 7.]
     assert not any(row.enabled for row in window.sequence.patterns)
+
+def test_condition_map_preserves_knots_gaps_and_new_values():
+    from materials_data_studio.modules.xrd.sequential_results import _condition_map
+
+    coords = np.array([0., .5, 1.75, 3.])
+    matrix = np.array([[0., np.nan], [1., 7.], [np.nan, 8.], [4., 3.]])
+    for delta in (0., 1.):
+        values = matrix + delta
+        samples, grid = _condition_map(values, coords, .25, 14)
+        expected = np.column_stack([np.interp(samples, coords, col, right=np.nan) for col in values.T])
+        np.testing.assert_allclose(grid, expected, equal_nan=True)
+        samples[0] = -2.
+        assert _condition_map(values, coords, .25, 14)[0][0] == 0.
+
+
+def test_native_and_reference_series_lattice_and_rwp(monkeypatch):
+    from materials_data_studio.modules.xrd import native_xrd
+
+    def run():
+        phase, datasets, sequence = synthetic_series()
+        output = []
+        cache: dict[tuple, tuple] = {}
+        for row, data in zip(sequence.patterns, datasets, strict=True):
+            prev = previous_records(sequence, row, sequence.results)
+            rec = refine_pattern(data, phase, sequence.effective(row), row, prev, Event(), lambda *_: None, cache)
+            sequence.commit(row.dataset_id, rec)
+            result = read_fit(rec)
+            assert result is not None
+            output.append([result.parameters["a"].value, result.statistics.r_wp])
+        return output
+
+    measured = run()
+    monkeypatch.setattr(native_xrd, "profile_matrix", lambda *_: None)
+    np.testing.assert_allclose(measured, run(), rtol=1e-8, atol=1e-10)
+
+def test_prefetched_baseline_requires_identical_data_and_settings(monkeypatch):
+    from concurrent.futures import Future
+
+    from materials_data_studio.modules.xrd import sequential
+
+    phase, datasets, sequence = synthetic_series()
+    row = sequence.patterns[0]
+    options = replace(sequence.effective(row), background=sequential.BACKGROUNDS[0])
+    cancel = Event()
+    dataset = datasets[0]
+    observed = dataset.raw_data["intensity"]
+    monkeypatch.setattr(sequential, "arpls_background", lambda y, **kwargs: np.full_like(y, 3.))
+    prepared: Future = Future()
+    prepared.set_result(sequential.prepare_background(observed, options, cancel))
+    monkeypatch.setattr(sequential, "arpls_background", lambda y, **kwargs: np.full_like(y, 5.))
+
+    def background(strategy):
+        config, _ = configuration(dataset, phase, strategy, row, [], cancel, prepared_background=prepared)
+        return config.current_background
+
+    np.testing.assert_array_equal(background(options), 3.)
+    np.testing.assert_array_equal(background(replace(options, smoothness=options.smoothness * 2)), 5.)
+    dataset = replace(dataset, raw_data={**dataset.raw_data, "intensity": observed + 1.})
+    np.testing.assert_array_equal(background(options), 5.)

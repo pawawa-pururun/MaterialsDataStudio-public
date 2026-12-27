@@ -171,7 +171,17 @@ def bind_column(request: dict[str, Any], key: str, column: InputColumn, default_
         if not 1 <= first <= last:
             raise ValueError("Use a one-based range such as 1:50.")
         rows = (first - 1, last)
-    return Binding(column, unit, rows)
+    factor = 1.0
+    if request.get("convertUnits") and column.unit and unit != column.unit:
+        scales = {"": 1., "k": 1e3, "M": 1e6, "m": 1e-3, "µ": 1e-6, "μ": 1e-6, "u": 1e-6, "n": 1e-9, "p": 1e-12}
+        for base in ("V", "A", "T", "s", "g", "K", "Ω", "Hz", "W", "J", "m", "F", "Pa", "eV"):
+            units = {prefix + base: value for prefix, value in scales.items()}
+            if column.unit in units and unit in units:
+                factor = units[column.unit] / units[unit]
+                break
+        else:
+            raise ValueError(f"{key}: cannot convert {column.unit} to {unit}. Use input units.")
+    return Binding(column, unit, rows, factor)
 
 
 def _is_standard_palette(name: str) -> TypeGuard[PaletteId]:

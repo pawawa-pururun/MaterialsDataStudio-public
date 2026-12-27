@@ -4,8 +4,12 @@ import SwiftUI
 struct PeakFitEditor: View {
     @ObservedObject var model: WorkspaceModel
     @Environment(\.dismiss) private var dismiss
-    @State private var tab = "prepare"
     @State private var settings: [String: String] = [:]
+    @State private var editIndex: Int?
+    @State private var phaseName = ""
+    @State private var spaceGroup = ""
+    @State private var cell = ""
+    @State private var appendPhase = true
     @State private var confirmation: FitConfirmation?
     @State private var applied: Set<String> = ["lattice", "profile"]
 
@@ -35,10 +39,10 @@ struct PeakFitEditor: View {
                 }
                 Divider()
                 HStack {
-                    Text(tab == "prepare" ? fit.backgroundStatus : fit.progressLabel)
+                    Text(fit.progressLabel)
                         .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     Spacer()
-                    if fit.busy && tab == "fit" {
+                    if fit.busy {
                         ProgressView(value: Double(fit.progress), total: 100).frame(width: 92)
                     }
                 }
@@ -48,7 +52,6 @@ struct PeakFitEditor: View {
             .background(Color(nsColor: .windowBackgroundColor))
             .onAppear { load(fit.fields) }
             .onChange(of: fit.fields) { _, fields in load(fields) }
-            .onChange(of: fit.backgroundReady) { _, ready in if ready { tab = "fit" } }
             .onChange(of: fit.warnings) { _, warnings in
                 if !warnings.isEmpty {
                     confirmation = FitConfirmation(title: "Parameter Correlation Warning", message: warnings.joined(separator: "\n\n")) {
@@ -76,24 +79,43 @@ struct PeakFitEditor: View {
 
     private func inspector(_ fit: FitState) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            if !fit.sequenceFit {
+                HStack {
+                    Menu(fit.externalEngine ?? "MDS") {
+                        Button("MDS") { submit("engine", fit: fit, extra: ["engine": "MDS"]) }
+                        ForEach(["GSAS-II", "FullProf"], id: \.self) { name in
+                            Button("Connect \(name)…") {
+                                let panel = NSOpenPanel()
+                                panel.canChooseFiles = false
+                                panel.canChooseDirectories = true
+                                panel.message = "Choose a trusted installation. A test refinement will run."
+                                panel.prompt = "Connect"
+                                if panel.runModal() == .OK, let url = panel.url {
+                                    submit("engine", fit: fit, extra: ["engine": name, "folder": url.path])
+                                }
+                            }
+                        }
+                    }
+                    Menu("Restore…") {
+                        ForEach(fit.revisions.indices.reversed(), id: \.self) { i in
+                            Button(fit.revisions[i]) { submit("restore", fit: fit, extra: ["index": i]) }
+                        }
+                    }.disabled(fit.revisions.isEmpty)
+                }
+            }
             picker("Experimental Dataset", key: "dataset", fit: fit)
             picker("CIF Phase", key: "phase", fit: fit)
-            Picker("Peak Fit Settings", selection: $tab) {
-                Text("Background").tag("prepare")
-                Text("Fit Model").tag("fit")
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if tab == "prepare" {
+                    if !fit.sequenceFit { phaseList(fit) }
+                    DisclosureGroup("Optional background") {
+                        Text(fit.backgroundStatus).font(.caption)
                         fields(fit.background)
                         Button("Apply arPLS Background") { submit("background", fit: fit) }
                             .buttonStyle(.borderedProminent)
                             .disabled(fit.choices["dataset"]?.items.isEmpty != false)
-                    } else {
-                        modelSettings(fit)
                     }
+                    modelSettings(fit)
                 }
                 .padding(.trailing, 4)
             }
@@ -103,13 +125,55 @@ struct PeakFitEditor: View {
         .disabled(fit.busy || model.busy)
     }
 
+    private func phaseList(_ fit: FitState) -> some View {
+        DisclosureGroup("Le Bail · Phases") {
+            ForEach(fit.phaseNames.indices, id: \.self) { i in
+                HStack {
+                    Text(fit.phaseNames[i])
+                    Spacer()
+                    Button("Edit") {
+                        editIndex = i
+                        phaseName = fit.phaseNames[i]
+                        spaceGroup = fit.phaseGroups[i]
+                        cell = fit.phaseCells[i]
+                    }
+                    Button("Remove") { editIndex = nil; submit("models", fit: fit, extra: ["remove": i]) }
+                }.buttonStyle(.borderless)
+            }
+            if let index = editIndex, fit.phaseNames.indices.contains(index) {
+                HStack {
+                    Button("Update Phase") {
+                        submit("models", fit: fit, extra: ["replace": index, "name": phaseName, "group": spaceGroup, "cell": cell])
+                        editIndex = nil
+                    }
+                    Button("Cancel") { editIndex = nil }
+                }
+            }
+            if fit.phaseNames.isEmpty {
+                Toggle("Keep selected CIF", isOn: $appendPhase)
+            }
+            Menu("Add CIF Phase") {
+                ForEach(fit.availablePhases.keys.sorted(), id: \.self) { key in
+                    Button(fit.availablePhases[key] ?? key) {
+                        submit("models", fit: fit, extra: ["cif": key, "append": appendPhase])
+                    }
+                }
+            }.disabled(fit.availablePhases.isEmpty)
+            TextField("Phase name", text: $phaseName)
+            TextField("Space group", text: $spaceGroup)
+            TextField("a b c (Å) α β γ (°)", text: $cell)
+            Button("Add Phase") {
+                submit("models", fit: fit, extra: ["name": phaseName, "group": spaceGroup,
+                                                  "cell": cell, "append": appendPhase])
+            }.disabled(editIndex != nil || phaseName.isEmpty || spaceGroup.isEmpty || cell.isEmpty)
+        }
+    }
+
     private func modelSettings(_ fit: FitState) -> some View {
         Group {
-            if !fit.backgroundReady {
-                Text("Apply the background before fitting.").foregroundStyle(.secondary).font(.caption)
-            }
+
             if fit.choices["phase"]?.items.isEmpty != false {
-                Text("Import and simulate a CIF phase in XRD.").foregroundStyle(.secondary).font(.caption)
+                Text("Add a phase or import a CIF in XRD.").foregroundStyle(.secondary).font(.caption)
             }
             Toggle("Enable selected phase", isOn: Binding(get: { fit.phaseEnabled }, set: {
                 submit("settings", fit: fit, extra: ["phaseEnabled": $0])
@@ -123,14 +187,14 @@ struct PeakFitEditor: View {
             HStack {
                 Button("Run Fit") { submit("run", fit: fit) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!fit.phaseEnabled || !fit.backgroundReady || fit.choices["phase"]?.items.isEmpty != false)
+                    .disabled(!fit.phaseEnabled || fit.choices["phase"]?.items.isEmpty != false)
                 Button("Undo Fit") { model.run("peak_fit_undo") }.disabled(!fit.canUndo)
             }
             Menu("Use as Sequential Template…") {
                 Button("Current Parameters") { submit("template", fit: fit) }
                 Button("Fitted Parameters") { submit("template", fit: fit, extra: ["fitted": true]) }
                     .disabled(!fit.hasResult)
-            }.disabled(fit.sequenceFit || !fit.backgroundReady || fit.choices["phase"]?.items.isEmpty != false)
+            }.disabled(fit.sequenceFit || fit.choices["phase"]?.items.isEmpty != false)
             DisclosureGroup("Refinement Parameters") {
                 ForEach(fit.parameters.filter { !$0.name.hasPrefix("area_") }) { parameter in
                     parameterEditor(parameter, fit: fit)
@@ -238,7 +302,7 @@ struct PeakFitEditor: View {
     private func reflectionTable(_ fit: FitState) -> some View {
         let parameters = Dictionary(uniqueKeysWithValues: fit.parameters.map { ($0.id, $0) })
         let headers = ["Group", "Phase", "hkl", "Calc. 2θ (°)", "Fit 2θ (°)", "Calc. d (Å)", "Fit d (Å)",
-                       "Calc. intensity", "Fitted Area", "FWHM (°)", "Status"]
+                       "Calc. intensity", fit.externalEngine == "GSAS-II" ? "Fobs²" : (fit.externalEngine == "FullProf" ? "Intensity" : "Fitted Area"), "FWHM (°)", "Status"]
         let widths: [CGFloat] = [55, 120, 160, 95, 95, 95, 95, 110, 100, 95, 140]
         return ScrollView([.horizontal, .vertical]) {
             LazyVStack(alignment: .leading, pinnedViews: [.sectionHeaders]) {

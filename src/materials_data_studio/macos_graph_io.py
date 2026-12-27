@@ -74,11 +74,33 @@ def export_graph(path: Path, document: EditableGraphDocument, name: str, options
         from materials_data_studio.tools.graph_h5xp import save_h5xp
 
         save_h5xp(path, document)
-    elif suffix in {"csv", "tsv"}:
+    elif suffix in {"csv", "tsv", "itx"}:
         choices = options.get("series")
         if not isinstance(choices, list) or any(not isinstance(choice, str) for choice in choices):
             raise ValueError("Select traces or images to export.")
         columns = data_columns(document, name, choices, displayed=options.get("displayed", True) is True)
+        if suffix == "itx":
+            import re
+
+            used: set[str] = set()
+            with path.open("w", encoding="ascii", newline="\n") as stream:
+                stream.write("IGOR\n")
+                for i, (title, values) in enumerate(columns, 1):
+                    base = re.sub("[^A-Za-z0-9_]", "_", title).strip("_") or f"Wave{i}"
+                    if not base[0].isalpha():
+                        base = "W_" + base
+                    label = base[:31]
+                    count = 1
+                    while label.lower() in used:
+                        count += 1
+                        suffix_number = f"_{count}"
+                        label = base[:31-len(suffix_number)] + suffix_number
+                    used.add(label.lower())
+                    stream.write(f"WAVES/D {label}\nBEGIN\n")
+                    for value in values:
+                        stream.write(f"{float(value):.17g}\n")
+                    stream.write("END\n")
+            return
         save_data(path, columns, "," if suffix == "csv" else "\t")
     else:
         size = (float(options["width"]) / 2.54, float(options["height"]) / 2.54) if options.get("customSize") else None
@@ -87,3 +109,40 @@ def export_graph(path: Path, document: EditableGraphDocument, name: str, options
                                     transparent=options.get("transparent", False) is True,
                                     rasterize_meshes=options.get("rasterizeMeshes", False) is True)
         save_graphics(path, document, name, settings)
+
+
+def panel_pdf(path: Path, document: EditableGraphDocument, options: dict[str, Any]) -> None:
+    from tempfile import TemporaryDirectory
+
+    from matplotlib.backends.backend_pdf import PdfPages
+    from matplotlib.figure import Figure
+
+    from materials_data_studio.macos_figure_actions import panel_grid
+    from materials_data_studio.tools.graph_render import IgorMatplotlibRenderer
+
+    names, columns, rows = options["panels"], options["columns"], options["rowsPerPage"]
+    if not names or not 1 <= rows <= 22 or not 1 <= columns <= len(names):
+        raise ValueError("Invalid page grid.")
+    count = columns * rows
+    renderer = IgorMatplotlibRenderer()
+    offset = 0
+    with TemporaryDirectory(dir=path.parent) as folder:
+        temp = Path(folder) / "pages.pdf"
+        with PdfPages(temp) as pdf:
+            for start in range(0, len(names), count):
+                batch = names[start:start + count]
+                if not any(batch):
+                    continue
+                batch = batch + [""] * ((-len(batch)) % columns)
+                doc, page = panel_grid(document, batch, columns, annotate=True, letter_offset=offset,
+                                       sharing=options.get("sharing", "none"))
+                offset += sum(bool(name) for name in batch)
+                width, height = renderer.export_size(doc.graph(page))
+                scale = min(1., 100 / max(width, height))
+                fig = Figure(figsize=(width * scale, height * scale))
+                renderer.render(fig, doc, page)
+                pdf.savefig(fig)
+                fig.clear()
+            if not offset:
+                raise ValueError("Choose at least one graph.")
+        temp.replace(path)

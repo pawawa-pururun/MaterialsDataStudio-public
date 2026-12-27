@@ -51,5 +51,6 @@ def install_input_wheel_guard() -> None:
     if not isinstance(application, QApplication) or getattr(application, "_mds_input_wheel_guard", None) is not None:
         return
     guard = InputWheelGuard(application)
-    application.installEventFilter(guard)
+    from materials_data_studio.ui.application_events import listen
+    listen(application, guard, QEvent.Type.Wheel)
     application._mds_input_wheel_guard = guard  # type: ignore[attr-defined]

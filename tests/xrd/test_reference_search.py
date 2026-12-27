@@ -210,7 +210,9 @@ def test_step_gate_buttons_radiation_reopen_and_offline_session(qtbot, reference
     window.search()
     assert not window._busy and "Complete Step 1" in window.status.text()
     window.form.numeric["prominence"].setValue(.001)
-    window.detect()
+    assert window.detection_stop_button.isVisible()
+    assert not window.detection_stop_button.isEnabled()
+    qtbot.waitUntil(lambda: window._busy)
     assert window.detection_stop_button.isEnabled()
     qtbot.waitUntil(lambda: not window._busy, timeout=30000)
     assert window.tabs.isTabEnabled(1)
@@ -258,8 +260,8 @@ def test_step_gate_buttons_radiation_reopen_and_offline_session(qtbot, reference
     assert retained.module_states["xrd"]["phase_search"]["results"][0]["database"]
     window.close()
     window.show()
-    assert not window.tabs.isTabEnabled(1) and window.tabs.currentIndex() == 0
-    assert not window.add_button.isEnabled()
+    assert window.tabs.isTabEnabled(1) and window.tabs.currentIndex() == 1
+    assert window.add_button.isEnabled()
     window._peaks_ready(window.peaks)
     window.dataset_combo.setCurrentIndex(1)
     assert not window.tabs.isTabEnabled(1) and window.tabs.currentIndex() == 0

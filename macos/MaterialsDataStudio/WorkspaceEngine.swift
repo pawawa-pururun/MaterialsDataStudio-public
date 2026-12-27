@@ -207,6 +207,7 @@ struct CifPreview: Decodable {
 }
 
 struct CifStructure: Decodable {
+    let measurements: [String: String]
     let name: String
     let cell: [String: Double]
     let sites: [CifSite]
@@ -309,6 +310,9 @@ struct FitState: Decodable {
     let busy: Bool
     let canStop: Bool
     let hasResult: Bool
+    let externalEngine: String?
+    let phaseNames, phaseGroups, phaseCells, revisions: [String]
+    let availablePhases: [String: String]
     let backgroundReady: Bool
     let phaseEnabled: Bool
     let canUndo: Bool
@@ -426,6 +430,7 @@ struct PlotReading: Decodable {
 }
 
 struct WorkspaceState: Decodable {
+    var scripts, compatibilityNotes, sharingNames: [String]?
     var graphAnalysisOptions: GraphAnalysisOptions?
     var graphAnalysisPreview: GraphAnalysisPreview?
     var geometry: GraphGeometry?

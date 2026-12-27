@@ -56,7 +56,7 @@ class ReferenceDatabaseDialog(QDialog):
             self._button("Use existing .sq database…", self.import_file),
             self._button("Use database folder…", self.import_folder),
             self._button("Verify", self.verify), self._button("Open Database Folder", self.open_folder),
-            self._button("Remove registration", self.remove, "stop"),
+            self._button("Remove registration", self.remove, "delete"),
         ]))
         mp = self._source_section(layout, "Materials Project", self.mp_status)
         mp.addWidget(action_row([
@@ -64,7 +64,7 @@ class ReferenceDatabaseDialog(QDialog):
             self._button("Verify MP", self.verify_mp),
             self._button("MP index build guide", lambda: QDesktopServices.openUrl(QUrl(
                 "https://github.com/tanabe0719/MaterialsDataStudio-public/blob/main/docs/phase_search/materials_project.md"))),
-            self._button("Remove MP registration", self.remove_mp, "stop"),
+            self._button("Remove MP registration", self.remove_mp, "delete"),
         ]))
         notices = self._source_section(layout, "Database details and attribution", stretch=1)
         self.information = QPlainTextEdit()

@@ -10,6 +10,7 @@ struct RefinementState: Decodable {
         let id, name, condition, status, rwp, warnings: String
         let enabled, fitted, reference, member: Bool
         let branch, segment, log: String
+        let revisions: [String]
     }
     let editing: RefinementOptions?
     let strategy: RefinementOptions
@@ -136,7 +137,7 @@ struct SequenceEditor: View {
     private var labelEditor: some View {
         Form {
             TextField("Sequence", text: $name, prompt: Text("Series A"))
-            TextField("Condition", text: $variable, prompt: Text("300"))
+            TextField("Condition", text: $variable, prompt: Text("Not set"))
             TextField("Unit", text: $unit, prompt: Text("K"))
             Button("Apply") {
                 model.run("sequence_labels", ["name": name, "variable": variable, "unit": unit]) { ok in
@@ -236,7 +237,7 @@ struct SequenceEditor: View {
                     Text(conditionLabel).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).help(conditionLabel)
                     TextField("Condition", text: Binding(get: { conditions[row.id] ?? row.condition },
-                                                         set: { conditions[row.id] = $0 }), prompt: Text("300"))
+                                                         set: { conditions[row.id] = $0 }), prompt: Text("Not set"))
                         .labelsHidden()
                         .accessibilityLabel(Text(conditionLabel))
                         .onSubmit { update(row, row.enabled) }
@@ -259,6 +260,14 @@ struct SequenceEditor: View {
                         Button("Clear Overrides") { model.run("sequence_inherit", ["id": row.id]) }
                         Button("Move Up") { model.run("sequence_move", ["id": row.id, "direction": -1]) }
                         Button("Move Down") { model.run("sequence_move", ["id": row.id, "direction": 1]) }
+                        if row.fitted {
+                            Button("Use Fit as Start") { model.run("sequence_seed", ["id": row.id]) }
+                        }
+                        Menu("Restore…") {
+                            ForEach(row.revisions.indices.reversed(), id: \.self) { i in
+                                Button(row.revisions[i]) { model.run("sequence_restore", ["id": row.id, "index": i]) }
+                            }
+                        }.disabled(row.revisions.isEmpty)
                         Button("Run from Selected") { model.run("sequence_from", ["id": row.id]) }.disabled(!row.enabled)
                         Button("Remove from Sequence") { model.run("sequence_remove", ["id": row.id]) }
                     }

@@ -348,3 +348,27 @@ def test_real_fit_targets_selected_branch_only(qtbot: Any, kind: str):
         replayed.analysis_results[f"recipe_{operation}"]["point_count"]
         == child.analysis_results[key]["point_count"]
     )
+
+
+def test_mpms_protocol_history_and_manual_override(qtbot):
+    from PySide6.QtWidgets import QComboBox
+
+    root = Dataset("History", ModuleType.MPMS, {
+        "temperature_k": np.array([2, 4, 6, 4, 2, 4, 6, 6, 4, 2, 2, 4, 6.]),
+        "field_oe": np.array([10.] * 7 + [0.] * 3 + [10.] * 3),
+        "moment_emu": np.ones(13),
+    })
+    state = ProjectState(datasets=[root])
+    rows = automatic_branches(root)
+    assert [row["branch"] for row in rows] == ["ZFCW", "FCC", "FCW", "ZFCC", "ZFCW"]
+    assert [i for row in rows for i in range(row["start"], row["stop"]+1)] == list(range(13))
+    apply_branches(state, root, rows)
+    editor = BranchEditor(state, root)
+    qtbot.addWidget(editor)
+    choice = editor.table.cellWidget(0, 6)
+    assert isinstance(choice, QComboBox)
+    choice.setCurrentText("FCW")
+    assert editor.definitions()[0]["name"].startswith("FCW")
+    assert editor.definitions()[1:] == rows[1:]
+    editor.commit()
+    assert state.datasets[1].metadata["measurement_branch"]["branch"] == "FCW"

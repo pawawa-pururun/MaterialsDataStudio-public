@@ -45,7 +45,7 @@ def measurement_overview(dataset_list):
         for index in boundaries:
             plot.addItem(pg.InfiniteLine(index, angle=90, pen=pg.mkPen("#dc2626", width=1.5)))
         if selected:
-            plot.addItem(pg.LinearRegionItem(selected, movable=False, brush=pg.mkBrush(15, 107, 120, 35)))
+            plot.addItem(pg.LinearRegionItem(selected, movable=False, brush=pg.mkBrush(106, 142, 184, 35)))
         layout.addWidget(plot, 1)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
     buttons.rejected.connect(dialog.close)

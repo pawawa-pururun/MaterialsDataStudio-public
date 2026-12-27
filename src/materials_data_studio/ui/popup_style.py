@@ -19,14 +19,37 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QDoubleSpinBox,
     QGraphicsEffect,
+    QLineEdit,
     QMenu,
+    QPushButton,
+    QSpinBox,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QWidget,
     QWidgetAction,
 )
+
+
+def _side_field(control: QWidget) -> bool:
+    if isinstance(control, QPushButton) and (
+        control.property("primary") or control.property("sidebarIcon")
+        or control.property("segment") or control.property("rangeChip")
+        or control.property("buttonRole") not in (None, "secondary")
+    ):
+        return False
+    node = control.parentWidget()
+    while node is not None:
+        if isinstance(node, (QAbstractItemView, QMenu, QComboBox, QSpinBox, QDoubleSpinBox)):
+            return False
+        if node.property("sidebarPanel"):
+            return True
+        if node.isWindow():
+            break
+        node = node.parentWidget()
+    return False
 
 
 class _ChoiceDelegate(QStyledItemDelegate):
@@ -142,6 +165,14 @@ def prepare_menu_tree(menu: QMenu) -> None:
     """Prepare menus already polished by a widget library before MDS applied its theme."""
     _prepare_popup(menu)
     for action in menu.actions():
+        if isinstance(action, QWidgetAction):
+            form = action.defaultWidget()
+            layout = form.layout() if form is not None else None
+            if layout is not None:
+                # The stock plot forms have zero gaps. Reserve their final
+                # geometry before the first popup, including nested submenus.
+                layout.setSpacing(6)
+                layout.setContentsMargins(6, 6, 6, 6)
         submenu = action.menu()
         if isinstance(submenu, QMenu):
             prepare_menu_tree(submenu)
@@ -152,6 +183,23 @@ class _PopupStyle(QObject):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() not in {QEvent.Type.Polish, QEvent.Type.Show, QEvent.Type.Hide} or not isinstance(watched, QWidget):
+            return False
+        if event.type() != QEvent.Type.Hide and isinstance(watched, (QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPushButton)):
+            side = _side_field(watched)
+            if bool(watched.property("sideField")) != side:
+                watched.setProperty("sideField", side)
+                if event.type() == QEvent.Type.Show:
+                    watched.style().unpolish(watched)
+                    watched.style().polish(watched)
+        if event.type() == QEvent.Type.Polish and isinstance(watched, QLineEdit):
+            if watched.placeholderText().startswith(("Filter ", "Search ", "Find ", "検索", "絞り込", "フィルタ")):
+                from materials_data_studio.ui.controls import search_field
+
+                search_field(watched)
+            return False
+        if event.type() == QEvent.Type.Polish and isinstance(watched, QSpinBox | QDoubleSpinBox):
+            if watched.alignment() & Qt.AlignmentFlag.AlignLeft:
+                watched.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             return False
         if isinstance(watched, QMenu):
             if event.type() == QEvent.Type.Polish:
@@ -263,4 +311,5 @@ def install_popup_style(app: QApplication) -> None:
             app.setEffectEnabled(effect, False)
         style = _PopupStyle(app)
         style.setObjectName("MdsPopupStyle")
-        app.installEventFilter(style)
+        from materials_data_studio.ui.application_events import listen
+        listen(app, style, QEvent.Type.Polish, QEvent.Type.Show, QEvent.Type.Hide)

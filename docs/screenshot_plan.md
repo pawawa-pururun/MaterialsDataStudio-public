@@ -569,3 +569,13 @@
 ## v0.18.4
 
 112_graph_templates.png — Graph Editor, Create Graph from Template. Empty document, no external files. / 空の文書で標準テンプレートの入力欄を表示。外部データは使用しない。
+
+## v0.18.5
+
+Refresh both manuals from the Qt workspaces and synthetic demonstrations, including the README plots, Le Bail settings, results and templates.
+両マニュアルとREADMEを合成データの実画面で再撮影。外部の測定ファイルは使用しない。
+
+## v0.18.6
+
+Refresh the synthetic workspace, plot navigation, Graph Editor and README images. 113_particle_size_strain.png shows the simulated CIF inspector.
+合成データで両ワークスペースとREADMEを再撮影。113はCIFの粒径・歪み設定。

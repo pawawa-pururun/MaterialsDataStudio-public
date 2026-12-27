@@ -17,7 +17,7 @@ class CurveSpec:
     x: NDArray[np.float64]
     y: NDArray[np.float64]
     label: str
-    style: PlotStyle = field(default_factory=PlotStyle)
+    style: PlotStyle = field(default_factory=lambda: PlotStyle(line_width=1.2))
     marker_sizes: NDArray[np.float64] | None = None
     point_labels: tuple[str, ...] = ()
     label_font: str = "Arial"

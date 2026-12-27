@@ -54,6 +54,7 @@ from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
     install_legend_toggle,
+    interactive_surface,
     render_plot,
 )
 from materials_data_studio.plotting.styles import default_plot_style
@@ -125,8 +126,8 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.tabs.tabBar().setExpanding(False)
         self.mt_plot = create_plot_widget(analysis_legend=True)
         self.mh_plot = create_plot_widget(analysis_legend=True)
-        self.tabs.addTab(self.mt_plot, "M–T / Curie–Weiss")
-        self.tabs.addTab(self.mh_plot, "M–H")
+        self.tabs.addTab(interactive_surface(self.mt_plot), "M–T / Curie–Weiss")
+        self.tabs.addTab(interactive_surface(self.mh_plot), "M–H")
         self._build_controls()
         self.legend_context_actions = [
             install_legend_toggle(
@@ -192,7 +193,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.fix_c = QCheckBox("Fix C")
         self.fix_chi0 = QCheckBox("Fix χ₀")
         run_fit = QPushButton("Run Curie-Weiss Fit")
-        button_role(run_fit, "primary")
+        button_role(run_fit, "primary", action="run")
         run_fit.clicked.connect(self._run_fit)
         self.fit_result = FitResultTable()
         self.residual_plot = create_plot_widget()
@@ -220,7 +221,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         self.branch_line_style.addItems(["-", "--", ":", "-.", "none"])
         self.branch_line_width = QDoubleSpinBox()
         self.branch_line_width.setRange(0, 20)
-        self.branch_line_width.setValue(1.6)
+        self.branch_line_width.setValue(1.2)
         self.branch_marker = StyleCombo("marker")
         self.branch_marker.addItems(["none", "o", "s", "^", "v", "d", "x", "+"])
         self.branch_marker_size = QDoubleSpinBox()
@@ -304,7 +305,7 @@ class MpmsWidget(QWidget, MpmsWorkflow):
         fixed_row.addWidget(self.fix_chi0)
         mt_form.addRow(fixed_row)
         run_fit = QPushButton("Run Curie-Weiss Fit")
-        button_role(run_fit, "primary")
+        button_role(run_fit, "primary", action="run")
         run_fit.clicked.connect(self._run_fit)
         mt_form.addRow(run_fit)
         clear_fit = QPushButton("Clear fit result")

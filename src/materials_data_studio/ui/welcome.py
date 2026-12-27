@@ -63,12 +63,12 @@ if TYPE_CHECKING:
 _PATH = Qt.ItemDataRole.UserRole
 _PINNED = _PATH + 1
 _DATE = _PATH + 2
-_KIND = _PATH + 3
+
 _ASSETS = resource_root() / "resources/icons"
 
 
 class _RecentDocumentDelegate(QStyledItemDelegate):
-    """Filename, document type, and actual last-open time in fixed column roles."""
+    """Filename, path, and actual last-open time in fixed column roles."""
 
     def sizeHint(self, option, index) -> QSize:
         return QSize(0, max(30, option.fontMetrics.height() + 10))
@@ -97,18 +97,18 @@ class _RecentDocumentDelegate(QStyledItemDelegate):
         x = rect.left() + 44
         width = max(0, rect.right() - x - 10)
         date = str(index.data(_DATE) or "")
-        name_width = width // 2
-        kind_width = width // 5
-        date_width = width - name_width - kind_width
+        name_width = width * 3 // 10
+        path_width = width * 4 // 10
+        date_width = width - name_width - path_width
         align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         painter.setFont(option.font)
         painter.setPen(QColor(tokens.text))
         painter.drawText(QRect(x, rect.y(), name_width, height), align,
                          metrics.elidedText(str(index.data()), Qt.TextElideMode.ElideMiddle, name_width - 8))
         painter.setPen(QColor(tokens.text_muted))
-        painter.drawText(QRect(x + name_width, rect.y(), kind_width, height), align,
-                         metrics.elidedText(str(index.data(_KIND) or ""), Qt.TextElideMode.ElideRight, kind_width - 4))
-        painter.drawText(QRect(x + name_width + kind_width, rect.y(), date_width, height),
+        painter.drawText(QRect(x + name_width, rect.y(), path_width, height), align,
+                         metrics.elidedText(str(index.data(_PATH) or ""), Qt.TextElideMode.ElideMiddle, path_width - 4))
+        painter.drawText(QRect(x + name_width + path_width, rect.y(), date_width, height),
                          Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                          metrics.elidedText(date, Qt.TextElideMode.ElideRight, date_width))
         painter.restore()
@@ -217,7 +217,7 @@ class WelcomeWindow(QMainWindow):
         recent.addWidget(_label("Recent Files", "section"))
         header = QHBoxLayout()
         header.setContentsMargins(44, 0, 10, 0)
-        for label, stretch in (("Name", 5), ("Type", 2), ("Last opened", 3)):
+        for label, stretch in (("Name", 3), ("Path", 4), ("Last opened", 3)):
             text = _label(label, "muted")
             if label == "Last opened":
                 text.setAlignment(Qt.AlignmentFlag.AlignRight)
@@ -363,7 +363,6 @@ class WelcomeWindow(QMainWindow):
             item.setData(_PATH, entry.path)
             item.setData(_PINNED, entry.pinned)
             item.setData(_DATE, accessed)
-            item.setData(_KIND, kind)
             item.setData(Qt.ItemDataRole.AccessibleTextRole, ", ".join(filter(None, (title, kind, str(path.parent), accessed))))
             item.setToolTip(entry.path)
             self.recent.addItem(item)

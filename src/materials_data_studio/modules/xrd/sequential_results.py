@@ -7,6 +7,7 @@ import json
 import math
 import re
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -150,6 +151,37 @@ def trends(sequences: list[Sequence], datasets: dict[str, Dataset], metric: str,
     return PlotSpec(scale_label, f"{metric} ({unit})" if unit else metric, curves, grid_enabled=True)
 
 
+@lru_cache(maxsize=8)
+def _condition_plan(coords: tuple[float, ...], step: float, count: int):
+    axis = np.asarray(coords)
+    samples = axis[0] + step * np.arange(count)
+    upper = np.searchsorted(axis, samples, side="right").clip(1, axis.size - 1)
+    lower = upper - 1
+    return samples, lower, upper, (samples-axis[lower]) / (axis[upper]-axis[lower])
+
+
+def _condition_map(matrix, coordinates, step, count):
+    # Cache only bounded, immutable geometry. Intensities may change in place.
+    plan = _condition_plan if count + len(coordinates) <= 16384 else _condition_plan.__wrapped__
+    samples, lo, hi, weight = plan(tuple(coordinates), step, count)
+    result = np.empty((count, matrix.shape[1]))
+    block = max(1, 65536 // matrix.shape[1])
+    for start in range(0, count, block):
+        rows = slice(start, start + block)
+        left = matrix[lo[rows]]
+        out = result[rows]
+        np.subtract(matrix[hi[rows]], left, out=out)
+        out *= weight[rows, None]
+        out += left
+        # Preserve finite samples next to excluded (NaN) ranges.
+        exact = samples[rows] == coordinates[lo[rows]]
+        out[exact] = left[exact]
+        right = samples[rows] == coordinates[hi[rows]]
+        out[right] = matrix[hi[rows][right]]
+        out[samples[rows] > coordinates[-1]] = np.nan
+    return samples.copy(), result
+
+
 def diffraction_map(sequence: Sequence, datasets: dict[str, Dataset], field: str, branch: str,
                     *, measured_conditions: bool = True, axis: str = MAP_AXES[0],
                     condition_step: float | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -222,9 +254,7 @@ def diffraction_map(sequence: Sequence, datasets: dict[str, Dataset], field: str
             ordered_x, ordered_values = x[order], values[order]
         matrix[i] = np.interp(grid, ordered_x, ordered_values, left=np.nan, right=np.nan)
     if condition_step is not None and len(coordinates) > 1:
-        samples = coordinates[0] + condition_step * np.arange(grid_count)
-        matrix = np.column_stack([np.interp(samples, coordinates, col, left=np.nan, right=np.nan) for col in matrix.T])
-        coordinates = samples
+        coordinates, matrix = _condition_map(matrix, coordinates, condition_step, grid_count)
     return grid, coordinates, matrix
 
 
@@ -237,9 +267,11 @@ def csv_summary(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def pattern_curves(fit, label):
-    curves = [CurveSpec(fit.x, values, label(name), PlotStyle(color=color, line_style=line))
-              for name, values, color, line in (("Observed", fit.observed, CLASSIC.observed, "-"),
-                                                ("Calculated", fit.calculated, CLASSIC.fit, "--"),
+    curves = [CurveSpec(fit.x, values, label(name), PlotStyle(color=color, line_style=line,
+                  marker="o" if name == "Observed" else "none", marker_size=2,
+                  line_width=1.5 if name == "Calculated" else 1.0))
+              for name, values, color, line in (("Observed", fit.observed, CLASSIC.observed, "none"),
+                                                ("Calculated", fit.calculated, CLASSIC.fit, "-"),
                                                 ("Background", fit.background, CLASSIC.background, "-"))]
     residual = CurveSpec(fit.x, np.where(fit.fit_mask, fit.residual, np.nan), label("Residual"),
                          PlotStyle(color=CLASSIC.residual))

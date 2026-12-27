@@ -61,6 +61,7 @@ class MeasurementTree(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter)
         self.list_widget = self.tree_widget_class()
+        self.list_widget.setProperty("datasetVisibility", True)
         self.list_widget.setProperty("sidebarNavigation", True)
         self.list_widget.setHeaderHidden(True)
         self.list_widget.setItemDelegate(DatasetRowDelegate(self.list_widget))

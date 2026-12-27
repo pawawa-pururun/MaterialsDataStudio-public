@@ -124,12 +124,14 @@ AXIS_LABELS = {
     AxisType.D_SPACING: "d (Å)",
     AxisType.INV_D: "1/d (Å⁻¹)",
     AxisType.TOF: "TOF",
+    AxisType.Q: "Q (Å⁻¹)",
 }
 AXIS_EXPORT_NAMES = {
     AxisType.TWO_THETA: "TwoTheta_deg",
     AxisType.D_SPACING: "d_A",
     AxisType.INV_D: "InvD_A^-1",
     AxisType.TOF: "TOF",
+    AxisType.Q: "Q_A^-1",
 }
 
 
@@ -230,7 +232,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         self.wavelength.setDecimals(6)
         self.wavelength.setRange(0.01, 10.0)
         self.wavelength.setValue(1.540598)
-        self.wavelength.valueChanged.connect(self._apply_selected_settings)
+        self.wavelength.valueChanged.connect(self._wavelength_edited)
         self.apply_wavelength_all = QPushButton("Apply Wavelength to All")
         self.apply_wavelength_all.clicked.connect(self._apply_wavelength_to_all)
 
@@ -283,7 +285,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         self.line_style.addItems(["-", "--", ":", "-.", "none"])
         self.line_width = QDoubleSpinBox()
         self.line_width.setRange(0, 20)
-        self.line_width.setValue(1.6)
+        self.line_width.setValue(1.2)
         self.marker = StyleCombo("marker")
         self.marker.addItems(["none", "o", "s", "^", "v", "d", "x", "+", "|", "dagger"])
         self.marker_fill = ColorEdit("none")
@@ -453,7 +455,8 @@ class XrdWidget(QWidget, XrdWorkflow):
 
         center = QWidget()
         center_layout = QVBoxLayout(center)
-        center_layout.addWidget(self.plot_widget)
+        from materials_data_studio.plotting.pyqtgraph_backend import interactive_surface
+        center_layout.addWidget(interactive_surface(self.plot_widget))
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
@@ -592,7 +595,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         live_note.setWordWrap(True)
         lattice_form.addRow(live_note)
         self.lattice_card.setVisible(False)
-        self.size_strain_card = QGroupBox("Particle size & strain")
+        self.size_strain_card = QGroupBox("Particle size && strain")
         self.orientation_card = QGroupBox("Preferred orientation")
         self._size_strain_form = QFormLayout(self.size_strain_card)
         self._size_strain_form.setProperty("wrapInspectorRows", True)
@@ -600,7 +603,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         self._orientation_form.setProperty("wrapInspectorRows", True)
         self._cif_profile_controls_ready = False
         self._show_cif_profile_controls(False)
-        self.peak_fitting_card = QGroupBox("CIF-Constrained Peak Fitting")
+        self.peak_fitting_card = QGroupBox("XRD Peak Fitting")
         peak_fitting_layout = QVBoxLayout(self.peak_fitting_card)
         for action_button in (self.open_phase_search_button, self.open_peak_fitting_button, self.open_sequence_button):
             peak_fitting_layout.addWidget(action_button)
@@ -646,6 +649,8 @@ class XrdWidget(QWidget, XrdWorkflow):
         from materials_data_studio.ui.panels import compact_forms
 
         compact_forms(plot_card)
+        self.stacking_offset.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.stacking_offset.setMinimumWidth(92)
         plot_card.setProperty("flatSection", True)
         plot_card.setTitle("")
         plot_card.setProperty("stackingControls", True)
@@ -654,7 +659,7 @@ class XrdWidget(QWidget, XrdWorkflow):
         datasets_layout = self.dataset_list.layout()
         assert isinstance(datasets_layout, QVBoxLayout)
         datasets_layout.insertWidget(datasets_layout.indexOf(self.dataset_list.palette_panel),
-                                     sidebar_disclosure("Display and stacking", plot_card, "xrd-stacking", "stacking"))
+                                     sidebar_disclosure("Display and stacking", plot_card, "xrd-stacking"))
         canvas = splitter.widget(1)
         if isinstance(canvas, AnalysisCanvas):
             canvas.set_legend(self.legend_enabled)
@@ -784,6 +789,22 @@ class XrdWidget(QWidget, XrdWorkflow):
                 "vertical_offset": dataset.metadata.get("offset", 0.0),
             },
         )
+        def preview_revert():
+            self._lattice_loading = True
+            try:
+                self._selected_symmetry = dialog.symmetry
+                for name, field in self.lattice_fields.items():
+                    value = float(getattr(dialog.cell, name))
+                    self._lattice_baseline[name] = value
+                    field.setValue(value)
+                    self.lattice_sliders[name].setValue(self._LATTICE_SLIDER_CENTER if name in {"a", "b", "c"}
+                                                         else round(value * self._ANGLE_SLIDER_SCALE))
+                self._set_lattice_editability()
+            finally:
+                self._lattice_loading = False
+
+        dialog.reverted.connect(preview_revert)
+        dialog.rejected.connect(lambda: self._load_selected(dataset))
         if dialog.exec() != CifEditorDialog.DialogCode.Accepted:
             return
         settings: dict[str, Any] = {
@@ -960,11 +981,23 @@ class XrdWidget(QWidget, XrdWorkflow):
         if dataset is not None and dataset.metadata.get("is_simulated_phase"):
             self._edit_selected_cif()
 
+    def _wavelength_edited(self) -> None:
+        preset = self.wavelength_preset
+        blocked = preset.blockSignals(True)
+        try:
+            preset.setCurrentText("Custom")
+        finally:
+            preset.blockSignals(blocked)
+        self._apply_selected_settings()
+
     def _preset_changed(self, name: str) -> None:
         value = WAVELENGTH_PRESETS_A.get(name)
-        self.wavelength.setEnabled(value is None)
         if value is not None:
-            self.wavelength.setValue(value)
+            blocked = self.wavelength.blockSignals(True)
+            try:
+                self.wavelength.setValue(value)
+            finally:
+                self.wavelength.blockSignals(blocked)
         self._apply_selected_settings()
 
     def _build_cif_profile_controls(self) -> None:
@@ -1803,10 +1836,10 @@ class XrdWidget(QWidget, XrdWorkflow):
             and not dataset.metadata.get("fit_model")
             and str(dataset.metadata.get("source_axis", "two_theta")) == AxisType.TWO_THETA.value
         ]
-        enabled = bool(phases and experimental)
+        enabled = bool(experimental)
         self.open_peak_fitting_button.setEnabled(enabled)
-        if not phases:
-            explanation = "Load a simulated CIF phase to enable peak fitting."
+        if not phases and experimental:
+            explanation = tr("Choose a CIF or enter a space group and starting cell.")
         elif not experimental:
             explanation = "Load an angle-dispersive experimental 2θ dataset to enable peak fitting."
         else:
@@ -1917,7 +1950,12 @@ class XrdWidget(QWidget, XrdWorkflow):
         if selected_dataset_id is not None:
             preferred = selected_dataset_id
         if self._phase_search_window is None:
-            saved = self._phase_search_state if not preferred or self._phase_search_state.get("dataset_id") == preferred else {}
+            saved = self._phase_search_state
+            if preferred and saved.get("dataset_id") != preferred:
+                others = dict(saved.get("other_searches", {}))
+                if saved.get("dataset_id") and saved.get("matched_signature"):
+                    others[saved["dataset_id"]] = {k: v for k, v in saved.items() if k != "other_searches"}
+                saved = {**others.pop(preferred, {}), "other_searches": others}
             self._phase_search_window = PhaseSearchWindow(self.state, self, saved_state=saved, refresh_callback=self.refresh, selected_dataset_id=preferred)
         previous = self._phase_search_window.dataset_combo.currentData()
         self._phase_search_window._preferred_dataset = preferred

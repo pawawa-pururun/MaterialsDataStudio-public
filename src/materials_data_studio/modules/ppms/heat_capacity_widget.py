@@ -42,6 +42,7 @@ from materials_data_studio.plotting.matplotlib_backend import (
 from materials_data_studio.plotting.pyqtgraph_backend import (
     apply_plot_theme,
     create_plot_widget,
+    interactive_surface,
     render_plot,
 )
 from materials_data_studio.ui.action_layout import button_role, install_dataset_import
@@ -107,9 +108,9 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.plot_tabs.setDocumentMode(True)
         self.plot_tabs.tabBar().setProperty("navigation", "plot")
         self.plot_tabs.tabBar().setExpanding(False)
-        self.plot_tabs.addTab(self.cp_plot, "Cp–T")
-        self.plot_tabs.addTab(self.ct_plot, "Cp/T–T²")
-        self.plot_tabs.addTab(self.ct_temperature_plot, "Cp/T–T")
+        self.plot_tabs.addTab(interactive_surface(self.cp_plot), "Cp–T")
+        self.plot_tabs.addTab(interactive_surface(self.ct_plot), "Cp/T–T²")
+        self.plot_tabs.addTab(interactive_surface(self.ct_temperature_plot), "Cp/T–T")
         self.plot_tabs.currentChanged.connect(self._plot_tab_changed)
         self.residual_widget = create_plot_widget()
         self._build_controls()
@@ -195,7 +196,7 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.low_weighted = QCheckBox("Use experimental uncertainties")
         self.fix_low_gamma = QCheckBox("Fix γ = 0")
         self.run_low = QPushButton("Run Low-T Fit")
-        button_role(self.run_low, "primary")
+        button_role(self.run_low, "primary", action="run")
         self.run_low.clicked.connect(self._run_low_fit)
         self.low_result = FitResultTable()
         self.show_low_residual = QCheckBox("Show low-T residuals")
@@ -229,7 +230,7 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.excluded_ranges = QLineEdit()
         self.excluded_ranges.setPlaceholderText("e.g. 45-55, 90-100 K")
         self.run_de = QPushButton("Run Debye–Einstein Fit")
-        button_role(self.run_de, "primary")
+        button_role(self.run_de, "primary", action="run")
         self.run_de.clicked.connect(self._run_debye_fit)
         self.de_result = FitResultTable()
         self.show_de_residual = QCheckBox("Show Debye–Einstein residuals")
@@ -239,6 +240,7 @@ class HeatCapacityWidget(QWidget, HeatWorkflow):
         self.entropy_min = self._spin(0.001, 1e5, 2)
         self.entropy_max = self._spin(0.001, 1e5, 300)
         self.run_entropy = QPushButton("Integrate ΔCp/T")
+        button_role(self.run_entropy, "primary", action="run")
         self.run_entropy.clicked.connect(self._run_entropy)
         self.entropy_result = FitResultTable()
 

@@ -90,6 +90,10 @@ def convert_x_axis(
         d_values = two_theta_to_d(source_values, wavelength_a)
     elif source_axis is AxisType.D_SPACING:
         d_values = source_values
+    elif source_axis is AxisType.Q:
+        if np.any(~np.isfinite(source_values)) or np.any(source_values <= 0):
+            raise InvalidAxisConversionError("Q values must be finite and positive.")
+        d_values = (2 * np.pi) / source_values
     elif source_axis is AxisType.INV_D:
         if np.any(source_values <= 0):
             raise InvalidAxisConversionError("1/d values must be positive.")
@@ -99,6 +103,10 @@ def convert_x_axis(
 
     if display_axis is AxisType.D_SPACING:
         return np.asarray(d_values, dtype=float)
+    if display_axis is AxisType.Q:
+        reciprocal = d_to_inverse_d(d_values)
+        reciprocal *= 2 * np.pi
+        return reciprocal
     if display_axis is AxisType.INV_D:
         return d_to_inverse_d(d_values)
     if display_axis is AxisType.TWO_THETA:
@@ -112,7 +120,8 @@ def normalize_intensity(
     """Apply a reversible normalization to a copied intensity array."""
     x_values = np.asarray(x, dtype=float)
     values = np.asarray(intensity, dtype=float).copy()
-    return values * normalization_factor(x_values, values, mode)
+    values *= normalization_factor(x_values, values, mode)
+    return values
 
 
 def normalization_factor(
@@ -153,4 +162,10 @@ def process_intensity(
         if background is None:
             raise ValueError("A calculated background is required before subtraction.")
         values -= np.asarray(background, dtype=float)
-    return normalize_intensity(x, values, normalization) * scale + offset
+    if normalization is not NormalizationMode.NONE:
+        values *= normalization_factor(x, values, normalization)
+    if scale != 1:
+        values *= scale
+    if offset != 0:
+        values += offset
+    return values

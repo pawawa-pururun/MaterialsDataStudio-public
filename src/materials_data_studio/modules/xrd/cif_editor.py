@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -43,6 +44,8 @@ from materials_data_studio.ui.numeric_inputs import (
 
 class CifEditorDialog(QDialog):
     """Edit cell/site tables and configure powder-pattern simulation."""
+
+    reverted = Signal()
 
     def __init__(
         self,
@@ -368,6 +371,7 @@ class CifEditorDialog(QDialog):
         self.space_group_number.setText(str(self.symmetry.number))
         self.crystal_system.setText(self.symmetry.crystal_system.title())
         self._load_tables()
+        self.reverted.emit()
 
     def _save_as(self) -> None:
         try:

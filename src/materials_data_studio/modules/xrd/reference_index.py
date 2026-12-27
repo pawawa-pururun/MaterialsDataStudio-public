@@ -79,7 +79,8 @@ def create_index(connection: sqlite3.Connection) -> None:
 
 
 def retrieve(index: sqlite3.Connection, peaks: list[dict], settings: CalculationSettings, stop: Event,
-             *, allowed_ids: set[str] | None = None, scale_limit: float = 0) -> list[tuple[str, float]]:
+             *, allowed_ids: set[str] | None = None, scale_limit: float = 0,
+             vote_ids: set[str] | None = None) -> list[tuple[str, float]]:
     """Vote through indexed d ranges; never read all detailed reference arrays."""
     selected = sorted((p for p in peaks if p.get("included", True) and settings.lower <= p["position"] <= settings.upper
                        and p["intensity"] > 0), key=lambda p: p["intensity"], reverse=True)[:32]
@@ -113,7 +114,7 @@ def retrieve(index: sqlite3.Connection, peaks: list[dict], settings: Calculation
         if allowed_rows is None:
             rows = index.execute(
                 "SELECT phase_id,rank FROM peaks WHERE d BETWEEN ? AND ?", (lower_d, upper_d)
-            ).fetchall()
+            )
             for phase_id, rank in rows:
                 if allowed_ids is None or phase_id in allowed_ids:
                     per_phase[phase_id] = max(per_phase.get(phase_id, 0), 1 / math.sqrt(rank + 1))
@@ -126,6 +127,10 @@ def retrieve(index: sqlite3.Connection, peaks: list[dict], settings: Calculation
         identifying = 1 / math.log2(2 + len(per_phase))
         weight = math.sqrt(float(peak["intensity"]) / maximum) * identifying
         for phase_id, reference_weight in per_phase.items():
+            # MP rarity is defined against the entire library, even for a
+            # restricted chemistry. Only prune after computing that weight.
+            if vote_ids is not None and phase_id not in vote_ids:
+                continue
             votes[phase_id] = votes.get(phase_id, 0) + weight * reference_weight
             hits[phase_id] = hits.get(phase_id, 0) + 1
     check_stop(stop)

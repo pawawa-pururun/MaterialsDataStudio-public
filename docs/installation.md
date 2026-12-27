@@ -72,7 +72,7 @@ to intentionally launch a separate process.
 | `release-manifest.json` | SHA-256 checksums for release assets |
 | `...full.nupkg` / `releases.win.json` | Maintainer/updater files; do not run them as installers |
 
-For example, `Get-FileHash -Algorithm SHA256 .\MaterialsDataStudio-v0.18.4-Setup.exe`.
+For example, `Get-FileHash -Algorithm SHA256 .\MaterialsDataStudio-v0.18.7-Setup.exe`.
 Compare the result with the matching asset’s `sha256` field in `release-manifest.json`.
 
 ## In-app updates

@@ -211,6 +211,16 @@ def test_masked_residual_matches_numpy_fallback(compiled, monkeypatch):
     np.testing.assert_allclose(result, reference, rtol=1e-15)
 
 
+
+def test_external_engine_measurements_roundtrip(compiled, tmp_path):
+    from materials_data_studio.modules.xrd.gsas import write_measurement
+
+    x = np.linspace(5, 85, 35001)
+    y = np.sin(x)
+    path = tmp_path / "pattern.dat"
+    write_measurement(path, x, y, x, header="XYDATA")
+    np.testing.assert_array_equal(np.loadtxt(path, skiprows=1), np.column_stack((x, y, 1 / np.sqrt(x))))
+
 def test_parallel_broadening_keeps_slab_boundaries(compiled, monkeypatch):
     from materials_data_studio.modules.xrd.simulation import SimulatedPattern, broaden_pattern
 

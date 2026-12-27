@@ -6,6 +6,7 @@ import io
 import json
 import subprocess
 import tarfile
+import warnings
 import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -40,6 +41,14 @@ def test_desktop_verifies_template_modules_but_allows_source_only_mcp(tmp_path):
     assert verify_frozen_application(tmp_path, reader) == 1
     archive.extract.assert_called_once_with(module)
 
+    for name in ("pypdf", "pypdf._reader"):
+        archive.toc[name] = object()
+        with pytest.raises(AssertionError, match="pypdf"):
+            verify_frozen_application(tmp_path, reader)
+        del archive.toc[name]
+    archive.toc["PIL.ImageMath"] = object()
+    with pytest.raises(AssertionError, match="ImageMath"):
+        verify_frozen_application(tmp_path, reader)
     archive.toc.clear()
     with pytest.raises(AssertionError, match=module):
         verify_frozen_application(tmp_path, reader)
@@ -774,3 +783,39 @@ def test_actions_testing_requires_matching_open_development_pr(monkeypatch):
             context.setattr(subprocess, "check_output", lambda *a, key=field, item=value, **kw: json.dumps({**pr, key: item}))
             with pytest.raises(ValueError):
                 guard.require_actions_pr(repository, "17", refs)
+
+
+@pytest.mark.parametrize(("fixture", "plugin", "message"), [
+    ("apng/chunk_multi_actl.png", "PIL.PngImagePlugin", "Invalid APNG, will use default PNG image if possible"),
+    ("hopper_unexpected.ico", "PIL.IcoImagePlugin", "Image was not the expected size"),
+])
+def test_pillow_warning_scope_preserves_image_audit(monkeypatch, fixture, plugin, message):
+    from scripts.publication_privacy import _PILLOW_FIXTURES
+
+    data = io.BytesIO()
+    info = PngInfo()
+    info.add_text("Description", "synthetic-id-720")
+    Image.new("RGB", (2, 2)).save(data, "PNG", pnginfo=info)
+    original = Image.open
+
+    def decoder(stream):
+        warnings.warn_explicit(message, UserWarning, "decoder.py", 1, module=plugin)
+        warnings.warn_explicit("unexpected warning", UserWarning, "decoder.py", 2, module=plugin)
+        return original(stream)
+
+    monkeypatch.setattr(Image, "open", decoder)
+    monkeypatch.setitem(_PILLOW_FIXTURES, fixture, hashlib.sha256(data.getvalue()).hexdigest())
+    name = "Test-CorrespondingSources.zip/sources/pillow-13.0.0.tar.gz/pillow-13.0.0/Tests/images/" + fixture
+    audit = PrivacyAudit({"literals": ["synthetic-id-720"]})
+    for path, pinned, extra, suppressed in (
+        (name, True, b"", True),
+        (name, False, b"", False),
+        (name.replace("Tests/images", "Tests/other"), True, b"", False),
+        (name, True, b"changed", False),
+    ):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with pytest.raises(ValueError, match="matched text"):
+                audit.scan(path, io.BytesIO(data.getvalue() + extra), upstream_test_fixture=pinned)
+        expected = [] if suppressed else [message]
+        assert [str(w.message) for w in caught] == [*expected, "unexpected warning"]

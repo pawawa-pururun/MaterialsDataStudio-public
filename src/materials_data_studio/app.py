@@ -30,7 +30,8 @@ class DocumentOpenHandler(QObject):
         self._pending: list[Path] = []
         self._opener: Callable[[list[Path]], None] | None = None
         self._scheduled = False
-        application.installEventFilter(self)
+        from materials_data_studio.ui.application_events import listen
+        listen(application, self, QEvent.Type.FileOpen)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.FileOpen and isinstance(event, QFileOpenEvent):

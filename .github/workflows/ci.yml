@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
-          version: "0.8.15"
+          version: "0.12.5"
           enable-cache: true
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -78,7 +78,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
-          version: '0.8.15'
+          version: '0.12.5'
           enable-cache: true
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -86,6 +86,15 @@ jobs:
       - run: rustup toolchain install 1.95.0-x86_64-pc-windows-gnu --profile minimal
       - run: uv sync --frozen --extra dev --extra mcp
       - run: uv run python scripts/build_native_xrd.py
+      - name: Build and exercise portable plot core and D3D shaders
+        if: matrix.python == '3.12'
+        run: |
+          uv run --no-sync python scripts/build_plot_core.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv run --no-sync python -m pytest -q tests/plotting/test_rhi_plot.py
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MDS_REQUIRE_RHI: "1"
       - id: suite
         run: uv run --no-sync python -m scripts.ci_test_plan windows "${{ matrix.python }}"
         env:

@@ -2,9 +2,11 @@
 
 [English](graph_viewer_manual_en.md) | [日本語](graph_viewer_manual.md) · [Documentation / 文書一覧](index.md)
 
-**Applies to:** Current development branch (based on v0.18.4)
+**Applies to:** v0.18.7
 
-**Updated:** 2026-12-13
+On Windows and Linux, click the Command Window caption or its arrow to show or hide the command area.
+
+**Updated:** 2026-12-23
 
 Prepare data, create graphs, analyze, finish and export: this guide follows the working process. Screenshots use synthetic demonstration data.
 
@@ -34,6 +36,11 @@ Click a color control and choose **Standard** for a grid of presets or **Custom 
 
 ## 1. Getting started and the workspace
 
+Choose **Fit page** (a page inside four corners) to see the whole figure after zooming. In **Properties**, the symbol before each heading identifies the setting. Click the chevron to expand or collapse the section.
+
+In Properties, click either the arrow or the bold heading to expand a section. With the keyboard, press Tab to reach a heading and Space to toggle it. In Quick Fit, the triangular Run control changes to a square Stop control while the calculation runs.
+
+
 The figure sits on a paper inside the work surface. Use **Fit page** to fit its
 display to the available area. The page zoom changes the on-screen view, while
 **Geometry → Size** controls the figure dimensions.
@@ -53,7 +60,7 @@ to expand its section and focus its input.
 Open Graph Editor from Welcome, the **Workspace** button in Materials Analysis,
 or a saved `.mdsg`. Closing Materials Analysis leaves Graph Editor open.
 
-Select **Edit current plot in Graph Editor** to transfer the current plot.
+Select **Send to Graph Editor** to transfer the current plot.
 If a graph document is already open, choose a new document, add a graph and waves,
 append traces to a selected graph, or add waves only. Appended traces use the
 destination graph's axes. Additions to an existing document can be undone in
@@ -64,7 +71,7 @@ Graph Editor is an independent workspace for waves (numeric or text data), graph
 Open it from **Tools > Graph Editor / Igor Import**, or use **File > Open experiment / graph…** in the editor.
 You can also drop `.pxp`, `.h5xp` or `.mdsg` files onto either window.
 
-**Edit current plot in Graph Editor** in the main window also transfers visible XRD reflection-index
+**Send to Graph Editor** in the main window also transfers visible XRD reflection-index
 labels. Select them in **Text / Legend** to edit the text and formatting. Saving MDSG or exporting/sending
 H5XP retains them as trace-attached text with font, color and rotation.
 
@@ -333,7 +340,7 @@ Remove deletes only the trace. Restore hidden traces with **Show Hidden Trace** 
 
 ![Trace context menu using generated data](screenshots/40_graph_trace_menu.png)
 
-When opening the main window's current plot in Graph Editor, all checked datasets also appear as raw, processed and available derived waves in **Data** folders. The graph contains the currently plotted curves only. Extra waves can be browsed, calculated or plotted later, and are retained when saving MDSG or sending the document to Igor.
+When opening the main window's current plot in Graph Editor, all datasets marked as visible also appear as raw, processed and available derived waves in **Data** folders. The graph contains the currently plotted curves only. Extra waves can be browsed, calculated or plotted later, and are retained when saving MDSG or sending the document to Igor.
 
 ### Selecting objects and setting axes
 
@@ -663,7 +670,7 @@ Each trace has X/Y/error columns; images use X/Y/value columns (separate compone
 
 ### Main-window transfer and reviewed sharing
 
-**File > Edit current plot in Graph Editor**, or the graph-and-pencil button, transfers the displayed plot to an independent editor.
+**File > Send to Graph Editor**, or the graph-and-pencil button, transfers the displayed plot to an independent editor.
 Igor is not required. Subsequent edits do not change the main analysis workspace.
 
 Ordinary MDSG may contain original experiments, notes and source text.
@@ -771,3 +778,11 @@ When opening a main-window plot, original data and plotted curves remain availab
 - Export a new H5XP with the current MDS version and inspect any error line reported by Igor.
 - Use PDF/SVG/PNG for rendered appearance, and MDSG for continued editing.
 - Check missing values, selected ranges, interpolation, weights and test conditions when numeric results differ.
+
+## Reusing figures and sharing on the Mac development branch
+
+When restoring input settings, check headings, file and legend pairs, and unit conversions. For example, 250 mV converts to 0.250 V. Keep the input unit when conversion is unavailable.
+
+In Graph Analysis, review the X wave before differentiating, integrating or computing an FFT. Resample irregular data before an FFT. For an image region, enter X min, X max, Y min and Y max to extract a profile or integral. Review a processing step and its target before running it.
+
+Choose **Review Sharing Copy…** to inspect graphs and waves and save under a different name. Labels and annotations remain. Igor Text (.itx) exports selected numeric columns. For a panel PDF, choose the number of rows per page or leave it at zero for one page.

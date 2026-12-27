@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from materials_data_studio.modules.xrd.constants import WAVELENGTH_PRESETS_A
 from materials_data_studio.modules.xrd.search_options import SearchOptions
 from materials_data_studio.ui.action_layout import set_result_table_density
-from materials_data_studio.ui.icons import disclosure_icon
+from materials_data_studio.ui.icons import section_icon
 from materials_data_studio.ui.numeric_inputs import FlexibleDoubleSpinBox
 
 
@@ -29,8 +29,17 @@ def table(headers: list[str]) -> QTableWidget:
     result.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
     result.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     result.verticalHeader().hide()
+    result.horizontalHeader().setStretchLastSection(True)
     set_result_table_density(result)
     return result
+
+
+class ResultItem(QTableWidgetItem):
+    def __lt__(self, other):
+        try:
+            return float(self.text().rstrip("%")) < float(other.text().rstrip("%"))
+        except ValueError:
+            return self.text().casefold() < other.text().casefold()
 
 
 def fill_table(target: QTableWidget, rows: list[list[Any]]) -> None:
@@ -43,7 +52,7 @@ def fill_table(target: QTableWidget, rows: list[list[Any]]) -> None:
                 item = target.item(i, j)
                 text = str(value)
                 if item is None:
-                    target.setItem(i, j, QTableWidgetItem(text))
+                    target.setItem(i, j, ResultItem(text))
                 elif item.text() != text:
                     item.setText(text)
         target.resizeColumnsToContents()
@@ -84,8 +93,12 @@ class SearchForm(QWidget, SearchOptions):
         advanced_form = QFormLayout(advanced)
         advanced.setVisible(False)
         toggle = QToolButton()
-        toggle.setText("Advanced detection settings…")
+        toggle.setText("Advanced…")
         toggle.setCheckable(True)
+        toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toggle.setIconSize(QSize(34, 16))
+        toggle.setIcon(section_icon("Advanced", False))
+        toggle.toggled.connect(lambda expanded: toggle.setIcon(section_icon("Advanced", expanded)))
         toggle.toggled.connect(advanced.setVisible)
         self.numeric: dict[str, FlexibleDoubleSpinBox] = {}
         for key, label, lower, upper, value, decimals in (
@@ -140,13 +153,14 @@ class SearchForm(QWidget, SearchOptions):
             self.numeric[key] = field
             (search_form if key == "candidate_limit" else form).addRow(label, field)
         self.advanced_search = QToolButton()
-        self.advanced_search.setText("Advanced search settings…")
+        self.advanced_search.setText("Advanced…")
         self.advanced_search.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.advanced_search.setCheckable(True)
-        self.advanced_search.setIcon(disclosure_icon(False))
+        self.advanced_search.setIconSize(QSize(34, 16))
+        self.advanced_search.setIcon(section_icon("Advanced", False))
         advanced_search.hide()
         self.advanced_search.toggled.connect(advanced_search.setVisible)
-        self.advanced_search.toggled.connect(lambda expanded: self.advanced_search.setIcon(disclosure_icon(expanded)))
+        self.advanced_search.toggled.connect(lambda expanded: self.advanced_search.setIcon(section_icon("Advanced", expanded)))
         form.addRow(self.advanced_search)
         form.addRow(advanced_search)
         self.radiation.currentTextChanged.connect(self._radiation)

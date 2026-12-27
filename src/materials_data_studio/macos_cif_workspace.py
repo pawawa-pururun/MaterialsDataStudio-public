@@ -76,6 +76,9 @@ class CifWorkspace:
                 or not 0 <= scale <= 1e6 or not math.isfinite(offset)
                 or (width is not None and not 0.001 <= width <= 20) or radiation not in WAVELENGTH_PRESETS_A):
             raise ValueError("Check the diffraction range, wavelength, profile width, scale and step.")
+        preset = WAVELENGTH_PRESETS_A[radiation]
+        if preset is not None and abs(preset - wavelength) > 1e-8:
+            radiation = "Custom"
         settings = {"wavelength_a": wavelength, "radiation": radiation, "two_theta_range": (lower, upper),
                     "fwhm_deg": width, "profile_step_deg": step, "relative_scale": scale, "vertical_offset": offset,
                     "target_dataset_id": self.dataset_id}
@@ -98,11 +101,14 @@ class CifWorkspace:
         figure = Figure(figsize=(8.4, 2.65), dpi=125)
         axes = figure.add_subplot()
         figure.subplots_adjust(left=.09, bottom=.21, right=.98, top=.96)
-        measured = next((d for d in datasets if d.visible and d.module_type == ModuleType.XRD
+        measured = next((d for d in datasets if (not request.get("measurement") or d.dataset_id == request["measurement"])
+                         and d.visible and d.module_type == ModuleType.XRD
                          and d.metadata.get("source_axis", AxisType.TWO_THETA.value) == AxisType.TWO_THETA.value
                          and not d.metadata.get("is_simulated_phase") and not d.metadata.get("phase_annotation")
                          and not d.metadata.get("is_reference_pattern")
                          and {"x", "intensity"} <= d.raw_data.keys()), None)
+        if request.get("measurement") and measured is None:
+            raise ValueError("Select a visible 2θ measurement.")
         if measured is not None:
             x, y = (np.asarray(measured.raw_data[key], dtype=float) for key in ("x", "intensity"))
             mask = np.isfinite(y) & (x >= low) & (x <= high)

@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from materials_data_studio.core.array_digest import array_digest
 from materials_data_studio.core.models import Dataset, ModuleType
 from materials_data_studio.core.project_state import ProjectState
 from materials_data_studio.tools.pxp_model import PxpDocument
@@ -39,7 +40,7 @@ def _json_default(value: object) -> object:
         return {
             "dtype": contiguous.dtype.str,
             "shape": contiguous.shape,
-            "sha256": hashlib.sha256(contiguous.tobytes()).hexdigest(),
+            "sha256": array_digest(contiguous).hex(),
         }
     if isinstance(value, np.generic):
         return value.item()
@@ -97,7 +98,7 @@ class WorkspaceSnapshot:
             state.axis_settings,
             state.pxp_documents,
             state.pxp_view_states,
-            lambda values: hashlib.sha256(np.ascontiguousarray(values).tobytes()).digest(),
+            array_digest,
         )
         datasets = tuple(clone_dataset(dataset) for dataset in state.datasets)
         copied_modules = copy.deepcopy(module_states)
@@ -204,12 +205,12 @@ class WorkspaceFingerprinter:
 
     def _array_digest(self, values: np.ndarray[Any, Any]) -> bytes:
         if values.flags.writeable:
-            return hashlib.sha256(values.tobytes()).digest()
+            return array_digest(values)
         key = id(values)
         cached = self._immutable_arrays.get(key)
         if cached is not None and cached[0]() is values:
             return cached[1]
-        result = hashlib.sha256(values.tobytes()).digest()
+        result = array_digest(values)
         self._immutable_arrays[key] = (
             weakref.ref(values, lambda _ref: self._immutable_arrays.pop(key, None)),
             result,

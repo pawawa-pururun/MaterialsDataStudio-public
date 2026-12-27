@@ -771,6 +771,7 @@ Cl1 Cl 0.5 0.5 0.5
         lambda: scheduled.append(True),
     )
     widget.wavelength.setValue(0.71073)
+    assert widget.wavelength_preset.currentText() == "Custom"
     assert scheduled
     assert state.datasets[0].metadata["wavelength_a"] == pytest.approx(0.71073)
     recalculated: list[str] = []

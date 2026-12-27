@@ -9,11 +9,13 @@ from uuid import uuid4
 
 from materials_data_studio.core.models import Dataset
 from materials_data_studio.modules.xrd.sequential import (
+    BACKGROUNDS,
     FAILURES,
     PARAMETERS,
     execution_order,
     is_pattern,
     is_phase,
+    prepare_background,
     previous_records,
     reference_record,
     refine_pattern,
@@ -40,7 +42,12 @@ class SequentialWorkflow:
 
     @property
     def phases(self: Any) -> dict[str, Dataset]:
-        return {ds.dataset_id: ds for ds in self.state.datasets if is_phase(ds)}
+        phases={ds.dataset_id:ds for ds in self.state.datasets if is_phase(ds)}
+        if self.sequence.strategy.models:
+            from .le_bail_phases import model_dataset
+            ds=model_dataset(self.sequence.strategy.models[0])
+            phases[ds.dataset_id]=ds
+        return phases
 
     def serialize(self: Any) -> dict[str, Any]:
         return {
@@ -168,6 +175,11 @@ class SequentialWorkflow:
                     if self.sequence.results.get(row.dataset_id, {}).get("status")
                     not in ("Accepted", "Skipped")
                 ]
+            for row in rows:
+                options = self.sequence.effective(row)
+                if options.gsas:
+                    from .gsas import check_installation
+                    check_installation(options.gsas)
             if not rows:
                 raise ValueError("No pending patterns. Use Retry selected to refine again.")
         except ValueError as exc:
@@ -178,6 +190,7 @@ class SequentialWorkflow:
         self.paused = self.retrying = self.continue_after_review = False
         self.review_pause = ""
         self.cancel = Event()
+        self._next_background = None
         self.start_progress(len(rows))
         self.begin_next()
 
@@ -228,6 +241,31 @@ class SequentialWorkflow:
                 record["log"].insert(0, "Retried from reference values.")
             self.store(record)
 
+        # Only the next independent baseline may overlap a fit. Never seed
+        # lattice, intensity or profile values before the current row commits.
+        prepared = None
+        pending = getattr(self, "_next_background", None)
+        if pending is not None and pending[0] == key:
+            prepared = pending[1]
+            self._next_background = None
+        if len(self.queue) > 1 and getattr(self, "_next_background", None) is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            next_key = self.queue[1]
+            following = next((r for r in self.sequence.patterns if r.dataset_id == next_key), None)
+            settings = self.sequence.effective(following) if following is not None else None
+            target = self.datasets.get(next_key)
+            if target is not None and settings is not None and settings.background == BACKGROUNDS[0]:
+                values = target.raw_data.get("intensity")
+                if values is not None and 1024 <= len(values) <= 500000:
+                    pool = ThreadPoolExecutor(max_workers=1)
+                    try:
+                        self._next_background = (next_key, pool.submit(prepare_background, values, settings, cancel))
+                    except RuntimeError:
+                        self._next_background = None  # No spare worker. Compute at normal turn.
+                    finally:
+                        pool.shutdown(wait=False)
+
         self.task = self.submit(
             lambda: refine_pattern(
                 source,
@@ -239,6 +277,7 @@ class SequentialWorkflow:
                 self.report_progress,
                 self.cache,
                 reference=reference,
+                prepared_background=prepared,
             ),
             accept,
             state=self.state,
@@ -358,6 +397,7 @@ class SequentialWorkflow:
         saved = self.sequence.state()
         saved.pop("sequence_id")
         saved["results"] = {}
+        saved["history"] = {}
         saved["name"] += " · " + suffix
         self.sequence = Sequence.restore(saved)
         self.sequences.append(self.sequence)
@@ -379,16 +419,16 @@ class SequentialWorkflow:
             if live is None or cif is None or effective.phase_id != phase.dataset_id or current != expected or source_checksum(live, cif, effective) != checksum:
                 return False
             from materials_data_studio.modules.xrd.cif_backend import (
+                extract_cell,
                 extract_cif_symmetry,
-                extract_cif_tables,
             )
             from materials_data_studio.modules.xrd.peak_fitting.configuration import phase_document
             from materials_data_studio.modules.xrd.sequential import assemble_result
 
             document = phase_document(cif)
-            cell_, _sites, _warnings = extract_cif_tables(document)
+            cell_ = extract_cell(document)
             symmetry = extract_cif_symmetry(document)
-            record = assemble_result(result, options, row, [], set(), 0., checksum, ["Applied from Peak Fitting."],
+            record = assemble_result(result, options, row, [], set(), 0., checksum, ["Applied from Peak Fitting.", result.statistics.message],
                                      initial_cell=cell_, crystal_system=symmetry.crystal_system)
             record["manual_fit"] = {"fit_range": settings.fit_range, "excluded": settings.excluded_ranges,
                                     "radiation": settings.radiation, "cycles": settings.le_bail_cycles,

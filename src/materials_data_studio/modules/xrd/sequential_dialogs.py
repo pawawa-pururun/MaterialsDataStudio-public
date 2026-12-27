@@ -63,10 +63,10 @@ from materials_data_studio.ui.numeric_inputs import FlexibleDoubleSpinBox
 from materials_data_studio.ui.panels import fit_combo_contents
 
 
-def button(text, callback, role="secondary", *, icon=None):
+def button(text, callback, role="secondary", *, icon=None, action=""):
     control = QPushButton(text)
     if icon is None:
-        button_role(control, role)
+        button_role(control, role, action=action)
     else:
         compact_action(control, icon)
     control.clicked.connect(callback)
@@ -553,6 +553,30 @@ class StrategyDialog(QDialog):
         actions.addWidget(footer)
         root.addLayout(actions)
         self.refresh_table()
+        self.external = None
+        if strategy.gsas:
+            from .gsas_controls import EngineDialog
+
+            # Reuse the engine's live widgets and validation. Installation paths
+            # remain local to Settings and are never written into a strategy.
+            self.external = EngineDialog(strategy.gsas, self)
+            self.external.tabs.removeTab(0)
+            self.external.tabs.setCurrentIndex(0)
+            tabs.insertTab(0, self.external.tabs, self.external.backend)
+            tabs.setCurrentIndex(0)
+            tabs.setTabVisible(tabs.indexOf(stage_page), False)
+            tabs.setTabText(tabs.indexOf(settings_page), tr("Analysis limits"))
+            tabs.setTabText(tabs.indexOf(parameter_page), tr("Initial values"))
+            form.setRowVisible(self.preset, False)
+            self.external_cycles = QSpinBox()
+            self.external_cycles.setRange(1, max(500, sum(s.cycles for s in strategy.stages)))
+            self.external_cycles.setValue(sum(s.cycles for s in strategy.stages if s.enabled))
+            form.addRow(tr("Le Bail cycles"), self.external_cycles)
+            for i, key in enumerate(PARAMETERS):
+                self.parameters.setRowHidden(i, key not in ("a", "b", "c", "alpha", "beta", "gamma", "zero_shift", "wavelength"))
+            for control in (self.grouping, self.loss, self.carry):
+                settings.setRowVisible(control, False)
+            quality.setRowVisible(self.converged, False)
         translate_tree(self)
 
     @staticmethod
@@ -649,9 +673,10 @@ class StrategyDialog(QDialog):
             self.status.setText(str(exc))
 
     def read(self) -> Strategy:
-        values: dict[str, float] = {}
-        policies = {}
-        bounds = {}
+        # Preserve secondary-phase parameters not represented by the native table.
+        values = {k: v for k, v in self.strategy.values.items() if k not in PARAMETERS}
+        policies = {k: v for k, v in self.strategy.policies.items() if k not in PARAMETERS}
+        bounds = {k: v for k, v in self.strategy.bounds.items() if k not in PARAMETERS}
         for i, name in enumerate(PARAMETERS):
             value = text(self.parameters, i, 1)
             if value:
@@ -663,8 +688,10 @@ class StrategyDialog(QDialog):
                 policies[name] = str(selector.currentData())
             lo, hi = text(self.parameters, i, 3), text(self.parameters, i, 4)
             if lo or hi:
-                bounds[name] = parse_range(lo + "," + hi)
-        stages = self.read_stages()
+                bound = parse_range(lo + "," + hi)
+                if bound is not None:
+                    bounds[name] = bound
+        stages = self.read_stages() if self.external is None else list(self.strategy.stages)
         if not any(stage.enabled for stage in stages):
             raise ValueError("Enable at least one refinement stage.")
         ranges = tuple(pair for part in self.excluded.text().split(";") if (pair := parse_range(part)) is not None)
@@ -675,7 +702,23 @@ class StrategyDialog(QDialog):
             if not math.isfinite(value) or value <= 0 or (key == "background_ratio" and value >= 1):
                 raise ValueError("Background, grouping and quality limits must be valid positive numbers.")
             numbers[key] = value
-        return replace(self.strategy, values=values, policies=policies, bounds=bounds, stages=stages,
+        engine = self.strategy.gsas
+        if self.external is not None:
+            if not self.external.collect():
+                raise ValueError(tr("Check the engine parameters."))
+            engine = self.external.options
+            if self.external_cycles.value() != sum(s.cycles for s in stages if s.enabled):
+                # Only the sum is consumed by external engines. Preserve every
+                # active native stage whenever the new cycle budget permits it.
+                remaining = self.external_cycles.value()
+                active = [i for i, stage in enumerate(stages) if stage.enabled]
+                for pos, index in enumerate(active):
+                    stage = stages[index]
+                    later = len(active) - pos - 1
+                    cycles = min(stage.cycles, max(1, remaining - later)) if later else remaining
+                    stages[index] = replace(stage, cycles=max(1, cycles), enabled=remaining > 0)
+                    remaining = max(0, remaining - cycles)
+        return replace(self.strategy, gsas=engine, values=values, policies=policies, bounds=bounds, stages=stages,
                        fit_range=self.fit_range.fitted_range(), excluded=ranges, background=str(self.background.currentData()),
                        background_iterations=self.iterations.value(), weighting=str(self.weighting.currentData()),
                        loss=str(self.loss.currentData()), carry_intensities=self.carry.isChecked(),
