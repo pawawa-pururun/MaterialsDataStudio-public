@@ -1404,3 +1404,5 @@
 "Molar mass" = "モル質量";
 "Remove last series" = "最後の系列を削除";
 "Select…" = "選択…";
+"Remove last phase" = "最後の相を削除";
+"Y %lld uncertainty" = "Y %lld の不確かさ";

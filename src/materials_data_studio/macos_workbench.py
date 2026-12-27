@@ -159,7 +159,13 @@ class Workbench:
         if action == "link":
             template = request["template"]
             if template:
-                self.link = {"name": template, "preset": self.presets()[template], "bindings": {}}
+                preset = self.presets()[template]
+                if preset.get("kind") == "xrd_rietveld":
+                    # Graph Editor presets count scans separately from Bragg rows.
+                    preset["count"] = max(1, len(preset.get("phases", [])),
+                                          sum(k.startswith("phase_") and k.endswith("_angle")
+                                              for k in preset.get("fields", {})))
+                self.link = {"name": template, "preset": preset, "bindings": {}}
             else:
                 self.link = {}
             return None
@@ -366,7 +372,7 @@ class Workbench:
         preset = self.link.get("preset", {})
         kind = preset.get("kind")
         repeatable = bool(kind and extra_slots(kind) and (kind != "xrd_map" or preset.get("mapScans")))
-        return {"repeatable": repeatable, "templates": sorted(self.presets()), "linked": self.link.get("name", ""),
+        return {"repeatable": repeatable, "phaseRows": kind == "xrd_rietveld", "templates": sorted(self.presets()), "linked": self.link.get("name", ""),
                 "linkedBindings": self.link.get("bindings", {}),
                 "requiresMass": kind in {"mpms_zfc_fc", "ppms_cp"},
                 "slots": [{"id": s.key, "name": s.label, "required": s.required} for s in self.slots()],

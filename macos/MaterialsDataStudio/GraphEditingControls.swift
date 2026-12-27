@@ -665,7 +665,8 @@ struct FigureInputEditor: View {
                 let prefix = String(slot.id.prefix { !$0.isNumber })
                 guard let start = Int(slot.id.dropFirst(prefix.count)) else { continue }
                 let index = start + offset + (mapScans ? 1 : 0)
-                result.append(WorkspaceItem(id: prefix + String(index), name: slot.name,
+                let label = prefix == "sigma_y_" ? String(localized: "Y \(index) uncertainty") : slot.name
+                result.append(WorkspaceItem(id: prefix + String(index), name: label,
                                             required: slot.required, detail: slot.detail))
             }
         }
@@ -840,7 +841,10 @@ struct FigureInputEditor: View {
                     }
                     bindingRows
                     if kind == "xrd_rietveld" && referenceMode == .peaks {
-                        Stepper("Phases: \(added + 1)", value: $added, in: 0...15)
+                        HStack {
+                            Button("Add Phase") { added += 1 }
+                            Button("Remove last phase") { added -= 1 }.disabled(added == 0)
+                        }
                     }
                     if mapScans || (!extra.isEmpty && kind != "xrd_map") {
                         HStack {

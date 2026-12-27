@@ -796,3 +796,5 @@ For X coordinates, use the plotted series, native wave scaling or an explicit nu
 Input presets use a hash of the file name and a column heading to match reordered files. A renamed file falls back to position and heading. Matching does not verify file contents. Review the first rows and legends when replacing files.
 
 When using saved input settings, values are converted for supported unit pairs such as °C and K, kbar and MPa, or µΩ cm and Ω m. The Oe to T convention represents μ₀H in vacuum. Do not use it for magnetic flux density inside a sample.
+
+On Mac, choose Peak columns in a Rietveld template and use Add Phase to assign a separate Bragg position column to each phase. Analysis Workbench also supports adding phases and saving each assignment in a recipe. For scatter plots, assign a shared X uncertainty and a separate Y uncertainty for each series.

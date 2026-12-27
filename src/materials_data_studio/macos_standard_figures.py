@@ -38,7 +38,9 @@ _CIF_KINDS = {"xrd_stack", "xrd_parent", "xrd_rietveld"}
 
 
 def inputs(kind: TemplateKind, count: int = 1) -> list[Slot]:
-    return list(template_slots(kind, count, (1,) if kind in {"xrd_parent", "xrd_rietveld"} else ()))
+    if kind == "xrd_rietveld":
+        return list(template_slots(kind, 1, tuple(range(1, count + 1))))
+    return list(template_slots(kind, count, (1,) if kind == "xrd_parent" else ()))
 
 
 def extra_slots(kind: TemplateKind) -> tuple[Slot, ...]:
@@ -254,7 +256,7 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
         slots = inputs(kind, max(1, scan_count))
     if kind == "xrd_rietveld" and not cifs:
         count = sum(bool(path) for key, path in selected.items() if key.startswith("phase_"))
-        slots = list(template_slots(kind, 1, tuple(range(1, max(1, count) + 1))))
+        slots = inputs(kind, max(1, count))
     if kind == "xrd_stack" and "phase_1_angle" in selected and not cifs:
         slots.extend(template_slots("xrd_stack", 0, (1,))[1:])
     for slot in slots:

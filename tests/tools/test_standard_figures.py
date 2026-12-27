@@ -374,13 +374,15 @@ def test_scatter_error_columns(qtbot, tmp_path):
     assert traces[0].error_low != traces[1].error_low
 
 
-def test_native_multiple_bragg_tables():
+@pytest.mark.parametrize("count", [2, 17])
+def test_native_multiple_bragg_tables(count):
     doc = empty_document()
-    values = dict(angle=[10, 20, 30], observed=[1, 5, 2], calculated=[2, 4, 2],
-                  phase_1_angle=[15, 25], phase_2_angle=[17, 28])
+    values = dict(angle=[10, 20, 30], observed=[1, 5, 2], calculated=[2, 4, 2])
+    values.update({f"phase_{i}_angle": [11 + i / 3, 20 + i / 3] for i in range(1, count + 1)})
     waves = [make_wave(k, v) for k, v in values.items()]
     doc.current = put_waves(doc, waves)
     _, state = build(doc, {"name": "xrd_rietveld", "bindings": {w.name: w.igor_path for w in waves}})
     graph, = state.graphs
-    assert graph.traces[2].offset[1] > graph.traces[3].offset[1] > graph.traces[4].offset[1]
+    assert len(graph.traces) == count + 3
+    assert np.all(np.diff([trace.offset[1] for trace in graph.traces[2:]]) < 0)
     assert "Residual" in graph.annotations[0].raw

@@ -391,7 +391,7 @@ struct WorkbenchRow: Decodable, Identifiable {
 }
 
 struct WorkbenchState: Decodable {
-    let repeatable: Bool
+    let repeatable, phaseRows: Bool
     let templates: [String]
     let linked: String
     let requiresMass: Bool

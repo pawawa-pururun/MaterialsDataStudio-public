@@ -312,7 +312,13 @@ struct WorkbenchEditor: View {
                 }
             }
             if !state.linked.isEmpty {
-                if state.repeatable {
+                if state.phaseRows {
+                    HStack {
+                        Button("Add Phase") { model.run("workbench_series", ["add": true]) }
+                        Button("Remove last phase") { model.run("workbench_series", ["add": false]) }
+                            .disabled(!state.slots.contains { $0.id == "phase_2_angle" })
+                    }
+                } else if state.repeatable {
                     HStack {
                         Button("Add series") { model.run("workbench_series", ["add": true]) }
                         Button("Remove last series") { model.run("workbench_series", ["add": false]) }

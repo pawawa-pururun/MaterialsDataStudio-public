@@ -534,6 +534,24 @@ def test_native_workbench_previews_and_applies_the_same_recipe(tmp_path, monkeyp
     doc, graph = workspace.workbench.linked_document(
         {"recipe": restored["recipe"], "bindings": restored["linkedBindings"]}, workspace.stop)
     assert doc.graph(graph).traces
+    scatter = "★ " + TEMPLATE_NAMES["scatter"]
+    workspace.dispatch({"command": "workbench_link", "template": scatter})
+    expanded = workspace.dispatch({"command": "workbench_series", "add": True})["workbench"]
+    assert {s["id"] for s in expanded["slots"]} == {"x", "scan_1", "scan_2", "sigma_x", "sigma_y_1", "sigma_y_2"}
+    scatter_bindings = {"x": "0/raw/x", "scan_1": "0/raw/intensity", "scan_2": "0/raw/x",
+                        "sigma_x": "0/raw/x", "sigma_y_1": "0/raw/x", "sigma_y_2": "0/raw/intensity"}
+    workspace.dispatch({"command": "workbench_save", "path": path, "recipe": restored["recipe"],
+                        "bindings": scatter_bindings})
+    scatter_state = workspace.dispatch({"command": "workbench_load", "path": path})["workbench"]
+    assert scatter_state["linkedBindings"] == scatter_bindings
+    assert scatter_state["slots"] == expanded["slots"]
+    workspace.dispatch({"command": "workbench_link", "template": "★ " + TEMPLATE_NAMES["xrd_rietveld"]})
+    for _ in range(16):
+        workspace.workbench.act("series", {"add": True})
+    assert workspace.workbench.slots()[-1].key == "phase_17_angle"
+    reduced = workspace.dispatch({"command": "workbench_series", "add": False})["workbench"]
+    assert reduced["phaseRows"] and reduced["slots"][-1]["id"] == "phase_16_angle"
+    workspace.dispatch({"command": "workbench_link", "template": ""})
     expected = run_recipe(dataset, recipe)
     assert dataset.metadata["scale"] != expected.metadata["scale"]
     workspace.dispatch({"command": "workbench_apply", "recipe": json.dumps(recipe)})
