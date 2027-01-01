@@ -20,6 +20,7 @@ struct WorkspaceView: View {
     @State private var showMeasurement = false
     @State private var properties: WorkspaceItem?
     @State private var removal: WorkspaceItem?
+    @State private var graphRemoval: WorkspaceItem?
     @State private var editedName = ""
     @State private var editedTags = ""
     @Environment(\.openWindow) private var openWindow
@@ -212,7 +213,6 @@ struct WorkspaceView: View {
             WorkspaceWelcome(model: model)
                 .dropDestination(for: URL.self) { urls, _ in model.acceptDrop(urls) }
                 .navigationTitle("Materials Data Studio")
-                .toolbar { secondaryCommands }
         } else {
             workspaceDetail
                 .navigationTitle(model.name)
@@ -410,33 +410,9 @@ struct WorkspaceView: View {
                     .disabled(model.preview == nil)
             }
         }
-        secondaryCommands
         ToolbarItem(placement: .primaryAction) {
             Button("Inspector", systemImage: "sidebar.trailing") { showInspector.toggle() }
                 .help("Show or hide the inspector (Control-Command-I)")
-        }
-    }
-
-    @ToolbarContentBuilder
-    private var secondaryCommands: some ToolbarContent {
-        toolbarMenu("More", symbol: "ellipsis") {
-            if isGraph {
-                Button("Graph Commands…") { model.showGraphCommands = true }
-                Button("Analysis and Statistics…") { model.showGraphAnalysis = true }
-                    .disabled(state.waves?.isEmpty != false)
-                Button("Finishing") { showInspector = true; tab = 3 }
-            } else if !isWelcome {
-                Button("Analysis Workbench…") { model.run("workbench_open") }
-                    .keyboardShortcut("a", modifiers: [.command, .shift])
-                    .disabled(model.busy || model.toolIsBusy)
-            }
-            ForEach(UtilityKind.allCases) { kind in
-                Button(kind.title) { openWindow(id: "utility", value: kind) }
-                    .disabled(model.busy || model.toolIsBusy)
-            }
-            Divider()
-            Button("Recovery Center…") { model.run("recovery_list") }
-                .disabled(model.busy || model.toolIsBusy)
         }
     }
 
@@ -500,7 +476,20 @@ struct WorkspaceView: View {
                 ForEach(filtered(items)) { item in
                     if isGraph {
                         navigatorLabel(item.name)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                             .tag(NavigatorSelection.graph(item.id))
+                            .contextMenu {
+                                Button("Duplicate Graph", systemImage: "plus.square.on.square") {
+                                    model.run("graph_duplicate", ["id": item.id])
+                                }.disabled(model.busy)
+                                Divider()
+                                Button(role: .destructive) {
+                                    graphRemoval = item
+                                } label: {
+                                    Label("Delete Graph…", systemImage: "trash")
+                                }.disabled(model.busy)
+                            }
                     } else {
                         datasetRow(item)
                             .padding(.leading, item.parent == nil ? 0 : 16)
@@ -542,6 +531,16 @@ struct WorkspaceView: View {
                 model.run("dataset_edit", ["id": item.id, "operation": "properties", "name": editedName, "tags": editedTags])
             }.disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Delete graph?", isPresented: Binding(
+            get: { graphRemoval != nil }, set: { if !$0 { graphRemoval = nil } }), presenting: graphRemoval
+        ) { item in
+            Button("Delete Graph", role: .destructive) {
+                model.run("graph_delete", ["id": item.id])
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text("Delete “\(item.name)”? The source data will be kept.")
         }
         .confirmationDialog("Remove from this session?", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal

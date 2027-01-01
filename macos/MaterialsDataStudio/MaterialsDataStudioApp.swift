@@ -153,6 +153,7 @@ private struct ActiveWorkspaceMenus: Commands {
                         .disabled(model.workspace.items?.isEmpty != false)
                 } else {
                     Button("Analysis Workbench…") { model.run("workbench_open") }
+                        .keyboardShortcut("a", modifiers: [.command, .shift])
                         .disabled(model.workspace.kind != "analysis")
                     Button("Send to Graph Editor") { model.pendingTransfer = TransferRequest() }
                         .disabled(model.workspace.series?.isEmpty != false)

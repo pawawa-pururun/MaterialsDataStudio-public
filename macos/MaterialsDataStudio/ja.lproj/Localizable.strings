@@ -1406,3 +1406,8 @@
 "Select…" = "選択…";
 "Remove last phase" = "最後の相を削除";
 "Y %lld uncertainty" = "Y %lld の不確かさ";
+"Duplicate Graph" = "グラフを複製";
+"Delete Graph…" = "グラフを削除…";
+"Delete Graph" = "グラフを削除";
+"Delete graph?" = "グラフを削除しますか？";
+"Delete “%@”? The source data will be kept." = "「%@」を削除しますか？ 元データは残ります。";

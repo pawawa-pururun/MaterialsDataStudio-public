@@ -222,6 +222,7 @@ Density normalization includes finite observations outside explicit bins, so a t
 
 #### Editing figures and arranging panels
 
+- In the Graphs sidebar, right-click a graph and choose **Duplicate Graph** or **Delete Graph…**. Copies have independent formatting and share the original waves. Deleting a graph keeps its waves. Remove a graph from any layouts that use it before deleting it. Press **⌘Z** to undo.
 - Use **Appearance** for individual traces, **Axes** for limits and labels, and **Fit & notes** for legends and annotations. **Finishing** groups color palettes, style kits, finishing recipes, Auto-Polish and preflight checks. **⌥⌘C / ⌥⌘V** copy and paste styles.
 - Pinch or use **⌘+ / ⌘− / ⌘0** to change preview magnification. Hover to read primary coordinates on an individual graph. Drag a rectangle to change axis limits or drag a legend or annotation to reposition it. White paper, checkerboard and system backgrounds affect the preview only. **⇧⌘C** copies PDF and **⌥⇧⌘C** copies 600 dpi PNG.
 - Choose **+ → Arrange panels…** to set columns, assign graphs, leave cells empty and reorder panels. Add or update an editable layout in the document, or export a lettered PDF or SVG directly. Layouts reference the original graphs. Choose whether to synchronize X and Y limits independently. In **Axes**, check the panel being edited before applying limits. Labels change only on that panel, even when limits are synchronized.
