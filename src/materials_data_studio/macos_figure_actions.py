@@ -812,6 +812,60 @@ def fit_all_axes(editor: GraphController, name: str) -> None:
     editor.commit(document.current, state, "Fit Axes to Data")
 
 
+def duplicate_graph(editor: GraphController, name: str) -> str:
+    """Copy a figure and its editable panels in a single undo step, sharing source waves."""
+    from materials_data_studio.plotting.igor_names import unique_igor_name
+
+    doc = editor.document
+    before = doc.current
+    graphs = {g.name: g for g in before.graphs}
+    children: dict[str, list[str]] = {}
+    for graph in before.graphs:
+        if graph.host:
+            children.setdefault(graph.host, []).append(graph.name)
+    used = {key.casefold() for key in graphs} | {t.casefold() for t in doc.render_source().tables}
+    names: dict[str, str] = {}
+    pending = [name]
+    while pending:
+        key = pending.pop()
+        if key in names:
+            continue
+        if key not in graphs:
+            raise ValueError(f"Graph not found: {key}")
+        names[key] = unique_igor_name(key + "_copy", used, fallback="Graph_copy")
+        pending.extend(children.get(key, []))
+        pending.extend(item.graph for item in graphs[key].layout_items)
+
+    after = before.clone()
+    copies = []
+    for key, new_name in names.items():
+        original = graphs[key]
+        host = names.get(original.host, "") if key != name else ""
+        panels = tuple(replace(item, graph=names[item.graph]) for item in original.layout_items)
+        copies.append(replace(original, name=new_name, host=host, layout_items=panels,
+                              host_rect=original.host_rect if host else None))
+        if key in before.layout:
+            after.layout[new_name] = deepcopy(before.layout[key])
+    after.graphs += tuple(copies)
+    editor.commit(before, after, "Duplicate Graph")
+    return names[name]
+
+
+def delete_graph(editor: GraphController, name: str) -> None:
+    """Delete one graph without deleting waves, other panels or hosted graphs."""
+    before = editor.document.current
+    if not any(graph.name == name for graph in before.graphs):
+        raise ValueError(f"Graph not found: {name}")
+    for graph in before.graphs:
+        if any(item.graph == name for item in graph.layout_items):
+            raise ValueError(f"Remove {name} from layout {graph.name} first.")
+    after = before.clone()
+    after.graphs = tuple(replace(graph, host="", host_rect=None) if graph.host == name else graph
+                         for graph in before.graphs if graph.name != name)
+    after.layout.pop(name, None)
+    editor.commit(before, after, "Delete Graph")
+
+
 def panel_grid(doc: EditableGraphDocument, names: list[str], columns: int, *, title: str = "Figure",
                updating: str = "", annotate: bool = False, sharing: str = "none", letter_offset: int = 0) -> tuple[EditableGraphDocument, str]:
     from materials_data_studio.plotting.igor_names import unique_igor_name

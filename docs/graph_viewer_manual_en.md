@@ -222,6 +222,7 @@ Density normalization includes finite observations outside explicit bins, so a t
 
 #### Editing figures and arranging panels
 
+- In the Graphs sidebar, right-click a graph and choose **Duplicate Graph** or **Delete Graph…**. Copies have independent formatting and share the original waves. Deleting a graph keeps its waves. Remove a graph from any layouts that use it before deleting it. Press **⌘Z** to undo.
 - Use **Appearance** for individual traces, **Axes** for limits and labels, and **Fit & notes** for legends and annotations. **Finishing** groups color palettes, style kits, finishing recipes, Auto-Polish and preflight checks. **⌥⌘C / ⌥⌘V** copy and paste styles.
 - Pinch or use **⌘+ / ⌘− / ⌘0** to change preview magnification. Hover to read primary coordinates on an individual graph. Drag a rectangle to change axis limits or drag a legend or annotation to reposition it. White paper, checkerboard and system backgrounds affect the preview only. **⇧⌘C** copies PDF and **⌥⇧⌘C** copies 600 dpi PNG.
 - Choose **+ → Arrange panels…** to set columns, assign graphs, leave cells empty and reorder panels. Add or update an editable layout in the document, or export a lettered PDF or SVG directly. Layouts reference the original graphs. Choose whether to synchronize X and Y limits independently. In **Axes**, check the panel being edited before applying limits. Labels change only on that panel, even when limits are synchronized.
@@ -280,10 +281,12 @@ New Arrhenius plots use 1000/T instead of 1/T. For identical data the slope is n
 - Resistivity, carrier density and mobility use a logarithmic Y axis when every series is positive and the overall maximum is at least 1,000 times the minimum. You can change the scale in the axis settings.
 - Comparison curves use solid lines. Faint dashed lines mark references such as zero. XY curves with more than 80 samples connect every point without markers. Scatter plots and observations overlaid on models keep their markers. The ZFC and FC legends show the field for each series only when it is constant.
 
+★ marks suggested series at the top of each list. Check the column name and units. For inverse susceptibility, select temperature first to prioritize matches from the same sample folder or file.
+
 | Figure | Inputs and processing |
 |---|---|
 | XRD parent comparison | Add reference peak positions and relative intensities or a CIF and measured wavelength (Å) to your 2θ and intensity data. |
-| Inverse susceptibility, M–H | Supply background-corrected χ−χ₀ for inversion and an optional fit in inverse units. M–H preserves sweep order and adds an inset when at least two distinct fields lie within 10% of the maximum absolute field around zero. |
+| Inverse susceptibility, M–H | Select molar χ (`Derived_Chi_emu_mol_Oe`) from the same sample. The raw moment template calculates χ from `Raw_moment_emu`, `Raw_field_oe`, sample mass (mg) and molar mass (g/mol). Both plot 1/(χ−χ₀). Leave χ₀ blank or zero for 1/χ or previously corrected data. Supply any fit in inverse units. M–H preserves sweep order and adds an inset when at least two distinct fields lie within 10% of the maximum absolute field around zero. |
 | ρ–T, Cp–T, carrier density and mobility | Supply temperature (K) and converted values. Resistivity and molar heat capacity accept a second series. |
 | MR, Hall | MR uses the mean positive resistance at zero field. If no exact zero exists, it takes the closest readings within 0.5% of the peak absolute field. Hall halves the signal difference when the paired fields sum to zero within the same tolerance on each row. |
 | Arrhenius, 3D Mott VRH | Supply T (K) and ρ (Ω cm) to plot ln(ρ / 1 Ω cm) against 1000/T or T⁻¹⁄⁴. |

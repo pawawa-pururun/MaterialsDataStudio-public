@@ -183,6 +183,10 @@ class Workbench:
             path = Path(request["path"])
             recipe.pop("figure_link", None)
             if self.link:
+                if self.link["preset"].get("kind") in {"inverse_chi", "inverse_chi_raw"}:
+                    from materials_data_studio.tools.graph_templates import parse_chi0
+
+                    self.link["preset"]["chi0"] = parse_chi0(request.get("chi0", self.link["preset"].get("chi0", "")))
                 self.link["bindings"] = {s.key: request["bindings"].get(s.key, "") for s in self.slots()}
                 recipe["figure_link"] = self.link
             write_json_atomic(path, recipe)
@@ -348,7 +352,7 @@ class Workbench:
             raise ValueError("Update missing column assignments before plotting.")
         preset = self.link["preset"]
         doc = empty_document()
-        options = {"name": preset.get("kind"), "bindings": bindings, "mass": request.get("mass"),
+        options = {"name": preset.get("kind"), "chi0": request.get("chi0", preset.get("chi0", "")), "bindings": bindings, "mass": request.get("mass"),
                    "molar": request.get("molar"), "mapScans": preset.get("mapScans"),
                    "normalize": preset.get("normalize"), "palette": preset.get("palette"),
                    "legends": {k: (preset.get("fields", {}).get(k) or [""] * 5)[4] or columns[v].title
@@ -374,7 +378,8 @@ class Workbench:
         repeatable = bool(kind and extra_slots(kind) and (kind != "xrd_map" or preset.get("mapScans")))
         return {"repeatable": repeatable, "phaseRows": kind == "xrd_rietveld", "templates": sorted(self.presets()), "linked": self.link.get("name", ""),
                 "linkedBindings": self.link.get("bindings", {}),
-                "requiresMass": kind in {"mpms_zfc_fc", "ppms_cp"},
+                "chi0": str(preset.get("chi0", "")) if kind in {"inverse_chi", "inverse_chi_raw"} else None,
+                "requiresMass": kind in {"mpms_zfc_fc", "ppms_cp", "inverse_chi_raw"},
                 "slots": [{"id": s.key, "name": s.label, "required": s.required} for s in self.slots()],
                 "available": [{"id": key, "name": title} for key, title, _ in self.available_columns()],
                 "datasets": [{"id": d.dataset_id, "name": d.display_name, "detail": d.module_type.value.upper()}

@@ -26,7 +26,7 @@ BLUE, RED, INK = "#1669c5", "#d24a35", "#26384a"
 GROUPS = {
     "General": "xy lines scatter sticks",
     "XRD": "xrd_stack xrd_parent xrd_map xrd_rietveld",
-    "MPMS": "mpms_zfc_fc inverse_chi mh",
+    "MPMS": "mpms_zfc_fc inverse_chi inverse_chi_raw mh",
     "PPMS / Transport": "ppms_cp rho_t cp_t mr hall arrhenius vrh carrier mobility",
     "Electronic structure": "bands phonon",
     "Spectroscopy": "nyquist raman xps tauc tauc_indirect",

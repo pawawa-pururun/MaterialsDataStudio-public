@@ -496,3 +496,27 @@ def test_native_template_affine_and_compound_units():
     assert conversion("µJ/K", "mJ/K") == pytest.approx((.001, 0.))
     with pytest.raises(ValueError):
         conversion("J/K", "J/mol/K")
+
+
+def test_graph_sidebar_duplicates_independent_panels_and_protects_references():
+    import pytest
+
+    from materials_data_studio.macos_figure_actions import delete_graph, duplicate_graph
+
+    editor = _layout_controller()
+    doc = editor.document
+    doc.current.layout["xrd_stack"] = {"view": {"traces": {"exp_trace": {"visible": True}}}}
+    name = duplicate_graph(editor, "xrd_parent")
+    assert [item.graph for item in doc.graph(name).layout_items] == ["xrd_stack_copy", "reference_1_copy"]
+    assert doc.graph("xrd_stack_copy").traces == doc.graph("xrd_stack").traces
+    assert doc.current.layout["xrd_stack_copy"] == doc.current.layout["xrd_stack"]
+    assert doc.current.layout["xrd_stack_copy"]["view"] is not doc.current.layout["xrd_stack"]["view"]
+    with pytest.raises(ValueError, match="xrd_parent_copy"):
+        delete_graph(editor, "xrd_stack_copy")
+    editor.history.undo()
+    assert doc.current.graphs == doc.source.graphs
+    editor.history.redo()
+    delete_graph(editor, name)
+    delete_graph(editor, "xrd_stack_copy")
+    assert "xrd_stack_copy" not in doc.current.layout
+    assert doc.graph("xrd_parent").layout_items[0].graph == "xrd_stack"

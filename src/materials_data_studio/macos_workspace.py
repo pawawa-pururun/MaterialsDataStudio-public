@@ -1683,7 +1683,7 @@ class Workspace:
                      "visible": images.get(image.wave, {}).get("visible", not image.hidden)} for image in graph.images
                 ]) if graph else [],
                 traces=snap_traces,
-                waves=[{"id": wave.igor_path, "name": wave.name,
+                waves=[{"id": wave.igor_path, "name": wave.name, "waveUnit": wave.data_units,
                         "detail": " × ".join(map(str, wave.shape))}
                        for wave in (document.current.waves if document.current.waves is not None
                                     else document.source.waves)],
@@ -1957,6 +1957,20 @@ class Workspace:
                 return self.snapshot(include_preview=False)
         elif action in {"module", "tab", "analysis_view", "visibility", "visibility_all", "palette", "move_dataset", "recipe", "dataset", "dataset_edit", "xrd_all", "xrd_option", "estimate_background", "background", "clear_background"} and self.kind == "analysis":
             self.analysis_action(action, request)
+        elif action in {"graph_duplicate", "graph_delete"} and self.kind == "graph" and self.editor is not None:
+            target = request["id"]
+            if action == "graph_duplicate":
+                self.selection = figures.duplicate_graph(self.editor, target)
+                self.table_name = ""
+            else:
+                previous = self.editor.document.current.graphs
+                figures.delete_graph(self.editor, target)
+                if self.selection == target:
+                    index = next(i for i, g in enumerate(previous) if g.name == target)
+                    remaining = self.editor.document.current.graphs
+                    self.selection = remaining[min(index, len(remaining) - 1)].name if remaining else ""
+            self.graph_fit_summary = None
+            self.graph_hit = None
         elif action == "select" and self.kind == "graph" and self.editor is not None:
             self.editor.document.graph(request["value"])
             self.selection = request["value"]

@@ -223,6 +223,7 @@ struct FigureInputEditor: View {
     @State private var cifLabels: [URL: String] = [:]
     @State private var wavelength = ""
     @State private var normalize = false
+    @State private var chi0 = ""
     @State private var mass = ""
     @State private var molar = ""
     @State private var palette = "journal_classic"
@@ -557,9 +558,11 @@ struct FigureInputEditor: View {
             .draggable(dragID + key)
             if stacked {
                 WaveChooser(label: index == 0 ? "2θ" : String(localized: "2θ (first if blank)"),
-                            waves: waves, choice: choose(angleKey(key)), compact: true)
+                            waves: waves, choice: choose(angleKey(key)), compact: true,
+                            input: inputs.first { $0.id == angleKey(key) }, anchor: assignments[key])
             }
-            WaveChooser(label: "Y", waves: waves, choice: choose(key), compact: true)
+            WaveChooser(label: "Y", waves: waves, choice: choose(key), compact: true,
+                        input: inputs.first { $0.id == key }, anchor: assignments[angleKey(key)] ?? assignments["x"])
             TextField("Unit", text: field($units, key), prompt: Text(unit.isEmpty ? "1" : unit))
                 .frame(width: 72)
             TextField("Rows", text: field($rows, key), prompt: Text("1:50")).frame(width: 70)
@@ -621,7 +624,8 @@ struct FigureInputEditor: View {
         let unit = input.detail ?? ""
         let suffix = input.required == false ? " " + NSLocalizedString("(optional)", comment: "") : ""
         let label = inputLabel(input) + (unit.isEmpty ? "" : " (\(unit))") + suffix
-        WaveChooser(label: label, waves: waves, choice: choose(id)).id(id)
+        WaveChooser(label: label, waves: waves, choice: choose(id), input: input,
+                    anchor: id == "temperature" ? nil : assignments["temperature"] ?? assignments["angle"] ?? assignments["x"]).id(id)
         if assignments[id, default: ""].isEmpty, let saved = template.preset?.fields[id], !saved.heading.isEmpty {
             Text("Match manually: \(saved.heading)").font(.caption).foregroundStyle(.secondary)
         }
@@ -761,7 +765,7 @@ struct FigureInputEditor: View {
         }
         return ["name": kind, "bindings": activeBindings, "convertUnits": template.preset != nil, "savedFigure": template.title == nil,
                 "units": units, "rows": rows, "legends": legends, "mapScans": mapScans,
-                "mass": mass, "palette": palette, "molar": molar, "cifs": entries,
+                "mass": mass, "chi0": chi0, "palette": palette, "molar": molar, "cifs": entries,
                 "wavelength": wavelength, "normalize": normalize]
     }
 
@@ -827,6 +831,16 @@ struct FigureInputEditor: View {
                                 Text(verbatim: item.name).tag(item.id)
                             }
                         }
+                    }
+                    if kind == "inverse_chi" || kind == "inverse_chi_raw" {
+                        TextField("χ₀ (emu/(Oe mol))", text: $chi0, prompt: Text("0"))
+                        Group {
+                            if kind == "inverse_chi" {
+                                Text("Use molar χ (Derived_Chi_emu_mol_Oe). Leave χ₀ at zero for 1/χ or for already corrected data.")
+                            } else {
+                                Text("Use Raw_moment_emu and Raw_field_oe. Enter both masses to calculate molar χ before inversion.")
+                            }
+                        }.font(.caption).foregroundStyle(.secondary)
                     }
                     if template.mass == true {
                         TextField("Sample mass (mg)", text: $mass, prompt: Text("10")).id("sampleMass")
@@ -905,6 +919,7 @@ struct FigureInputEditor: View {
             guard !initialized else { return }
             initialized = true
             if let preset = template.preset {
+                chi0 = preset.chi0 ?? ""
                 referenceCount = preset.referenceCount
                 added = preset.added
                 mapScans = preset.mapScans
@@ -953,7 +968,7 @@ struct FigureInputEditor: View {
     private func saveInputs(overwrite: Bool) {
         var values: [String: Any] = [
             "name": trimmedName, "source": template.id, "overwrite": overwrite,
-            "bindings": activeBindings, "units": units, "rows": rows, "legends": legends,
+            "bindings": activeBindings, "units": units, "rows": rows, "legends": legends, "chi0": chi0,
             "referenceCount": referenceMode == .cif ? max(1, referenceCount, cifs.count) : 0, "added": added, "palette": palette, "mapScans": mapScans, "normalize": normalize
         ]
         if template.title != nil { values["kind"] = kind }
@@ -983,6 +998,15 @@ struct FigureInputEditor: View {
             }
             if !files.isEmpty && (stacked || sharedX) &&
                 (input.id.hasPrefix("scan_") || input.id.hasPrefix("angle") || input.id == "x") { continue }
+            if kind == "inverse_chi" || kind == "inverse_chi_raw" {
+                let candidates = waves.filter { !used.contains($0.id) }
+                let matches = WaveRecommendations.matches(input, in: candidates, anchor: assignments["temperature"])
+                if matches.count == 1, let only = matches.first {
+                    assignments[input.id] = only.id
+                    used.insert(only.id)
+                }
+                continue
+            }
             if let exact = waves.first(where: { $0.id == input.id }) {
                 assignments[input.id] = exact.id
                 used.insert(exact.id)
@@ -1036,11 +1060,41 @@ enum FigureCategory: String, CaseIterable {
     func includes(_ id: String) -> Bool {
         if id.hasPrefix("xrd_") { return self == .xrd }
         switch id {
-        case "mpms_zfc_fc", "ppms_cp", "cp_t", "mh", "inverse_chi": return self == .magnet
+        case "mpms_zfc_fc", "ppms_cp", "cp_t", "mh", "inverse_chi", "inverse_chi_raw": return self == .magnet
         case "rho_t", "mr", "hall", "vrh", "arrhenius", "carrier", "mobility", "nyquist": return self == .transport
         case "raman", "xps", "bands", "phonon", "tauc", "tauc_indirect": return self == .spectra
         default: return self == .general
         }
+    }
+}
+
+private enum WaveRecommendations {
+    static func source(_ path: String) -> String {
+        String(path.prefix(upTo: path.lastIndex(of: ":") ?? path.endIndex))
+    }
+
+    static func matches(_ input: WorkspaceItem, in waves: [WorkspaceItem], anchor: String?) -> [WorkspaceItem] {
+        let hints = (input.hints ?? [input.name]).map { $0.lowercased() }
+        let expected = (input.detail ?? "").replacingOccurrences(of: " ", with: "")
+        let sample = anchor.map(source)
+        var groups = [[WorkspaceItem]](repeating: [], count: 2 * (hints.count + 1))
+        for wave in waves {
+            let file = wave.id.hasPrefix("@file:")
+            let unit = ((file ? wave.detail : wave.waveUnit) ?? "").replacingOccurrences(of: " ", with: "")
+            guard unit.isEmpty || expected.isEmpty || expected == unit else { continue }
+            let name = (wave.heading ?? wave.name).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let priority: Int
+            if wave.id == input.id || wave.suggestedRoles?.contains("xrd:" + input.id) == true {
+                priority = 0
+            } else if let index = hints.firstIndex(of: name) {
+                priority = index + 1
+            } else {
+                continue
+            }
+            let offset = sample == source(wave.id) ? 0 : hints.count + 1
+            groups[offset + priority].append(wave)
+        }
+        return groups.flatMap { $0 }
     }
 }
 
@@ -1049,6 +1103,8 @@ private struct WaveChooser: View {
     let waves: [WorkspaceItem]
     @Binding var choice: String
     var compact = false
+    var input: WorkspaceItem?
+    var anchor: String?
     @State private var query = ""
     @State private var showing = false
 
@@ -1075,18 +1131,36 @@ private struct WaveChooser: View {
             }
             .popover(isPresented: $showing) {
                 VStack(alignment: .leading) {
+                    let matches = input.map { WaveRecommendations.matches($0, in: waves, anchor: anchor) } ?? []
+                    let recommended = Set(matches.map(\.id))
+                    let ordered = matches + waves.filter { !recommended.contains($0.id) }
+                    Text(label).font(.headline)
+                    if let example = input?.hints?.first {
+                        Text("Suggested column: \(example)").foregroundStyle(.secondary)
+                    }
+                    if matches.isEmpty {
+                        Text("No confident match. Check the column name and units.").font(.caption)
+                    } else {
+                        Label("Recommended series first. Check the sample.", systemImage: "star.fill")
+                            .font(.caption).foregroundStyle(Color.accentColor)
+                    }
                     TextField("Search waves", text: $query, prompt: Text("Name or path"))
                     Button("Clear") { choice = ""; showing = false }
-                    List(waves.filter { query.isEmpty || ($0.id + $0.name).localizedCaseInsensitiveContains(query) }) { wave in
+                    List(ordered.filter { query.isEmpty || ($0.id + $0.name).localizedCaseInsensitiveContains(query) }) { wave in
                         Button {
                             choice = wave.id
                             showing = false
                         } label: {
-                            Text(wave.id.hasPrefix("@file:") ? wave.name : wave.id + " · " + (wave.detail ?? ""))
-                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            HStack {
+                                if recommended.contains(wave.id) {
+                                    Image(systemName: "star.fill").foregroundStyle(Color.accentColor)
+                                }
+                                Text(wave.id.hasPrefix("@file:") ? wave.name : wave.id + " · " + (wave.detail ?? ""))
+                                if wave.id == choice { Image(systemName: "checkmark") }
+                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
-                }.padding().frame(width: 390, height: 310)
+                }.padding().frame(width: 440, height: 390)
             }
     }
 }
@@ -1289,6 +1363,7 @@ private func templateSummary(for id: String) -> String {
     case "xrd_rietveld": return "Observed, calculated, difference curve and Bragg tick layout."
     case "mpms_zfc_fc": return "Zero-field-cooled and field-cooled susceptibility vs. temperature."
     case "ppms_cp": return "Low-temperature Cp/T versus T² linear Sommerfeld plot."
+    case "inverse_chi_raw": return "Calculate molar χ from moment (emu), field (Oe) and sample properties before inversion."
     case "inverse_chi": return "Curie–Weiss inverse susceptibility with linear fit guide."
     case "mh": return "Isothermal magnetization M–H hysteresis loops."
     case "rho_t": return "Electrical resistivity versus temperature curve."

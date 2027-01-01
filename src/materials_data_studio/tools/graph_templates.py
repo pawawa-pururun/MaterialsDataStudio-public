@@ -59,7 +59,7 @@ from materials_data_studio.tools.graph_waves import put_waves, validate_referenc
 from materials_data_studio.tools.pxp_model import PxpAxis, PxpWave
 
 TemplateKind = Literal["xy", "lines", "scatter", "sticks", "xrd_stack", "xrd_parent", "xrd_map", "xrd_rietveld", "mpms_zfc_fc", "ppms_cp",
-    "inverse_chi", "mh", "rho_t", "cp_t", "mr", "hall", "arrhenius", "vrh", "carrier", "mobility",
+    "inverse_chi", "inverse_chi_raw", "mh", "rho_t", "cp_t", "mr", "hall", "arrhenius", "vrh", "carrier", "mobility",
     "bands", "phonon", "nyquist", "raman", "xps", "tauc", "tauc_indirect"]
 
 SERIES_STYLES: dict[str, Literal["line", "points", "sticks"]] = {"lines": "line", "scatter": "points", "sticks": "sticks"}
@@ -101,7 +101,10 @@ H = quantity("field", "Magnetic field", "T", "H", "B")
 RHO = quantity("rho", "Resistivity", "Ω cm", "resistivity")
 KPATH = quantity("kpath", "Path coordinate", "1", "k", "q")
 STANDARD: dict[TemplateKind, tuple[str, tuple[Slot, ...]]] = {
-    "inverse_chi": ("MPMS · Curie–Weiss", (TEMPERATURE, quantity("chi", "χ − χ₀", "emu/(Oe mol)", "chi_corrected"),
+    "inverse_chi_raw": ("MPMS · Curie–Weiss (raw moment)", (
+        TEMPERATURE, quantity("moment", "Raw moment", "emu", "moment_emu"), FIELD,
+        quantity("fit", "Curie–Weiss fit", "Oe mol/emu", optional=True))),
+    "inverse_chi": ("MPMS · Curie–Weiss", (TEMPERATURE, quantity("chi", "χ", "emu/(Oe mol)", "chi_corrected", "chi_emu_mol_oe", "derived_chi_emu_mol_oe", "susceptibility"),
                                           quantity("fit", "Curie–Weiss fit", "Oe mol/emu", optional=True))),
     "mh": ("MPMS · M–H", (H, quantity("moment", "Magnetization", "μB/f.u.", "M", "magnetization"))),
     "rho_t": ("PPMS · ρ–T", (TEMPERATURE, RHO, quantity("rho2", "ρ₂", "Ω cm", optional=True))),
@@ -171,7 +174,19 @@ def _impedance_bounds(values: Array) -> tuple[float, float]:
     return (0. if lo >= 0 else low, 0. if hi <= 0 and lo < 0 else high)
 
 
-def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_classic") -> XYPlot:
+def parse_chi0(value: object) -> float:
+    text = str(value).strip().replace("−", "-")
+    try:
+        chi0 = float(text or "0")
+    except ValueError as error:
+        raise ValueError("Enter a finite χ₀ in emu/(Oe mol).") from error
+    if not np.isfinite(chi0):
+        raise ValueError("Enter a finite χ₀ in emu/(Oe mol).")
+    return chi0
+
+
+def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_classic", *,
+                  chi0: float = 0.0) -> XYPlot:
     colors = FIGURE_PALETTES[palette]
     slots = bound_series_slots(kind, data.waves)
     x, y = slots[0].key, slots[1].key
@@ -194,8 +209,14 @@ def standard_plot(kind: TemplateKind, data: Data, palette: PaletteId = "journal_
         xlabel, ylabel = ("1000/T" if exponent == -1 else "T^(−1/4)"), "ln[ρ/(1 Ω cm)]"
     elif kind == "inverse_chi":
         data.require_unit(y, {"emu/(Oemol)"}, "emu/(Oe mol)")
+        if chi0:
+            derive(data, Scale(op="scale", name="chi_corrected", wave=y, factor=1,
+                               offset=-chi0, unit=data.unit(y)))
+            y = "chi_corrected"
+        if np.any(data.numeric(y) == 0):
+            raise ValueError("χ − χ₀ is zero. Check the susceptibility column and χ₀.")
         derive(data, Power(op="power", name="inverse", wave=y, exponent=-1, unit="Oe mol/emu"))
-        y, ylabel = "inverse", "1/(χ − χ₀)"
+        y, ylabel = "inverse", "1/(χ − χ₀)" if chi0 else "1/χ"
         extras = ["fit"]
     elif kind == "mr":
         field_values = data.numeric(x)
@@ -465,7 +486,39 @@ def heading_key(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.casefold().replace("θ", "theta")).strip("_")
 
 
+def input_hints(slot: Slot) -> tuple[str, ...]:
+    """Exact column aliases, in preference order, shared by native and Qt pickers."""
+    preferred = {
+        ("temperature", "K"): ("Raw_temperature_k", "temperature_k", "temperature (k)"),
+        ("field", "Oe"): ("Raw_field_oe", "field_oe", "magnetic field (oe)"),
+        ("moment", "emu"): ("Raw_moment_emu", "moment_emu", "moment (emu)"),
+        ("chi", "emu/(Oe mol)"): ("Derived_Chi_emu_mol_Oe", "χ", "χₘ", "chi_m", "chi_zfc", "chi_fc"),
+        ("fit", "Oe mol/emu"): ("inverse_fit", "chi_inverse_fit"),
+        ("angle", "degree"): ("Raw_two_theta_deg", "two_theta_deg"),
+        ("intensity", "count"): ("Raw_intensity",),
+        ("capacity", "µJ/K"): ("Raw_cp_uj_k",),
+    }.get((slot.key, slot.unit), ())
+    return tuple(dict.fromkeys((*preferred, *slot.hints, slot.key, slot.label)))
+
+
+def recommended_columns(slot: Slot, candidates: list[tuple[int, InputColumn]]) -> list[int]:
+    aliases = {hint.casefold(): i for i, hint in reversed(list(enumerate(input_hints(slot))))}
+    ranked = []
+    for i, column in candidates:
+        name = column.title.strip().casefold()
+        if name not in aliases:
+            continue
+        if column.unit and slot.unit and column.unit.replace(" ", "") != slot.unit.replace(" ", ""):
+            continue
+        ranked.append((aliases[name], i))
+    return [i for _, i in sorted(ranked)]
+
+
 def match_column(slot: Slot, candidates: list[tuple[int, InputColumn]]) -> int:
+    if slot.key == "chi" or (slot.key, slot.unit) in {("moment", "emu"), ("fit", "Oe mol/emu")}:
+        # Suffix matching would also accept inverse_chi.
+        matches = recommended_columns(slot, candidates)
+        return matches[0] if len(matches) == 1 else 0
     names = [(i, heading_key(column.title)) for i, column in candidates]
     for hint in map(heading_key, slot.hints):
         exact = [i for i, name in names if name == hint]
@@ -559,6 +612,7 @@ class TemplateRequest:
     sample_mass_mg: float | None = None
     molar_mass_g_mol: float | None = None
     palette: PaletteId = "journal_classic"
+    chi0: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -607,8 +661,17 @@ def _scan_angle(request: TemplateRequest, angle: str, intensity: str) -> str:
 
 
 def _plot(request: TemplateRequest, data: Data, refs: list[PeakTable | CifReference]) -> FigurePlot:
+    if request.kind == "inverse_chi_raw":
+        mass, molar = request.sample_mass_mg, request.molar_mass_g_mol
+        if mass is None or molar is None:
+            raise ValueError("Enter the sample mass in mg and molar mass in g/mol.")
+        if np.any(data.numeric("field") == 0):
+            raise ValueError("Select a nonzero magnetic field in Oe.")
+        derive(data, MolarSusceptibility(op="molar_susceptibility", name="chi", wave="moment",
+                                        field="field", sample_mass_mg=mass, molar_mass_g_mol=molar))
+        return standard_plot("inverse_chi", data, request.palette, chi0=request.chi0)
     if request.kind in STANDARD:
-        return standard_plot(request.kind, data, request.palette)
+        return standard_plot(request.kind, data, request.palette, chi0=request.chi0)
     if request.kind in {"xrd_stack", "xrd_parent"}:
         return XrdStack(palette=request.palette, kind="xrd_stack", scans=[
             Scan(x=_scan_angle(request, f"angle_{i}", f"scan_{i}"), y=f"scan_{i}", label=label)
@@ -752,6 +815,26 @@ def add_template(
             if slot.required:
                 raise ValueError(f"Select a column or wave for {slot.label}.")
             continue
+        if request.kind in {"inverse_chi", "inverse_chi_raw"}:
+            # Exported dataset waves can carry a physical quantity only in their name.
+            title = heading_key(binding.column.title)
+            if slot.key == "chi" and (
+                re.search(r"(?:^|_)(?:moment(?:_emu)?|field(?:_oe)?|chiinv_mol_oe_emu|inverse_chi)(?:_\d+)?$", title)
+                or binding.column.unit.strip().casefold() in {"emu", "oe", "t", "oe mol/emu"}
+            ):
+                raise ValueError("Select molar χ (Derived_Chi_emu_mol_Oe) or use the raw moment template.")
+            if request.kind == "inverse_chi_raw":
+                expected = {"raw_moment_emu": "moment", "raw_temperature_k": "temperature",
+                            "raw_field_oe": "field", "derived_chi_emu_mol_oe": "chi",
+                            "derived_chiinv_mol_oe_emu": "inverse"}.get(title)
+                if expected and expected != slot.key:
+                    raise ValueError(f"{slot.label}: check the selected MPMS column ({binding.column.title}).")
+                if slot.key == "moment" and (
+                    {"chi", "chiinv", "field"} & set(title.split("_"))
+                    or binding.column.title.strip().startswith("χ")
+                    or binding.column.unit.strip().casefold() in {"oe", "t", "emu/(oe mol)", "oe mol/emu"}
+                ):
+                    raise ValueError("Select Raw_moment_emu for the raw moment template.")
         if not binding.unit.strip() or len(binding.unit) > 80:
             raise ValueError(f"Enter a unit for {slot.label}. Use 1 for dimensionless values.")
         try:

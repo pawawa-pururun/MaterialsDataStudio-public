@@ -9,6 +9,7 @@ struct WorkbenchEditor: View {
     @State private var condition = "temperature_k"
     @State private var recipe = ""
     @State private var mapping: [String: String] = [:]
+    @State private var chi0 = ""
     @State private var mass = ""
     @State private var molar = ""
     @AppStorage("recipeFigureStyle") private var figureStyle = ""
@@ -222,6 +223,7 @@ struct WorkbenchEditor: View {
     private func load(_ state: WorkbenchState) {
         recipe = state.recipe
         mapping = state.linkedBindings
+        chi0 = state.chi0 ?? ""
         mass = ""
         molar = ""
         parameter = state.parameters.first ?? ""
@@ -303,7 +305,12 @@ struct WorkbenchEditor: View {
         VStack(alignment: .leading) {
             Picker("Figure template", selection: Binding(get: { state.linked }, set: { value in
                 model.run("workbench_link", ["template": value]) { ok in
-                    if ok { mapping = [:]; mass = ""; molar = "" }
+                    if ok {
+                        mapping = [:]
+                        chi0 = model.workspace.workbench?.chi0 ?? ""
+                        mass = ""
+                        molar = ""
+                    }
                 }
             })) {
                 Text("None").tag("")
@@ -339,6 +346,9 @@ struct WorkbenchEditor: View {
                         }
                     }.frame(maxHeight: 132)
                     HStack {
+                        if state.chi0 != nil {
+                            TextField("χ₀ (emu/(Oe mol))", text: $chi0, prompt: Text("0"))
+                        }
                         if state.requiresMass {
                             TextField("Mass (mg)", text: $mass)
                             TextField("Molar mass", text: $molar)
@@ -355,6 +365,7 @@ struct WorkbenchEditor: View {
         var request = values
         request["recipe"] = recipe
         request["bindings"] = mapping
+        request["chi0"] = chi0
         request["mass"] = mass
         request["molar"] = molar
         model.run("workbench_\(action)", request)
@@ -364,6 +375,7 @@ struct WorkbenchEditor: View {
         if success, let state = model.workspace.workbench {
             recipe = state.recipe
             mapping = state.linkedBindings
+            chi0 = state.chi0 ?? ""
             mass = ""
             molar = ""
         }

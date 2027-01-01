@@ -57,6 +57,7 @@ def examples():
     model = 5 + 0.25 * t0**2
     yield "ppms_cp", dict(temperature=t0, capacity=0.2 * t0 * (model + rng.normal(0, 0.3, len(t0))),
                           sigma=0.12 * t0, model=model)
+    yield "inverse_chi_raw", dict(temperature=t, field=np.full_like(t, 100), moment=0.04 / (t + 24), fit=(t + 24) / 2)
     yield "inverse_chi", dict(temperature=t, chi=2 / (t + 24 + 25 * np.exp(-t / 25)), fit=(t + 24) / 2)
     field = np.linspace(-5, 5, 401)
     sweep = np.r_[field, field[::-1]]

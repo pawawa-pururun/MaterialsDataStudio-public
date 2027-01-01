@@ -15,6 +15,36 @@ from PIL import Image, ImageChops
 from scripts.build_macos_workspace import ROOT, build_macos_workspace
 
 
+def check_finder(bundle: Path, graph: Path, session: Path, work: Path) -> None:
+    """Use Launch Services so the first document must survive cold startup."""
+    directory = work / "finder"
+    directory.mkdir(exist_ok=True)
+    launch = ["open", "-n", "-a", str(bundle)]
+    for key, value in {
+        "MDS_SWIFTUI_TEST_FINDER": directory,
+        "MDS_SWIFTUI_PYTHON": sys.executable,
+        "MDS_SETTINGS_DIRECTORY": directory / "settings",
+        "MDS_RECOVERY_DIRECTORY": directory / "recovery",
+        "MPLCONFIGDIR": work / "matplotlib",
+    }.items():
+        launch.extend(["--env", f"{key}={value}"])
+    pid = None
+    for kind, document in (("graph", graph), ("analysis", session)):
+        marker = directory / f"{kind}.opened"
+        marker.unlink(missing_ok=True)
+        subprocess.run([*launch, str(document)], check=True, timeout=30)
+        deadline = time.monotonic() + 60
+        while not marker.exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Launch Services did not display {document.name}")
+            time.sleep(0.25)
+        process, opened = marker.read_text(encoding="utf-8").splitlines()
+        if Path(opened).resolve() != document.resolve() or (pid is not None and process != pid):
+            raise RuntimeError(f"Wrong document or process for {document.name}")
+        pid = process
+        launch = ["open", "-a", str(bundle)]
+
+
 def check(work: Path) -> None:
     if os.environ.get("GITHUB_ACTIONS") == "true":
         for module in ("PySide6", "shiboken6", "pyqtgraph"):
@@ -66,6 +96,7 @@ def check(work: Path) -> None:
     if len(replies) != len(actions) or any("error" in reply for reply in replies):
         raise RuntimeError(f"Failed to build synthetic documents: {[r.get('error') for r in replies]}")
     executable = build_macos_workspace(work / "Materials Data Studio.app", debug=True)
+    check_finder(executable.parents[2], graph, session, work)
     if directory := os.getenv("MDS_TEST_WORKSPACE_RESPONSES"):
         responses = Path(directory).resolve() / "responses.jsonl"
         subprocess.run([str(executable)], check=True, timeout=120, cwd=ROOT,

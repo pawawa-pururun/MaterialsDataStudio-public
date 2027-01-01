@@ -1259,3 +1259,29 @@ def test_workbench_atomic_apply_discards_successes_on_later_error(tmp_path, monk
     assert calls == ids
     assert first.metadata["scale"] == previous
     assert any("Missing test column" in line for line in workspace.workbench.messages)
+
+
+def test_graph_sidebar_actions_target_clicked_row_and_keep_waves(tmp_path, monkeypatch):
+    monkeypatch.setenv("MDS_SETTINGS_DIRECTORY", str(tmp_path / "settings"))
+    workspace = Workspace()
+    workspace.dispatch({"command": "graph"})
+    workspace.dispatch({"command": "graph_command", "source": "Make/N=5 signal"})
+    for name in ("First", "Second"):
+        workspace.dispatch({"command": "graph_command", "source": f"Display /N={name} signal"})
+    workspace.dispatch({"command": "select", "value": "Second"})
+    copied = workspace.dispatch({"command": "graph_duplicate", "id": "First"})
+    assert copied["selected"] == "First_copy"
+    again = workspace.dispatch({"command": "graph_duplicate", "id": "First"})
+    assert again["selected"] == "First_copy_2"
+    removed = workspace.dispatch({"command": "graph_delete", "id": "First"})
+    assert removed["selected"] == "First_copy_2"
+    assert [item["id"] for item in removed["items"]] == ["Second", "First_copy", "First_copy_2"]
+    restored = workspace.dispatch({"command": "undo"})
+    assert restored["items"] == again["items"]
+    assert workspace.dispatch({"command": "redo"})["items"] == removed["items"]
+    empty = removed
+    for item in removed["items"]:
+        empty = workspace.dispatch({"command": "graph_delete", "id": item["id"]})
+    assert not empty["selected"] and not empty["items"] and empty["preview"] is None
+    assert empty["waves"] == copied["waves"]
+    assert workspace.dispatch({"command": "undo"})["selected"] == "First_copy_2"
