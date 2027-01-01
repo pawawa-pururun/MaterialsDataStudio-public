@@ -1421,3 +1421,6 @@
 "χ − χ₀ is zero. Check the susceptibility column and χ₀." = "χ − χ₀ が0です。磁化率の列とχ₀を確認してください。";
 "MPMS · Curie–Weiss (raw moment)" = "MPMS · Curie–Weiss（生の磁気モーメント）";
 "Raw moment" = "生の磁気モーメント";
+"Suggested column: %@" = "列名の例　%@";
+"Recommended series first. Check the sample." = "推奨系列を先頭に表示しています。試料を確認してください。";
+"No confident match. Check the column name and units." = "推奨候補がありません。列名と単位を確認してください。";

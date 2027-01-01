@@ -672,6 +672,8 @@ JA.update({
     "Enter a finite χ₀ in emu/(Oe mol).": "χ₀には有限の数値を emu/(Oe mol) で入力してください。",
     "χ − χ₀ is zero. Check the susceptibility column and χ₀.": "χ − χ₀ が0です。磁化率の列とχ₀を確認してください。",
     "MPMS · Curie–Weiss (raw moment)": "MPMS · Curie–Weiss（生の磁気モーメント）",
+    "★ Recommended series. Check the sample and units.": "★ 推奨系列です。試料と単位を確認してください。",
+    "Suggested column": "列名の例",
     "Raw moment": "生の磁気モーメント",
     "MR averages positive readings at zero field. If absent, the closest readings within 0.5% of peak field are used.": "ゼロ磁場での抵抗（正値）を平均します。ゼロがない場合は最大絶対磁場の0.5%以内でゼロに最も近い点を使います。",
     "Pair H and −H values row by row. Use the same units for each pair.": "各行でHと−Hを対応させ、対になる列の単位をそろえます。",

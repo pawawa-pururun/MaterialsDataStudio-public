@@ -486,11 +486,38 @@ def heading_key(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.casefold().replace("θ", "theta")).strip("_")
 
 
+def input_hints(slot: Slot) -> tuple[str, ...]:
+    """Exact column aliases, in preference order, shared by native and Qt pickers."""
+    preferred = {
+        ("temperature", "K"): ("Raw_temperature_k", "temperature_k", "temperature (k)"),
+        ("field", "Oe"): ("Raw_field_oe", "field_oe", "magnetic field (oe)"),
+        ("moment", "emu"): ("Raw_moment_emu", "moment_emu", "moment (emu)"),
+        ("chi", "emu/(Oe mol)"): ("Derived_Chi_emu_mol_Oe", "χ", "χₘ", "chi_m", "chi_zfc", "chi_fc"),
+        ("fit", "Oe mol/emu"): ("inverse_fit", "chi_inverse_fit"),
+        ("angle", "degree"): ("Raw_two_theta_deg", "two_theta_deg"),
+        ("intensity", "count"): ("Raw_intensity",),
+        ("capacity", "µJ/K"): ("Raw_cp_uj_k",),
+    }.get((slot.key, slot.unit), ())
+    return tuple(dict.fromkeys((*preferred, *slot.hints, slot.key, slot.label)))
+
+
+def recommended_columns(slot: Slot, candidates: list[tuple[int, InputColumn]]) -> list[int]:
+    aliases = {hint.casefold(): i for i, hint in reversed(list(enumerate(input_hints(slot))))}
+    ranked = []
+    for i, column in candidates:
+        name = column.title.strip().casefold()
+        if name not in aliases:
+            continue
+        if column.unit and slot.unit and column.unit.replace(" ", "") != slot.unit.replace(" ", ""):
+            continue
+        ranked.append((aliases[name], i))
+    return [i for _, i in sorted(ranked)]
+
+
 def match_column(slot: Slot, candidates: list[tuple[int, InputColumn]]) -> int:
-    if slot.key == "chi":
-        # A suffix match would also accept inverse_chi. Never infer χ from a moment or field.
-        allowed = {*slot.hints, "χ", "χₘ", "chi_m", "chi_zfc", "chi_fc"}
-        matches = [i for i, column in candidates if column.title.strip().casefold() in allowed]
+    if slot.key == "chi" or (slot.key, slot.unit) in {("moment", "emu"), ("fit", "Oe mol/emu")}:
+        # Suffix matching would also accept inverse_chi.
+        matches = recommended_columns(slot, candidates)
         return matches[0] if len(matches) == 1 else 0
     names = [(i, heading_key(column.title)) for i, column in candidates]
     for hint in map(heading_key, slot.hints):

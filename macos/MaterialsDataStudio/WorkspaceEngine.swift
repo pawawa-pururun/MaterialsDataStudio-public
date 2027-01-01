@@ -23,6 +23,8 @@ struct WorkspaceItem: Decodable, Identifiable {
     var heading: String?
     var fileKey: String?
     var suggestedRoles: [String]?
+    var hints: [String]?
+    var waveUnit: String?
     var sampleValues: [String]?
     var required: Bool?
     var visible: Bool?

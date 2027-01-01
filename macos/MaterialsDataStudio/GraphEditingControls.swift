@@ -558,9 +558,11 @@ struct FigureInputEditor: View {
             .draggable(dragID + key)
             if stacked {
                 WaveChooser(label: index == 0 ? "2θ" : String(localized: "2θ (first if blank)"),
-                            waves: waves, choice: choose(angleKey(key)), compact: true)
+                            waves: waves, choice: choose(angleKey(key)), compact: true,
+                            input: inputs.first { $0.id == angleKey(key) }, anchor: assignments[key])
             }
-            WaveChooser(label: "Y", waves: waves, choice: choose(key), compact: true)
+            WaveChooser(label: "Y", waves: waves, choice: choose(key), compact: true,
+                        input: inputs.first { $0.id == key }, anchor: assignments[angleKey(key)] ?? assignments["x"])
             TextField("Unit", text: field($units, key), prompt: Text(unit.isEmpty ? "1" : unit))
                 .frame(width: 72)
             TextField("Rows", text: field($rows, key), prompt: Text("1:50")).frame(width: 70)
@@ -622,7 +624,8 @@ struct FigureInputEditor: View {
         let unit = input.detail ?? ""
         let suffix = input.required == false ? " " + NSLocalizedString("(optional)", comment: "") : ""
         let label = inputLabel(input) + (unit.isEmpty ? "" : " (\(unit))") + suffix
-        WaveChooser(label: label, waves: waves, choice: choose(id)).id(id)
+        WaveChooser(label: label, waves: waves, choice: choose(id), input: input,
+                    anchor: id == "temperature" ? nil : assignments["temperature"] ?? assignments["angle"] ?? assignments["x"]).id(id)
         if assignments[id, default: ""].isEmpty, let saved = template.preset?.fields[id], !saved.heading.isEmpty {
             Text("Match manually: \(saved.heading)").font(.caption).foregroundStyle(.secondary)
         }
@@ -995,20 +998,9 @@ struct FigureInputEditor: View {
             }
             if !files.isEmpty && (stacked || sharedX) &&
                 (input.id.hasPrefix("scan_") || input.id.hasPrefix("angle") || input.id == "x") { continue }
-            if (kind == "inverse_chi" || kind == "inverse_chi_raw") && ["chi", "fit", "moment", "field", "temperature"].contains(input.id) {
-                // Unit strings such as emu/(Oe mol) also match magnetic fields and moments.
-                let labels: Set<String>
-                switch input.id {
-                case "temperature": labels = ["temperature", "temperature_k", "raw_temperature_k", "temperature (k)", "temp", "t"]
-                case "moment": labels = ["moment", "moment_emu", "raw_moment_emu", "moment (emu)"]
-                case "field": labels = ["field", "field_oe", "raw_field_oe", "magnetic field (oe)"]
-                case "chi": labels = ["χ", "χₘ", "chi", "chi_m", "chi_corrected", "chi_emu_mol_oe", "derived_chi_emu_mol_oe", "susceptibility", "chi_zfc", "chi_fc"]
-                default: labels = ["fit", "inverse_fit", "chi_inverse_fit"]
-                }
-                let matches = waves.filter {
-                    !used.contains($0.id) && labels.contains(($0.heading ?? $0.name)
-                        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-                }
+            if kind == "inverse_chi" || kind == "inverse_chi_raw" {
+                let candidates = waves.filter { !used.contains($0.id) }
+                let matches = WaveRecommendations.matches(input, in: candidates, anchor: assignments["temperature"])
                 if matches.count == 1, let only = matches.first {
                     assignments[input.id] = only.id
                     used.insert(only.id)
@@ -1076,11 +1068,43 @@ enum FigureCategory: String, CaseIterable {
     }
 }
 
+private enum WaveRecommendations {
+    static func source(_ path: String) -> String {
+        String(path.prefix(upTo: path.lastIndex(of: ":") ?? path.endIndex))
+    }
+
+    static func matches(_ input: WorkspaceItem, in waves: [WorkspaceItem], anchor: String?) -> [WorkspaceItem] {
+        let hints = (input.hints ?? [input.name]).map { $0.lowercased() }
+        let expected = (input.detail ?? "").replacingOccurrences(of: " ", with: "")
+        let sample = anchor.map(source)
+        var groups = [[WorkspaceItem]](repeating: [], count: 2 * (hints.count + 1))
+        for wave in waves {
+            let file = wave.id.hasPrefix("@file:")
+            let unit = ((file ? wave.detail : wave.waveUnit) ?? "").replacingOccurrences(of: " ", with: "")
+            guard unit.isEmpty || expected.isEmpty || expected == unit else { continue }
+            let name = (wave.heading ?? wave.name).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let priority: Int
+            if wave.id == input.id || wave.suggestedRoles?.contains("xrd:" + input.id) == true {
+                priority = 0
+            } else if let index = hints.firstIndex(of: name) {
+                priority = index + 1
+            } else {
+                continue
+            }
+            let offset = sample == source(wave.id) ? 0 : hints.count + 1
+            groups[offset + priority].append(wave)
+        }
+        return groups.flatMap { $0 }
+    }
+}
+
 private struct WaveChooser: View {
     let label: String
     let waves: [WorkspaceItem]
     @Binding var choice: String
     var compact = false
+    var input: WorkspaceItem?
+    var anchor: String?
     @State private var query = ""
     @State private var showing = false
 
@@ -1107,18 +1131,36 @@ private struct WaveChooser: View {
             }
             .popover(isPresented: $showing) {
                 VStack(alignment: .leading) {
+                    let matches = input.map { WaveRecommendations.matches($0, in: waves, anchor: anchor) } ?? []
+                    let recommended = Set(matches.map(\.id))
+                    let ordered = matches + waves.filter { !recommended.contains($0.id) }
+                    Text(label).font(.headline)
+                    if let example = input?.hints?.first {
+                        Text("Suggested column: \(example)").foregroundStyle(.secondary)
+                    }
+                    if matches.isEmpty {
+                        Text("No confident match. Check the column name and units.").font(.caption)
+                    } else {
+                        Label("Recommended series first. Check the sample.", systemImage: "star.fill")
+                            .font(.caption).foregroundStyle(Color.accentColor)
+                    }
                     TextField("Search waves", text: $query, prompt: Text("Name or path"))
                     Button("Clear") { choice = ""; showing = false }
-                    List(waves.filter { query.isEmpty || ($0.id + $0.name).localizedCaseInsensitiveContains(query) }) { wave in
+                    List(ordered.filter { query.isEmpty || ($0.id + $0.name).localizedCaseInsensitiveContains(query) }) { wave in
                         Button {
                             choice = wave.id
                             showing = false
                         } label: {
-                            Text(wave.id.hasPrefix("@file:") ? wave.name : wave.id + " · " + (wave.detail ?? ""))
-                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            HStack {
+                                if recommended.contains(wave.id) {
+                                    Image(systemName: "star.fill").foregroundStyle(Color.accentColor)
+                                }
+                                Text(wave.id.hasPrefix("@file:") ? wave.name : wave.id + " · " + (wave.detail ?? ""))
+                                if wave.id == choice { Image(systemName: "checkmark") }
+                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
-                }.padding().frame(width: 390, height: 310)
+                }.padding().frame(width: 440, height: 390)
             }
     }
 }

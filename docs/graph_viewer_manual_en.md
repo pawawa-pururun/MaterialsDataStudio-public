@@ -281,6 +281,8 @@ New Arrhenius plots use 1000/T instead of 1/T. For identical data the slope is n
 - Resistivity, carrier density and mobility use a logarithmic Y axis when every series is positive and the overall maximum is at least 1,000 times the minimum. You can change the scale in the axis settings.
 - Comparison curves use solid lines. Faint dashed lines mark references such as zero. XY curves with more than 80 samples connect every point without markers. Scatter plots and observations overlaid on models keep their markers. The ZFC and FC legends show the field for each series only when it is constant.
 
+★ marks suggested series at the top of each list. Check the column name and units. For inverse susceptibility, select temperature first to prioritize matches from the same sample folder or file.
+
 | Figure | Inputs and processing |
 |---|---|
 | XRD parent comparison | Add reference peak positions and relative intensities or a CIF and measured wavelength (Å) to your 2θ and intensity data. |

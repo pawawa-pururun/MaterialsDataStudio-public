@@ -25,6 +25,7 @@ from materials_data_studio.tools.graph_templates import (
     bound_series_slots,
     clean_label,
     heading_parts,
+    input_hints,
     parse_chi0,
     parse_wavelength,
     read_template_table,
@@ -121,8 +122,8 @@ def column_details(columns: dict[str, InputColumn]) -> list[dict]:
 
 def catalogue() -> list[dict]:
     return [dict(id=kind, title=title, mass=kind in {"mpms_zfc_fc", "ppms_cp", "inverse_chi_raw"},
-                 inputs=[dict(id=s.key, name=s.label, detail=s.unit, required=s.required) for s in inputs(kind)],
-                 extra=[dict(id=s.key, name=s.label, detail=s.unit, required=s.required) for s in extra_slots(kind)])
+                 inputs=[dict(id=s.key, name=s.label, detail=s.unit, required=s.required, hints=input_hints(s)) for s in inputs(kind)],
+                 extra=[dict(id=s.key, name=s.label, detail=s.unit, required=s.required, hints=input_hints(s)) for s in extra_slots(kind)])
             for kind, title in TEMPLATE_NAMES.items()]
 
 

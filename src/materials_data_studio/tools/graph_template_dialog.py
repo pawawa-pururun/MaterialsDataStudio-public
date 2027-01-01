@@ -11,7 +11,7 @@ from threading import Event
 from typing import cast
 
 import numpy as np
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QSettings, QSortFilterProxyModel, Qt
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -58,10 +58,12 @@ from materials_data_studio.tools.graph_templates import (
     clean_label,
     heading_key,
     heading_parts,
+    input_hints,
     match_column,
     parse_chi0,
     parse_wavelength,
     read_template_table,
+    recommended_columns,
     scatter_error_key,
     series_columns,
     template_slots,
@@ -161,6 +163,45 @@ class PhaseControls(QWidget):
 def _key(column: InputColumn) -> tuple[Path | str, int]:
     source = column.source
     return (source.id if isinstance(source, PxpWave) else source.path, column.index)
+
+
+class RankedInputs(QSortFilterProxyModel):
+    """Keep original column identities for presets while promoting matching series."""
+
+    def __init__(self, combo: QComboBox, source: QStandardItemModel, matches: list[int]):
+        super().__init__(combo)
+        self.matches = matches
+        self.ranks = {i: rank for rank, i in enumerate(matches, 1)}
+        self.setSourceModel(source)
+        self.sort(0)
+
+    def prefer_sample(self, columns: list[InputColumn], anchor: InputColumn) -> None:
+        def group(c: InputColumn) -> str:
+            if isinstance(c.source, PxpWave):
+                return c.source.igor_path.rsplit(":", 1)[0]
+            return str(c.source.path)
+
+        ordered = sorted(self.matches, key=lambda i: group(columns[i - 1]) != group(anchor))
+        self.ranks = {i: rank for rank, i in enumerate(ordered, 1)}
+        self.invalidate()
+
+    def lessThan(self, left: QModelIndex | QPersistentModelIndex, right: QModelIndex | QPersistentModelIndex) -> bool:
+        def rank(i: int) -> int:
+            return self.ranks.get(i, len(self.matches) + 1) if i else 0
+        return rank(left.row()) < rank(right.row())
+
+    def data(self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole):
+        value = super().data(index, role)
+        if role == Qt.ItemDataRole.DisplayRole and 1 <= index.row() <= len(self.matches):
+            return "★ " + str(value)
+        return value
+
+
+def select_source(combo: QComboBox, index: int) -> None:
+    model = combo.model()
+    if isinstance(model, RankedInputs):
+        index = model.mapFromSource(model.sourceModel().index(index, 0)).row()
+    combo.setCurrentIndex(index)
 
 
 class GraphTemplateDialog(QDialog):
@@ -512,7 +553,7 @@ class GraphTemplateDialog(QDialog):
                     suggested = self.suggested_index(row.slot)
                     indices = [suggested] if suggested else []
             if len(indices) == 1:
-                row.column.setCurrentIndex(indices[0])
+                select_source(row.column, indices[0])
                 row.unit.setText(self.columns[indices[0]-1].unit or unit)
             row.rows.setText(span)
             if row.legend:
@@ -821,13 +862,34 @@ class GraphTemplateDialog(QDialog):
         self.binding_table.setRowCount(len(slots))
         for index, slot in enumerate(slots):
             combo = QComboBox()
-            combo.setModel(self.input_model)
+            suggested = self.suggested_index(slot)
+            ranked = recommended_columns(slot, list(enumerate(self.columns, 1)))
+            if self.figure is not None or kind in SERIES_STYLES or slot.key.startswith(("scan_", "angle_")):
+                ranked = [suggested] if suggested else []
+            if kind in {"inverse_chi", "inverse_chi_raw"} and self.figure is None:
+                eligible = [i for i in ranked if not self.tables or isinstance(self.columns[i - 1].source, LoadedTable)]
+                if self.tables:
+                    ranked = eligible + [i for i in ranked if i not in eligible]
+                suggested = eligible[0] if len(eligible) == 1 else 0
+            elif suggested in ranked:
+                ranked.remove(suggested)
+                ranked.insert(0, suggested)
+            if ranked:
+                combo.setModel(RankedInputs(combo, self.input_model, ranked))
+                combo.setToolTip(tr("★ Recommended series. Check the sample and units."))
+            else:
+                combo.setModel(self.input_model)
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(24)
             role = tr(slot.label)
             if not slot.required:
                 role += " " + tr("(optional)")
-            self.binding_table.setItem(index, 0, QTableWidgetItem(role))
+            hint = input_hints(slot)[0]
+            if slot.unit:
+                role += f" ({slot.unit})"
+            item = QTableWidgetItem(role)
+            item.setToolTip(tr("Suggested column") + " · " + hint)
+            self.binding_table.setItem(index, 0, item)
             unit, rows = QLineEdit(), QLineEdit()
             unit.setPlaceholderText(tr("Unit"))
             rows.setPlaceholderText(tr("All / 1:50"))
@@ -843,19 +905,20 @@ class GraphTemplateDialog(QDialog):
             self.controls[slot.key] = controls
             previous = retained.get(slot.key)
             if previous and previous[0] in indices:
-                combo.setCurrentIndex(indices[previous[0]])
+                select_source(combo, indices[previous[0]])
                 unit.setText(previous[1])
                 rows.setText(previous[2])
                 if legend:
                     legend.setText(previous[3])
                 controls.edited = previous[4]
             else:
-                combo.setCurrentIndex(self.suggested_index(slot))
+                select_source(combo, suggested)
                 self.set_default_unit(controls)
             combo.currentIndexChanged.connect(lambda _index, row=controls: self.set_default_unit(row))
             combo.activated.connect(controls.mark_edited)
-            combo.currentTextChanged.connect(combo.setToolTip)
-            combo.setToolTip(combo.currentText())
+            if not ranked:
+                combo.currentTextChanged.connect(combo.setToolTip)
+                combo.setToolTip(combo.currentText())
             for field in (unit, rows, legend):
                 if field is not None:
                     field.textEdited.connect(controls.mark_edited)
@@ -864,11 +927,26 @@ class GraphTemplateDialog(QDialog):
         for row in self.controls.values():
             row.column.currentIndexChanged.connect(self.update_guide)
             row.unit.textChanged.connect(self.update_guide)
+        if kind in {"inverse_chi", "inverse_chi_raw"} and "temperature" in self.controls:
+            self.controls["temperature"].column.currentIndexChanged.connect(self.rank_sample)
+            self.rank_sample()
         self.update_guide()
         self.create_button.setEnabled(self.has_inputs() and not self.busy)
 
     def has_inputs(self) -> bool:
         return bool(self.columns) or (self.figure is not None and not self.controls)
+
+    def rank_sample(self, *_args) -> None:
+        temperature = self.controls.get("temperature")
+        if temperature is None:
+            return
+        anchor = temperature.column.currentData()
+        if not isinstance(anchor, InputColumn):
+            return
+        for row in self.controls.values():
+            model = row.column.model()
+            if row is not temperature and isinstance(model, RankedInputs):
+                model.prefer_sample(self.columns, anchor)
 
     def update_guide(self, *_args) -> None:
         role = ""

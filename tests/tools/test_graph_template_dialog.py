@@ -285,3 +285,30 @@ def test_gallery_selects_template(qtbot, tmp_path, monkeypatch):
     again.collection.setCurrentIndex(1)
     assert again.choice == "xrd_map"
     assert "xrd_map" in again.favorites
+
+
+def test_inverse_picker_ranks_compatible_waves_by_sample(qtbot):
+    doc = empty_document()
+    names = ["Raw_moment_emu", "Derived_ChiInv_mol_Oe_emu", "Raw_field_oe",
+             "Derived_Chi_emu_mol_Oe", "Raw_temperature_k"]
+    doc.current = put_waves(doc, [make_wave(f"root:{sample}:{name}", [1., 2.])
+                                  for sample in ("A", "B") for name in names])
+    dialog = GraphTemplateDialog(doc, None)
+    qtbot.addWidget(dialog)
+    for kind, roles in [("inverse_chi", {"chi": names[3]}),
+                        ("inverse_chi_raw", {"moment": names[0], "field": names[2]})]:
+        dialog.kind.setCurrentIndex(dialog.kind.findData(kind))
+        temp = dialog.controls["temperature"].column
+        assert temp.itemData(1).title == names[4]
+        temp.setCurrentIndex(2)
+        for key, title in roles.items():
+            combo = dialog.controls[key].column
+            assert combo.itemText(1).startswith("★")
+            assert combo.itemData(1).source.igor_path == f"root:B:{title}"
+            assert not combo.itemText(3).startswith("★")
+            combo.setCurrentIndex(1)
+        temp.setCurrentIndex(1)
+        for key, title in roles.items():
+            combo = dialog.controls[key].column
+            assert combo.itemData(1).source.igor_path == f"root:A:{title}"
+            assert combo.currentData().source.igor_path == f"root:B:{title}"

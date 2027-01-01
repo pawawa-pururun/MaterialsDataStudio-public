@@ -1683,7 +1683,7 @@ class Workspace:
                      "visible": images.get(image.wave, {}).get("visible", not image.hidden)} for image in graph.images
                 ]) if graph else [],
                 traces=snap_traces,
-                waves=[{"id": wave.igor_path, "name": wave.name,
+                waves=[{"id": wave.igor_path, "name": wave.name, "waveUnit": wave.data_units,
                         "detail": " × ".join(map(str, wave.shape))}
                        for wave in (document.current.waves if document.current.waves is not None
                                     else document.source.waves)],
