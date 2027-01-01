@@ -97,6 +97,10 @@ final class WorkspaceModel: ObservableObject {
 
     private let documentTypes = ["mdss", "mdsession", "mdsg", "pxp", "h5xp"]
 
+    func isDocument(_ url: URL) -> Bool {
+        documentTypes.contains(url.pathExtension.lowercased())
+    }
+
     func inNewWindow(_ action: @escaping (WorkspaceModel) -> Void) {
         guard let createWindow else { error = String(localized: "Open a workspace first."); return }
         let id = UUID()
@@ -106,8 +110,8 @@ final class WorkspaceModel: ObservableObject {
 
     func acceptDrop(_ urls: [URL]) -> Bool {
         guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL }), !busy, !importingFiles else { return false }
-        let documents = urls.filter { documentTypes.contains($0.pathExtension.lowercased()) }
-        let measurements = urls.filter { !documentTypes.contains($0.pathExtension.lowercased()) }
+        let documents = urls.filter { isDocument($0) }
+        let measurements = urls.filter { !isDocument($0) }
         if !documents.isEmpty && !measurements.isEmpty {
             let alert = NSAlert()
             alert.messageText = String(localized: "Open documents separately and import the other files here?")

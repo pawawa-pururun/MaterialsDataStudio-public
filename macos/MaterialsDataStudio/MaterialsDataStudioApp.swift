@@ -9,6 +9,45 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, ObservableObje
     var started = false
     var models: NSHashTable<WorkspaceModel> { WorkspaceModel.instances }
 
+    // Launch Services can deliver documents before SwiftUI creates the first
+    // workspace. Never send those events to the placeholder menu model.
+    private var pendingFiles: [URL] = []
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        receiveFiles(urls)
+    }
+
+    func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        receiveFiles(filenames.map { URL(fileURLWithPath: $0) })
+        sender.reply(toOpenOrPrint: .success)
+    }
+
+    func receiveFiles(_ urls: [URL], in preferred: WorkspaceModel? = nil) {
+        pendingFiles.append(contentsOf: urls.filter { $0.isFileURL })
+        let available = models.allObjects.filter { $0.createWindow != nil }
+        guard let target = preferred ?? available.first(where: { $0 === active }) ?? available.first,
+              target.createWindow != nil else { return }
+        _ = deliverPendingFiles(to: target)
+    }
+
+    func deliverPendingFiles(to target: WorkspaceModel) -> Bool {
+        guard !pendingFiles.isEmpty else { return false }
+        let files = pendingFiles
+        pendingFiles.removeAll()
+        target.window?.makeKeyAndOrderFront(nil)
+        var openedDocument = false
+        for url in files {
+            let isDocument = target.isDocument(url)
+            if isDocument && openedDocument {
+                target.inNewWindow { $0.open(url) }
+            } else {
+                target.open(url)
+            }
+            openedDocument = openedDocument || isDocument
+        }
+        return true
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let documents = models.allObjects
         guard !documents.contains(where: { $0.busy || $0.toolIsBusy }) else { return .terminateCancel }
@@ -38,6 +77,7 @@ struct MaterialsDataStudioApp: App {
         WindowGroup("Materials Data Studio", id: "workspace", for: UUID.self) { id in
             WorkspaceHost(delegate: delegate, requestID: id.wrappedValue)
         }
+        .handlesExternalEvents(matching: ["*"])
         .defaultSize(width: 1260, height: 800)
         .windowToolbarStyle(.unified)
         .commands { WorkspaceMenus(delegate: delegate) }
@@ -198,6 +238,20 @@ private struct WorkspaceHost: View {
     @Environment(\.controlActiveState) private var activity
 
     #if DEBUG
+    private func recordFinderOpen() {
+        guard let directory = ProcessInfo.processInfo.environment["MDS_SWIFTUI_TEST_FINDER"],
+              let path = model.workspace.path, model.preview != nil else { return }
+        let kind = model.workspace.kind
+        guard kind == "analysis" || kind == "graph" else { return }
+        let marker = URL(fileURLWithPath: directory).appendingPathComponent(kind + ".opened")
+        do {
+            try "\(getpid())\n\(path)".write(to: marker, atomically: true, encoding: .utf8)
+        } catch {
+            failTestCapture(error.localizedDescription)
+        }
+        if kind == "analysis" { exit(EXIT_SUCCESS) }
+    }
+
     private func verifyReplies(_ path: String) -> Never {
         var command = ""
         var count = 0
@@ -411,7 +465,8 @@ private struct WorkspaceHost: View {
                 .controlSize(model.interfaceSize)
                 .tint(Color(red: 37 / 255.0, green: 99 / 255.0, blue: 235 / 255.0))
                 .preferredColorScheme(model.colorScheme)
-                .onOpenURL { model.open($0) }
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+                .onOpenURL { delegate.receiveFiles([$0], in: model) }
                 .task(id: model.workspace.update?.inProgress) { await pollUpdate() }
                 .task(id: model.workspace.hasUnsaved) { await autosaveWhileDirty() }
                 .task {
@@ -424,6 +479,8 @@ private struct WorkspaceHost: View {
                     }
                     let first = !delegate.started
                     delegate.started = true
+                    // A requested file takes precedence over welcome/restore.
+                    if delegate.deliverPendingFiles(to: model) { return }
                     if !first {
                         model.run("welcome")
                         return
@@ -456,6 +513,7 @@ private struct WorkspaceHost: View {
             .onDisappear { delegate.models.remove(model) }
             .background(WindowCloseGuard(model: model))
             #if DEBUG
+            .onChange(of: model.workspace.path) { _, _ in recordFinderOpen() }
             .onChange(of: model.workspace.preferences != nil) { _, ready in
                 let env = ProcessInfo.processInfo.environment
                 if ready && env["MDS_SWIFTUI_TEST_TOOL"] == "preferences" && env["MDS_SWIFTUI_TEST_UPDATE"] != "1" {
