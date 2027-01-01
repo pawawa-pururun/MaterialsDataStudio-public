@@ -25,6 +25,7 @@ from materials_data_studio.tools.graph_templates import (
     bound_series_slots,
     clean_label,
     heading_parts,
+    parse_chi0,
     parse_wavelength,
     read_template_table,
     scatter_error_key,
@@ -119,7 +120,7 @@ def column_details(columns: dict[str, InputColumn]) -> list[dict]:
 
 
 def catalogue() -> list[dict]:
-    return [dict(id=kind, title=title, mass=kind in {"mpms_zfc_fc", "ppms_cp"},
+    return [dict(id=kind, title=title, mass=kind in {"mpms_zfc_fc", "ppms_cp", "inverse_chi_raw"},
                  inputs=[dict(id=s.key, name=s.label, detail=s.unit, required=s.required) for s in inputs(kind)],
                  extra=[dict(id=s.key, name=s.label, detail=s.unit, required=s.required) for s in extra_slots(kind)])
             for kind, title in TEMPLATE_NAMES.items()]
@@ -297,7 +298,7 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
         count = sum(key.startswith("phase_") and key.endswith("_angle") for key in bindings)
         phases = tuple(Phase(f"Phase {i}" if count > 1 else "Reference") for i in range(1, count + 1))
     mass = molar = None
-    if kind in {"mpms_zfc_fc", "ppms_cp"}:
+    if kind in {"mpms_zfc_fc", "ppms_cp", "inverse_chi_raw"}:
         mass, molar = float(request["mass"]), float(request["molar"])
     normalize = bool(request.get("normalize", False)) if kind in {"xrd_stack", "xrd_parent", "xrd_map"} else False
     palette = str(request.get("palette") or "journal_classic")
@@ -322,6 +323,7 @@ def build(document: EditableGraphDocument, request: dict[str, Any],
             sample_mass_mg=mass,
             molar_mass_g_mol=molar,
             palette=palette,
+            chi0=parse_chi0(request.get("chi0", "")) if kind in {"inverse_chi", "inverse_chi_raw"} else 0.,
         ),
         cancelled or Event(),
     )
@@ -407,6 +409,8 @@ def input_recipe(document: EditableGraphDocument, request: dict[str, Any],
                       normalize=bool(request.get("normalize")), added=added,
                       mapScans=kind == "xrd_map" and bool(request.get("mapScans")),
                       count=1, phases=[True] * references or ([False] if kind in {"xrd_parent", "xrd_rietveld"} else []))
+    if kind in {"inverse_chi", "inverse_chi_raw"}:
+        recipe["chi0"] = parse_chi0(request.get("chi0", ""))
     fields: dict[str, Any] = {}
     keys = {}
     source = document.render_source()
@@ -461,7 +465,7 @@ def saved_templates(saved: dict) -> list[dict]:
             if "figure" not in recipe:
                 base = 2 if recipe.get("mapScans") or (kind in VARIABLE_SERIES and kind != "xps") else 1
                 added = max(added, int(recipe.get("count", 1)) - base)
-            preset = dict(fields=fields, referenceCount=sum(bool(v) for v in recipe.get("phases", [])),
+            preset = dict(fields=fields, chi0=str(recipe.get("chi0", "")), referenceCount=sum(bool(v) for v in recipe.get("phases", [])),
                           added=max(0, added),
                           palette=str(recipe.get("palette", "journal_classic")),
                           normalize=bool(recipe.get("normalize")), mapScans=bool(recipe.get("mapScans")))

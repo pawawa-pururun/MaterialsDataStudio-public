@@ -284,7 +284,7 @@ New Arrhenius plots use 1000/T instead of 1/T. For identical data the slope is n
 | Figure | Inputs and processing |
 |---|---|
 | XRD parent comparison | Add reference peak positions and relative intensities or a CIF and measured wavelength (Å) to your 2θ and intensity data. |
-| Inverse susceptibility, M–H | Supply background-corrected χ−χ₀ for inversion and an optional fit in inverse units. M–H preserves sweep order and adds an inset when at least two distinct fields lie within 10% of the maximum absolute field around zero. |
+| Inverse susceptibility, M–H | Select molar χ (`Derived_Chi_emu_mol_Oe`) from the same sample. The raw moment template calculates χ from `Raw_moment_emu`, `Raw_field_oe`, sample mass (mg) and molar mass (g/mol). Both plot 1/(χ−χ₀). Leave χ₀ blank or zero for 1/χ or previously corrected data. Supply any fit in inverse units. M–H preserves sweep order and adds an inset when at least two distinct fields lie within 10% of the maximum absolute field around zero. |
 | ρ–T, Cp–T, carrier density and mobility | Supply temperature (K) and converted values. Resistivity and molar heat capacity accept a second series. |
 | MR, Hall | MR uses the mean positive resistance at zero field. If no exact zero exists, it takes the closest readings within 0.5% of the peak absolute field. Hall halves the signal difference when the paired fields sum to zero within the same tolerance on each row. |
 | Arrhenius, 3D Mott VRH | Supply T (K) and ρ (Ω cm) to plot ln(ρ / 1 Ω cm) against 1000/T or T⁻¹⁄⁴. |

@@ -59,6 +59,7 @@ from materials_data_studio.tools.graph_templates import (
     heading_key,
     heading_parts,
     match_column,
+    parse_chi0,
     parse_wavelength,
     read_template_table,
     scatter_error_key,
@@ -73,7 +74,8 @@ SERIES_HELP = "Choose a shared X and one Y per series. Check the units and legen
 DATA_FILES = "Measurement files (*.csv *.tsv *.txt *.dat *.xy *.rasx);;All files (*)"
 DESCRIPTIONS: dict[TemplateKind, str] = {
     **dict.fromkeys(STANDARD, "Check the listed quantities and units before plotting."),
-    "inverse_chi": "Supply background-corrected susceptibility. The optional fit must already be in inverse units.",
+    "inverse_chi": "Use molar χ (Derived_Chi_emu_mol_Oe). Leave χ₀ at zero for 1/χ or for already corrected data.",
+    "inverse_chi_raw": "Use Raw_moment_emu and Raw_field_oe. Enter both masses to calculate molar χ before inversion.",
     "mr": "MR averages positive readings at zero field. If absent, the closest readings within 0.5% of peak field are used.",
     "hall": "Pair H and −H values row by row. Use the same units for each pair.",
     "nyquist": "Enter Im Z with its original sign. The vertical axis displays −Im Z.",
@@ -233,9 +235,12 @@ class GraphTemplateDialog(QDialog):
         self.normalize = QCheckBox()
         self.mass_label = QLabel(tr("Sample mass (mg)"))
         self.molar_label = QLabel(tr("Molar mass (g/mol)"))
+        self.chi0_label = QLabel("χ₀ (emu/(Oe mol))")
+        self.chi0 = QLineEdit()
+        self.chi0.setPlaceholderText("0")
         self.mass, self.molar = QLineEdit(), QLineEdit()
         for widget in (self.scans_label, self.scan_count, self.phases_label, self.phase_count,
-                       self.normalize, self.mass_label, self.mass, self.molar_label, self.molar):
+                       self.normalize, self.mass_label, self.mass, self.molar_label, self.molar, self.chi0_label, self.chi0):
             options.addWidget(widget)
         self.add_cif = QPushButton(tr("Add reference CIF…"))
         self.add_cif.clicked.connect(self.choose_cifs)
@@ -284,6 +289,7 @@ class GraphTemplateDialog(QDialog):
         footer.addWidget(self.buttons)
         layout.addLayout(footer)
         self.mass.textChanged.connect(self.update_guide)
+        self.chi0.textChanged.connect(self.update_guide)
         self.molar.textChanged.connect(self.update_guide)
         self.create_button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.create_button.setText(tr("Create Graph"))
@@ -385,6 +391,12 @@ class GraphTemplateDialog(QDialog):
                                     else row.label.text().strip() for row in self.phase_rows],
                       phase_wavelengths=[row.wavelength.text().strip() for row in self.phase_rows],
                       mass=self.mass.text().strip(), molar=self.molar.text().strip(), fields=fields)
+        if self.current_kind() in {"inverse_chi", "inverse_chi_raw"}:
+            try:
+                recipe["chi0"] = parse_chi0(self.chi0.text())
+            except ValueError as error:
+                self.status.setText(tr(str(error)))
+                return
         if self.figure is not None:
             recipe = dict(figure=self.figure, fields=fields)
         if not self.store_presets({**self.saved, name: recipe}):
@@ -452,6 +464,7 @@ class GraphTemplateDialog(QDialog):
             self.change_template()
             self.mass.setText(str(recipe.get("mass", "")))
             self.molar.setText(str(recipe.get("molar", "")))
+            self.chi0.setText(str(recipe.get("chi0", "")))
             self.custom_scan_count = True
             self.scan_count.setValue(recipe["count"])
             self.normalize.setChecked(recipe["normalize"])
@@ -662,7 +675,10 @@ class GraphTemplateDialog(QDialog):
         for widget in (self.phases_label, self.phase_count):
             widget.setVisible(stacked or rietveld)
         for widget in (self.mass_label, self.mass, self.molar_label, self.molar):
-            widget.setVisible(kind in {"mpms_zfc_fc", "ppms_cp"})
+            widget.setVisible(kind in {"mpms_zfc_fc", "ppms_cp", "inverse_chi_raw"})
+        self.chi0.clear()
+        for widget in (self.chi0_label, self.chi0):
+            widget.setVisible(kind in {"inverse_chi", "inverse_chi_raw"})
         self.normalize.setVisible(stacked or kind == "xrd_map")
         self.normalize.setText(tr("Normalize each scan to 100" if stacked else "Normalize to global maximum"))
         self.normalize.setChecked(False)
@@ -863,7 +879,7 @@ class GraphTemplateDialog(QDialog):
             if row.column.currentIndex() > 0 and not row.unit.text().strip():
                 role = f"{tr(row.slot.label)} · {tr('Unit')}"
                 break
-        if not role and self.current_kind() in {"mpms_zfc_fc", "ppms_cp"}:
+        if not role and self.current_kind() in {"mpms_zfc_fc", "ppms_cp", "inverse_chi_raw"}:
             if not self.mass.text().strip():
                 role = tr("Sample mass (mg)")
             elif not self.molar.text().strip():
@@ -920,7 +936,7 @@ class GraphTemplateDialog(QDialog):
                     title = f"Scan {len(labels) + 1}"
                 labels.append(row.legend.text().strip() or clean_label(title))
         mass = molar = None
-        if self.current_kind() in {"mpms_zfc_fc", "ppms_cp"}:
+        if self.current_kind() in {"mpms_zfc_fc", "ppms_cp", "inverse_chi_raw"}:
             try:
                 mass, molar = float(self.mass.text()), float(self.molar.text())
             except ValueError as error:
@@ -929,7 +945,8 @@ class GraphTemplateDialog(QDialog):
                 raise ValueError(tr("Enter positive sample and molar masses."))
         return TemplateRequest(self.current_kind(), bindings, tuple(labels),
                                tuple(phase.value() for phase in self.phase_rows),
-                               self.normalize.isChecked(), mass, molar, palette=self.palette_combo.currentData())
+                               self.normalize.isChecked(), mass, molar, palette=self.palette_combo.currentData(),
+                               chi0=parse_chi0(self.chi0.text()) if self.current_kind() in {"inverse_chi", "inverse_chi_raw"} else 0.)
 
     def make_graph(self) -> None:
         if self.busy:

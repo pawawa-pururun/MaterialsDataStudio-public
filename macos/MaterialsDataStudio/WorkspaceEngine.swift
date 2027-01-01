@@ -64,6 +64,7 @@ struct FigureInputPreset: Decodable {
         }
     }
     let fields: [String: Field]
+    let chi0: String?
     let added, referenceCount: Int
     let palette: String
     let normalize, mapScans: Bool
@@ -395,6 +396,7 @@ struct WorkbenchState: Decodable {
     let templates: [String]
     let linked: String
     let requiresMass: Bool
+    let chi0: String?
     let linkedBindings: [String: String]
     let slots, available: [WorkspaceItem]
     let stepDefaults: String?

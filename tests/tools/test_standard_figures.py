@@ -31,7 +31,7 @@ def test_native_standard_figure(kind: TemplateKind):
         "resistance": [2, 1, 3], "model": [1, 1, 2], "angle": [10, 20, 30],
         "phase_1_angle": [15, 25], "phase_1_intensity": [100, 50],
     }
-    if kind == "mpms_zfc_fc":
+    if kind in {"mpms_zfc_fc", "inverse_chi_raw"}:
         data["field"] = [100, 100, 100]
     if kind == "xrd_map":
         data.update(angle=[10, 20, 10, 20], condition=[1, 1, 2, 2], intensity=[1, 3, 4, 5])
@@ -386,3 +386,41 @@ def test_native_multiple_bragg_tables(count):
     assert len(graph.traces) == count + 3
     assert np.all(np.diff([trace.offset[1] for trace in graph.traces[2:]]) < 0)
     assert "Residual" in graph.annotations[0].raw
+
+
+@pytest.mark.parametrize("chi0", ["", "0.01", "−0.01"])
+def test_inverse_molar_susceptibility_from_raw_and_derived(chi0):
+    doc = empty_document()
+    chi = np.array([0.1, 0.2, 0.4])
+    field = np.array([500., 1000., 1500.])
+    moment = chi * field * (10 / 1000) / 500
+    waves = [make_wave("Raw_temperature_k", [10, 20, 30]), make_wave("Raw_moment_emu", moment),
+             make_wave("Raw_field_oe", field), make_wave("Derived_Chi_emu_mol_Oe", chi)]
+    doc.current = put_waves(doc, waves)
+    for kind, columns in [
+        ("inverse_chi", {"chi": waves[3].igor_path}),
+        ("inverse_chi_raw", {"moment": waves[1].igor_path, "field": waves[2].igor_path}),
+    ]:
+        name, doc.current = build(doc, {"name": kind, "mass": "10", "molar": "500", "chi0": chi0,
+                                        "bindings": {"temperature": waves[0].igor_path, **columns}})
+        y = doc.render_source().wave(doc.graph(name).traces[0].y_wave)
+        np.testing.assert_allclose(y.data, 1 / (chi - float(chi0.replace("−", "-") or 0)))
+        np.testing.assert_allclose(doc.render_source().wave(waves[3].igor_path).data, chi)
+
+
+@pytest.mark.parametrize("column", ["Raw_moment_emu", "Raw_field_oe", "Derived_ChiInv_mol_Oe_emu"])
+def test_inverse_chi_rejects_mislabeled_wave(column):
+    doc = empty_document()
+    doc.current = put_waves(doc, [make_wave("temperature", [10, 20]), make_wave(column, [0.1, 0.2])])
+    with pytest.raises(ValueError, match="Derived_Chi"):
+        build(doc, {"name": "inverse_chi", "units": {"chi": "emu/(Oe mol)"},
+                    "bindings": {"temperature": "root:temperature", "chi": "root:" + column}})
+
+
+@pytest.mark.parametrize("chi0", ["nan", "inf", "abc", "0.1"])
+def test_invalid_chi0_or_singular_inverse(chi0):
+    doc = empty_document()
+    doc.current = put_waves(doc, [make_wave("temperature", [10, 20]), make_wave("chi", [0.1, 0.2])])
+    with pytest.raises(ValueError, match="χ₀"):
+        build(doc, {"name": "inverse_chi", "chi0": chi0,
+                    "bindings": {"temperature": "root:temperature", "chi": "root:chi"}})

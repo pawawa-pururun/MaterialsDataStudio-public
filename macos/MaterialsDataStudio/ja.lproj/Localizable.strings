@@ -1411,3 +1411,13 @@
 "Delete Graph" = "グラフを削除";
 "Delete graph?" = "グラフを削除しますか？";
 "Delete “%@”? The source data will be kept." = "「%@」を削除しますか？ 元データは残ります。";
+
+"Use molar χ (Derived_Chi_emu_mol_Oe). Leave χ₀ at zero for 1/χ or for already corrected data." = "モル磁化率（Derived_Chi_emu_mol_Oe）を指定します。1/χを求める場合や補正済みの場合はχ₀を0にします。";
+"Use Raw_moment_emu and Raw_field_oe. Enter both masses to calculate molar χ before inversion." = "Raw_moment_emu と Raw_field_oe を指定し、試料質量とモル質量を入力すると、モル磁化率に換算してから反転します。";
+"Select molar χ (Derived_Chi_emu_mol_Oe) or use the raw moment template." = "モル磁化率（Derived_Chi_emu_mol_Oe）を選ぶか、生の磁気モーメント用テンプレートを使ってください。";
+"Select Raw_moment_emu for the raw moment template." = "生の磁気モーメントには Raw_moment_emu を指定してください。";
+"Select a nonzero magnetic field in Oe." = "磁場（Oe）が0の行を除いてください。";
+"Enter a finite χ₀ in emu/(Oe mol)." = "χ₀には有限の数値を emu/(Oe mol) で入力してください。";
+"χ − χ₀ is zero. Check the susceptibility column and χ₀." = "χ − χ₀ が0です。磁化率の列とχ₀を確認してください。";
+"MPMS · Curie–Weiss (raw moment)" = "MPMS · Curie–Weiss（生の磁気モーメント）";
+"Raw moment" = "生の磁気モーメント";

@@ -223,6 +223,7 @@ struct FigureInputEditor: View {
     @State private var cifLabels: [URL: String] = [:]
     @State private var wavelength = ""
     @State private var normalize = false
+    @State private var chi0 = ""
     @State private var mass = ""
     @State private var molar = ""
     @State private var palette = "journal_classic"
@@ -761,7 +762,7 @@ struct FigureInputEditor: View {
         }
         return ["name": kind, "bindings": activeBindings, "convertUnits": template.preset != nil, "savedFigure": template.title == nil,
                 "units": units, "rows": rows, "legends": legends, "mapScans": mapScans,
-                "mass": mass, "palette": palette, "molar": molar, "cifs": entries,
+                "mass": mass, "chi0": chi0, "palette": palette, "molar": molar, "cifs": entries,
                 "wavelength": wavelength, "normalize": normalize]
     }
 
@@ -827,6 +828,16 @@ struct FigureInputEditor: View {
                                 Text(verbatim: item.name).tag(item.id)
                             }
                         }
+                    }
+                    if kind == "inverse_chi" || kind == "inverse_chi_raw" {
+                        TextField("χ₀ (emu/(Oe mol))", text: $chi0, prompt: Text("0"))
+                        Group {
+                            if kind == "inverse_chi" {
+                                Text("Use molar χ (Derived_Chi_emu_mol_Oe). Leave χ₀ at zero for 1/χ or for already corrected data.")
+                            } else {
+                                Text("Use Raw_moment_emu and Raw_field_oe. Enter both masses to calculate molar χ before inversion.")
+                            }
+                        }.font(.caption).foregroundStyle(.secondary)
                     }
                     if template.mass == true {
                         TextField("Sample mass (mg)", text: $mass, prompt: Text("10")).id("sampleMass")
@@ -905,6 +916,7 @@ struct FigureInputEditor: View {
             guard !initialized else { return }
             initialized = true
             if let preset = template.preset {
+                chi0 = preset.chi0 ?? ""
                 referenceCount = preset.referenceCount
                 added = preset.added
                 mapScans = preset.mapScans
@@ -953,7 +965,7 @@ struct FigureInputEditor: View {
     private func saveInputs(overwrite: Bool) {
         var values: [String: Any] = [
             "name": trimmedName, "source": template.id, "overwrite": overwrite,
-            "bindings": activeBindings, "units": units, "rows": rows, "legends": legends,
+            "bindings": activeBindings, "units": units, "rows": rows, "legends": legends, "chi0": chi0,
             "referenceCount": referenceMode == .cif ? max(1, referenceCount, cifs.count) : 0, "added": added, "palette": palette, "mapScans": mapScans, "normalize": normalize
         ]
         if template.title != nil { values["kind"] = kind }
@@ -983,6 +995,26 @@ struct FigureInputEditor: View {
             }
             if !files.isEmpty && (stacked || sharedX) &&
                 (input.id.hasPrefix("scan_") || input.id.hasPrefix("angle") || input.id == "x") { continue }
+            if (kind == "inverse_chi" || kind == "inverse_chi_raw") && ["chi", "fit", "moment", "field", "temperature"].contains(input.id) {
+                // Unit strings such as emu/(Oe mol) also match magnetic fields and moments.
+                let labels: Set<String>
+                switch input.id {
+                case "temperature": labels = ["temperature", "temperature_k", "raw_temperature_k", "temperature (k)", "temp", "t"]
+                case "moment": labels = ["moment", "moment_emu", "raw_moment_emu", "moment (emu)"]
+                case "field": labels = ["field", "field_oe", "raw_field_oe", "magnetic field (oe)"]
+                case "chi": labels = ["χ", "χₘ", "chi", "chi_m", "chi_corrected", "chi_emu_mol_oe", "derived_chi_emu_mol_oe", "susceptibility", "chi_zfc", "chi_fc"]
+                default: labels = ["fit", "inverse_fit", "chi_inverse_fit"]
+                }
+                let matches = waves.filter {
+                    !used.contains($0.id) && labels.contains(($0.heading ?? $0.name)
+                        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                }
+                if matches.count == 1, let only = matches.first {
+                    assignments[input.id] = only.id
+                    used.insert(only.id)
+                }
+                continue
+            }
             if let exact = waves.first(where: { $0.id == input.id }) {
                 assignments[input.id] = exact.id
                 used.insert(exact.id)
@@ -1036,7 +1068,7 @@ enum FigureCategory: String, CaseIterable {
     func includes(_ id: String) -> Bool {
         if id.hasPrefix("xrd_") { return self == .xrd }
         switch id {
-        case "mpms_zfc_fc", "ppms_cp", "cp_t", "mh", "inverse_chi": return self == .magnet
+        case "mpms_zfc_fc", "ppms_cp", "cp_t", "mh", "inverse_chi", "inverse_chi_raw": return self == .magnet
         case "rho_t", "mr", "hall", "vrh", "arrhenius", "carrier", "mobility", "nyquist": return self == .transport
         case "raman", "xps", "bands", "phonon", "tauc", "tauc_indirect": return self == .spectra
         default: return self == .general
@@ -1289,6 +1321,7 @@ private func templateSummary(for id: String) -> String {
     case "xrd_rietveld": return "Observed, calculated, difference curve and Bragg tick layout."
     case "mpms_zfc_fc": return "Zero-field-cooled and field-cooled susceptibility vs. temperature."
     case "ppms_cp": return "Low-temperature Cp/T versus T² linear Sommerfeld plot."
+    case "inverse_chi_raw": return "Calculate molar χ from moment (emu), field (Oe) and sample properties before inversion."
     case "inverse_chi": return "Curie–Weiss inverse susceptibility with linear fit guide."
     case "mh": return "Isothermal magnetization M–H hysteresis loops."
     case "rho_t": return "Electrical resistivity versus temperature curve."
